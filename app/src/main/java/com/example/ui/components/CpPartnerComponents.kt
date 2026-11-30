@@ -64,6 +64,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -73,6 +74,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -83,6 +85,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
 import com.example.data.model.CpLevelInfo
 import com.example.data.model.CpRelationship
 import com.example.data.model.SwarUserIdentity
@@ -388,9 +391,26 @@ fun JointCpProfileCard(
   }
 }
 
+private fun drawHeartShape(path: Path, cx: Float, cy: Float, radius: Float) {
+  path.reset()
+  val r = radius.coerceAtLeast(2f)
+  path.moveTo(cx, cy + r * 0.85f)
+  path.cubicTo(
+    cx - r * 1.15f, cy + r * 0.12f,
+    cx - r * 1.05f, cy - r * 0.85f,
+    cx, cy - r * 0.28f,
+  )
+  path.cubicTo(
+    cx + r * 1.05f, cy - r * 0.85f,
+    cx + r * 1.15f, cy + r * 0.12f,
+    cx, cy + r * 0.85f,
+  )
+  path.close()
+}
+
 /**
- * Draw-phase smooth animated bridge connecting two adjacent seats ("बाजू बाजू में") when paired CP friends
- * sit next to each other. Visual richness scales with BOTH CP Gift Level and Bond Age (Aura Tier 1..5).
+ * Draw-phase smooth animated bridge + Dual-Heart Collision ("दिल-दिल टकराव") connecting two adjacent seats
+ * when paired CP friends sit next to each other. Visual richness scales across CP Lv.1..20 & custom uploaded media.
  */
 @Composable
 fun AdjacentCpSeatBridgeCanvas(
@@ -398,6 +418,8 @@ fun AdjacentCpSeatBridgeCanvas(
   startCenterFractionX: Float,
   endCenterFractionX: Float,
   modifier: Modifier = Modifier,
+  customCollisionUrl: String = "",
+  collisionStyle: String = "heart_clash",
 ) {
   val infinite = rememberInfiniteTransition(label = "adjacentSeatAura")
   val phase by infinite.animateFloat(
@@ -407,99 +429,191 @@ fun AdjacentCpSeatBridgeCanvas(
     label = "wavePhase",
   )
 
-  Canvas(modifier = modifier) {
-    val startX = size.width * startCenterFractionX
-    val endX = size.width * endCenterFractionX
-    val span = (endX - startX).coerceAtLeast(1f)
-    val yCenter = size.height * 0.44f
+  val (clashColorA, clashColorB) = remember(collisionStyle, info.primaryColor, info.secondaryColor) {
+    when (collisionStyle) {
+      "royal_hearts" -> Color(0xFFFFD54F) to Color(0xFFB388FF)
+      "flame_hearts" -> Color(0xFFFF5252) to Color(0xFFFFB300)
+      "starlight_hearts" -> Color(0xFF00E5FF) to Color(0xFFFFD54F)
+      else -> Color(0xFFFF4081) to info.secondaryColor
+    }
+  }
 
-    // Seat halos around left & right occupied seats (brighter & multi-ring as bond gets older/higher)
-    val haloAlpha = 0.20f + 0.08f * sin(phase * 2f * PI.toFloat())
-    val baseRadius = (size.height * 0.36f).coerceAtLeast(18f)
-    listOf(startX, endX).forEachIndexed { idx, cx ->
-      val haloColor = if (idx == 0) info.primaryColor else info.secondaryColor
-      drawCircle(
-        brush = Brush.radialGradient(
-          colors = listOf(haloColor.copy(alpha = haloAlpha + info.auraTier * 0.04f), Color.Transparent),
-          center = Offset(cx, yCenter),
-          radius = baseRadius * (1.25f + info.auraTier * 0.08f),
-        ),
-        radius = baseRadius * (1.25f + info.auraTier * 0.08f),
-        center = Offset(cx, yCenter),
-      )
-      if (info.auraTier >= 3) {
+  // Heart collision physics cycle: 0..0.46 approach, 0.46..0.62 impact flash + shockwave, 0.62..1.0 float/reset
+  val approachT = (phase / 0.46f).coerceIn(0f, 1f)
+  val impactPulse = when {
+    phase in 0.44f..0.72f -> {
+      val norm = (phase - 0.44f) / 0.28f
+      sin(norm * PI.toFloat()).coerceIn(0f, 1f)
+    }
+    else -> 0f
+  }
+  val shockwaveProgress = if (phase >= 0.46f) ((phase - 0.46f) / 0.54f).coerceIn(0f, 1f) else 0f
+
+  Box(modifier = modifier) {
+    Canvas(modifier = Modifier.fillMaxSize()) {
+      val startX = size.width * startCenterFractionX
+      val endX = size.width * endCenterFractionX
+      val midX = (startX + endX) * 0.5f
+      val span = (endX - startX).coerceAtLeast(1f)
+      val yCenter = size.height * 0.44f
+
+      // Seat halos around left & right occupied seats
+      val haloAlpha = 0.20f + 0.08f * sin(phase * 2f * PI.toFloat())
+      val baseRadius = (size.height * 0.36f).coerceAtLeast(18f)
+      listOf(startX, endX).forEachIndexed { idx, cx ->
+        val haloColor = if (idx == 0) clashColorA else clashColorB
         drawCircle(
-          color = haloColor.copy(alpha = 0.45f),
-          radius = baseRadius * (0.95f + 0.07f * sin((phase + idx * 0.5f) * 2f * PI.toFloat())),
+          brush = Brush.radialGradient(
+            colors = listOf(haloColor.copy(alpha = haloAlpha + info.auraTier * 0.04f), Color.Transparent),
+            center = Offset(cx, yCenter),
+            radius = baseRadius * (1.25f + info.auraTier * 0.08f),
+          ),
+          radius = baseRadius * (1.25f + info.auraTier * 0.08f),
           center = Offset(cx, yCenter),
-          style = Stroke(width = 2.2f),
+        )
+        if (info.auraTier >= 3) {
+          drawCircle(
+            color = haloColor.copy(alpha = 0.45f),
+            radius = baseRadius * (0.95f + 0.07f * sin((phase + idx * 0.5f) * 2f * PI.toFloat())),
+            center = Offset(cx, yCenter),
+            style = Stroke(width = 2.2f),
+          )
+        }
+      }
+
+      // Smooth connecting silk ribbon wave
+      val waveCount = when {
+        info.auraTier >= 5 -> 3
+        info.auraTier >= 3 -> 2
+        else -> 1
+      }
+      for (w in 0 until waveCount) {
+        val path = Path()
+        val steps = 32
+        val phaseOffset = w * 0.33f
+        val ampScale = 7f + info.auraTier * 2.5f
+        for (i in 0..steps) {
+          val t = i.toFloat() / steps
+          val x = startX + span * t
+          val env = sin(t * PI.toFloat())
+          val angle = (t * (2.5f + w * 0.5f) - (phase + phaseOffset) * 2f) * PI.toFloat()
+          val y = yCenter + sin(angle) * ampScale * env
+          if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        val strokeColor = if (w % 2 == 0) {
+          Brush.horizontalGradient(listOf(clashColorA, clashColorB, clashColorA))
+        } else {
+          Brush.horizontalGradient(listOf(clashColorB, Color.White, clashColorA))
+        }
+        drawPath(
+          path = path,
+          brush = strokeColor,
+          style = Stroke(width = if (w == 0) 4.2f else 2.5f, cap = StrokeCap.Round),
+        )
+      }
+
+      // Dual-Heart Collision ("दिल-दिल टकराव"): Two glowing hearts converge from left & right seats to collide at midX
+      val easeApproach = approachT * approachT * (3f - 2f * approachT)
+      val heartOffset = (span * 0.34f) * (1f - easeApproach)
+      val leftHeartX = midX - heartOffset + (if (phase > 0.46f) (phase - 0.46f) * 8f else 0f)
+      val rightHeartX = midX + heartOffset - (if (phase > 0.46f) (phase - 0.46f) * 8f else 0f)
+      val heartBaseR = (size.height * 0.14f).coerceIn(7f, 15f) * (1f + 0.35f * impactPulse)
+      val heartAlpha = if (phase > 0.78f) ((1f - phase) / 0.22f).coerceIn(0f, 1f) else 0.96f
+
+      val hPath = Path()
+      drawHeartShape(hPath, leftHeartX, yCenter, heartBaseR)
+      drawPath(hPath, color = clashColorA.copy(alpha = heartAlpha))
+      drawPath(hPath, color = Color.White.copy(alpha = heartAlpha * 0.7f), style = Stroke(width = 1.4f))
+
+      drawHeartShape(hPath, rightHeartX, yCenter, heartBaseR)
+      drawPath(hPath, color = clashColorB.copy(alpha = heartAlpha))
+      drawPath(hPath, color = Color.White.copy(alpha = heartAlpha * 0.7f), style = Stroke(width = 1.4f))
+
+      // Collision Shockwave Ring & Burst of Mini Hearts at Midpoint
+      if (shockwaveProgress > 0f) {
+        val shockAlpha = (1f - shockwaveProgress).coerceIn(0f, 1f)
+        val shockR = 8f + shockwaveProgress * (span * 0.34f).coerceAtLeast(22f)
+        drawCircle(
+          color = Color.White.copy(alpha = shockAlpha * 0.75f),
+          radius = shockR,
+          center = Offset(midX, yCenter),
+          style = Stroke(width = 3f * (1f - shockwaveProgress * 0.6f)),
+        )
+        drawCircle(
+          brush = Brush.radialGradient(
+            colors = listOf(Color(0xFFFFF59D).copy(alpha = shockAlpha * 0.65f), Color.Transparent),
+            center = Offset(midX, yCenter),
+            radius = shockR * 1.1f,
+          ),
+          radius = shockR * 1.1f,
+          center = Offset(midX, yCenter),
+        )
+        val burstCount = (4 + info.auraTier).coerceIn(5, 10)
+        for (b in 0 until burstCount) {
+          val deg = (b * (360f / burstCount)) + 15f
+          val rad = Math.toRadians(deg.toDouble())
+          val dist = shockR * 0.85f
+          val bx = midX + (cos(rad) * dist).toFloat()
+          val by = yCenter + (sin(rad) * dist * 0.72f).toFloat()
+          val miniR = (heartBaseR * 0.42f) * shockAlpha
+          drawHeartShape(hPath, bx, by, miniR)
+          drawPath(hPath, color = (if (b % 2 == 0) clashColorA else Color(0xFFFFD54F)).copy(alpha = shockAlpha))
+        }
+      }
+
+      // Orbiting particles & comets scaling with CP Level + Longevity
+      val particleCount = (info.auraTier * 2).coerceIn(2, 10)
+      for (p in 0 until particleCount) {
+        val t = ((phase + p.toFloat() / particleCount) % 1f)
+        val x = startX + span * t
+        val env = sin(t * PI.toFloat())
+        val y = yCenter + cos((t * 3f - phase * 2f) * PI.toFloat()) * (8f + info.auraTier * 2f) * env
+        val particleRadius = if (info.auraTier >= 4 && p % 2 == 0) 4.5f else 3f
+        drawCircle(
+          color = if (p % 2 == 0) Color.White else clashColorB,
+          radius = particleRadius * (0.65f + 0.5f * env),
+          center = Offset(x, y),
+        )
+      }
+
+      // Tier 5 / High-level Starburst Sparkles
+      if (info.auraTier >= 5 || impactPulse > 0.25f) {
+        val starR = (7f + 4f * impactPulse)
+        val sAlpha = if (info.auraTier >= 5) 0.9f else impactPulse
+        drawLine(
+          color = SwarGold.copy(alpha = sAlpha),
+          start = Offset(midX - starR, yCenter),
+          end = Offset(midX + starR, yCenter),
+          strokeWidth = 2.4f,
+          cap = StrokeCap.Round,
+        )
+        drawLine(
+          color = SwarCyan.copy(alpha = sAlpha),
+          start = Offset(midX, yCenter - starR),
+          end = Offset(midX, yCenter + starR),
+          strokeWidth = 2.4f,
+          cap = StrokeCap.Round,
         )
       }
     }
 
-    // Primary smooth connecting silk ribbon wave
-    val waveCount = when {
-      info.auraTier >= 5 -> 3
-      info.auraTier >= 3 -> 2
-      else -> 1
-    }
-    for (w in 0 until waveCount) {
-      val path = Path()
-      val steps = 32
-      val phaseOffset = w * 0.33f
-      val ampScale = 7f + info.auraTier * 2.5f
-      for (i in 0..steps) {
-        val t = i.toFloat() / steps
-        val x = startX + span * t
-        val env = sin(t * PI.toFloat())
-        val angle = (t * (2.5f + w * 0.5f) - (phase + phaseOffset) * 2f) * PI.toFloat()
-        val y = yCenter + sin(angle) * ampScale * env
-        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
-      }
-      val strokeColor = if (w % 2 == 0) {
-        Brush.horizontalGradient(listOf(info.primaryColor, info.secondaryColor, info.primaryColor))
-      } else {
-        Brush.horizontalGradient(listOf(info.secondaryColor, Color.White, info.primaryColor))
-      }
-      drawPath(
-        path = path,
-        brush = strokeColor,
-        style = Stroke(width = if (w == 0) 4.2f else 2.5f, cap = StrokeCap.Round),
-      )
-    }
-
-    // Orbiting particles & comets scaling with CP Level + Longevity
-    val particleCount = (info.auraTier * 2).coerceIn(2, 10)
-    for (p in 0 until particleCount) {
-      val t = ((phase + p.toFloat() / particleCount) % 1f)
-      val x = startX + span * t
-      val env = sin(t * PI.toFloat())
-      val y = yCenter + cos((t * 3f - phase * 2f) * PI.toFloat()) * (8f + info.auraTier * 2f) * env
-      val particleRadius = if (info.auraTier >= 4 && p % 2 == 0) 4.5f else 3f
-      drawCircle(
-        color = if (p % 2 == 0) Color.White else info.secondaryColor,
-        radius = particleRadius * (0.65f + 0.5f * env),
-        center = Offset(x, y),
-      )
-    }
-
-    // Tier 5 Legendary Constellation Sparkles
-    if (info.auraTier >= 5) {
-      val midX = (startX + endX) * 0.5f
-      val starR = 8f + 3f * sin(phase * 2f * PI.toFloat())
-      drawLine(
-        color = SwarGold.copy(alpha = 0.85f),
-        start = Offset(midX - starR, yCenter),
-        end = Offset(midX + starR, yCenter),
-        strokeWidth = 2.5f,
-        cap = StrokeCap.Round,
-      )
-      drawLine(
-        color = SwarCyan.copy(alpha = 0.85f),
-        start = Offset(midX, yCenter - starR),
-        end = Offset(midX, yCenter + starR),
-        strokeWidth = 2.5f,
-        cap = StrokeCap.Round,
+    // Optional Admin-Uploaded Custom Seat Heart-Collision Sticker/GIF bouncing right at the collision midpoint
+    if (customCollisionUrl.isNotBlank()) {
+      val midFraction = ((startCenterFractionX + endCenterFractionX) * 0.5f).coerceIn(0.08f, 0.92f)
+      val biasX = (midFraction * 2f - 1f).coerceIn(-0.9f, 0.9f)
+      AsyncImage(
+        model = customCollisionUrl,
+        contentDescription = "सीट दिल-दिल टकराव एनीमेशन",
+        contentScale = ContentScale.Fit,
+        modifier = Modifier
+          .align(BiasAlignment(biasX, -0.08f))
+          .size(38.dp)
+          .graphicsLayer {
+            val bounce = 1f + 0.26f * impactPulse
+            scaleX = bounce
+            scaleY = bounce
+          }
+          .testTag("cp_collision_media_center"),
       )
     }
   }
@@ -556,6 +670,7 @@ fun CpPartnerDialog(
   onSendRequestById: (recipientNumericId: String, bondTitle: String) -> Unit,
   onAcceptRequest: (CpRelationship) -> Unit,
   onDeclineOrBreak: (CpRelationship) -> Unit,
+  onOpenCpLevelCards: (() -> Unit)? = null,
   onDismiss: () -> Unit,
 ) {
   val context = LocalContext.current
@@ -697,6 +812,63 @@ fun CpPartnerDialog(
                   .testTag("cp_generate_sync_id_button"),
               ) {
                 Icon(Icons.Filled.Refresh, contentDescription = "ID जनरेट और सिंक करें", tint = Color(0xFFE91E63), modifier = Modifier.size(20.dp))
+              }
+            }
+          }
+
+          // 1b. Direct 20-Level CP Cards & Heart-Collision Showcase Button (for Users & Admin)
+          if (onOpenCpLevelCards != null) {
+            Surface(
+              onClick = onOpenCpLevelCards,
+              shape = RoundedCornerShape(16.dp),
+              color = Color(0xFF23113E),
+              modifier = Modifier
+                .fillMaxWidth()
+                .border(
+                  1.5.dp,
+                  Brush.horizontalGradient(listOf(Color(0xFFFF4081), SwarGold, SwarCyan)),
+                  RoundedCornerShape(16.dp),
+                )
+                .testTag("open_cp_level_cards_button"),
+            ) {
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+              ) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
+                  modifier = Modifier.weight(1f),
+                ) {
+                  Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = SwarGold, modifier = Modifier.size(22.dp))
+                  Column {
+                    Text(
+                      text = "🏅 CP 20 लेवल कार्ड्स (Lv.1 ~ Lv.20)",
+                      style = MaterialTheme.typography.labelLarge,
+                      color = Color.White,
+                      fontWeight = FontWeight.ExtraBold,
+                    )
+                    Text(
+                      text = "दिल-दिल टकराव एनीमेशन, फ्रेम, एंट्री वीडियो व टाइपिंग पट्टी",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = Color(0xFFE2BCE8),
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
+                }
+                Surface(color = Color(0xFFE91E63), shape = RoundedCornerShape(10.dp)) {
+                  Text(
+                    text = "खोलें ✨",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                  )
+                }
               }
             }
           }

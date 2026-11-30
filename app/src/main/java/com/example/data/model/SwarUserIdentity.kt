@@ -36,6 +36,17 @@ data class CpLevelInfo(
   val secondaryColor: Color,
 )
 
+data class CpLevelTierSpec(
+  val cpLevel: Int,
+  val badgeLabel: String,
+  val titleHindi: String,
+  val requiredXp: Long,
+  val primaryColor: Color,
+  val secondaryColor: Color,
+  val glowColor: Color,
+  val defaultCollisionStyle: String,
+)
+
 data class LevelTierSpec(
   val badgeLevel: Int,
   val minLevel: Int,
@@ -750,8 +761,143 @@ object SwarUserIdentity {
     }
   }
 
+  const val MAX_CP_LEVEL = 20
+
+  fun requiredXpForCpLevel(level: Int): Long {
+    val safeLevel = level.coerceIn(1, MAX_CP_LEVEL)
+    var total = 0L
+    for (i in 1 until safeLevel) {
+      total += i.toLong() * 100L
+    }
+    return total
+  }
+
+  val cpLevelTiers: List<CpLevelTierSpec> by lazy {
+    val titles = listOf(
+      "पहली मुलाकात",       // 1
+      "मीठी मुस्कान",        // 2
+      "पक्के दोस्त",          // 3
+      "सच्चा साथ",          // 4
+      "दिल की धड़कन",       // 5
+      "सुनहरा बंधन",         // 6
+      "प्यार की लहर",        // 7
+      "दिल से जुड़े साथी",    // 8
+      "चाँद-सितारे जोड़ी",     // 9
+      "गोल्डन हार्ट्स",        // 10
+      "नीलम सोलमेट",        // 11
+      "इंद्रधनुषी मिलन",      // 12
+      "डायमंड कपल",        // 13
+      "शाही दिल टकराव",      // 14
+      "अग्नि प्रेम बंधन",     // 15
+      "अनमोल दिव्य जोड़ी",    // 16
+      "रॉयल स्टार पार्टनर्स", // 17
+      "स्वर्णिम महाराजा जोड़ी", // 18
+      "ब्रह्मांड नक्षत्र CP",  // 19
+      "अनंत सोलमेट सम्राट",  // 20
+    )
+    (1..MAX_CP_LEVEL).map { lvl ->
+      val (primary, secondary, glow, style) = when {
+        lvl >= 17 -> listOf(Color(0xFFFFD54F), Color(0xFF00E5FF), Color(0xFFFFC107), "starlight_hearts")
+        lvl >= 13 -> listOf(Color(0xFFFF4D94), Color(0xFFFFB300), Color(0xFFFF5252), "flame_hearts")
+        lvl >= 9 -> listOf(Color(0xFFB388FF), Color(0xFFFFD54F), Color(0xFFE040FB), "royal_hearts")
+        lvl >= 5 -> listOf(Color(0xFF00E5FF), Color(0xFFFF6EC7), Color(0xFF40C4FF), "heart_clash")
+        else -> listOf(Color(0xFFFF7EB6), Color(0xFFFFB3C7), Color(0xFFFF4081), "heart_clash")
+      }
+      CpLevelTierSpec(
+        cpLevel = lvl,
+        badgeLabel = "CP Lv.$lvl",
+        titleHindi = titles[lvl - 1],
+        requiredXp = requiredXpForCpLevel(lvl),
+        primaryColor = primary as Color,
+        secondaryColor = secondary as Color,
+        glowColor = glow as Color,
+        defaultCollisionStyle = style as String,
+      )
+    }
+  }
+
+  fun cpTierForLevel(level: Int): CpLevelTierSpec {
+    val safeLevel = level.coerceIn(1, MAX_CP_LEVEL)
+    return cpLevelTiers[safeLevel - 1]
+  }
+
+  fun unlockedCpTiersForLevel(cpLevel: Int): List<CpLevelTierSpec> {
+    val safeLevel = cpLevel.coerceIn(0, MAX_CP_LEVEL)
+    return cpLevelTiers.filter { it.cpLevel <= safeLevel }
+  }
+
+  fun resolvedCpCollisionConfig(
+    cpLevel: Int,
+    configs: Map<Int, CpLevelTierConfig>,
+    equippedLevel: Long = -1L,
+  ): CpLevelTierConfig? {
+    if (equippedLevel == 0L || cpLevel <= 0) return null
+    val capped = cpLevel.coerceIn(1, MAX_CP_LEVEL)
+    if (equippedLevel in 1L..capped.toLong()) {
+      return configs[equippedLevel.toInt()]
+    }
+    return unlockedCpTiersForLevel(capped).asReversed().firstNotNullOfOrNull { tier ->
+      configs[tier.cpLevel]?.takeIf {
+        it.seatCollisionUrl.isNotBlank() || it.collisionStyle.isNotBlank()
+      }
+    }
+  }
+
+  fun resolvedCpFrameUrl(
+    cpLevel: Int,
+    configs: Map<Int, CpLevelTierConfig>,
+    equippedLevel: Long = -1L,
+  ): String {
+    if (equippedLevel == 0L || cpLevel <= 0) return ""
+    val capped = cpLevel.coerceIn(1, MAX_CP_LEVEL)
+    if (equippedLevel in 1L..capped.toLong()) {
+      return configs[equippedLevel.toInt()]?.avatarFrameUrl?.trim().orEmpty()
+    }
+    for (tier in unlockedCpTiersForLevel(capped).asReversed()) {
+      val url = configs[tier.cpLevel]?.avatarFrameUrl?.trim().orEmpty()
+      if (url.isNotBlank()) return url
+    }
+    return ""
+  }
+
+  fun resolvedCpTypingBannerUrl(
+    cpLevel: Int,
+    configs: Map<Int, CpLevelTierConfig>,
+    equippedLevel: Long = -1L,
+  ): String {
+    if (equippedLevel == 0L || cpLevel <= 0) return ""
+    val capped = cpLevel.coerceIn(1, MAX_CP_LEVEL)
+    if (equippedLevel in 1L..capped.toLong()) {
+      return configs[equippedLevel.toInt()]?.typingBannerUrl?.trim().orEmpty()
+    }
+    for (tier in unlockedCpTiersForLevel(capped).asReversed()) {
+      val url = configs[tier.cpLevel]?.typingBannerUrl?.trim().orEmpty()
+      if (url.isNotBlank()) return url
+    }
+    return ""
+  }
+
+  fun resolvedCpEntryVideo(
+    cpLevel: Int,
+    configs: Map<Int, CpLevelTierConfig>,
+    equippedLevel: Long = -1L,
+  ): Pair<CpLevelTierSpec, String>? {
+    if (equippedLevel == 0L || cpLevel <= 0) return null
+    val capped = cpLevel.coerceIn(1, MAX_CP_LEVEL)
+    if (equippedLevel in 1L..capped.toLong()) {
+      val spec = cpTierForLevel(equippedLevel.toInt())
+      val url = configs[spec.cpLevel]?.entryVideoUrl?.trim().orEmpty()
+      if (url.isNotBlank()) return spec to url
+    }
+    for (tier in unlockedCpTiersForLevel(capped).asReversed()) {
+      val url = configs[tier.cpLevel]?.entryVideoUrl?.trim().orEmpty()
+      if (url.isNotBlank()) return tier to url
+    }
+    return null
+  }
+
   /**
-   * Computes CP Level from mutual Gift XP and Animation Aura Tier from both Gift Level & Bond Age (days).
+   * Computes CP Level (1..20) from mutual Gift XP and Animation Aura Tier from both Gift Level & Bond Age (days).
    */
   fun cpLevelInfoFor(
     cpXp: Long,
@@ -761,18 +907,18 @@ object SwarUserIdentity {
     val safeXp = cpXp.coerceAtLeast(0L)
     var level = 1
     var thresholdStart = 0L
-    // Quadratic progression: Lv1->2 requires 100 XP, Lv2->3 requires 200 XP, Lv3->4 requires 300 XP, etc.
-    while (level < 99) {
+    // Quadratic progression: Lv1->2 requires 100 XP, Lv2->3 requires 200 XP, ..., Lv19->20 requires 1900 XP.
+    while (level < MAX_CP_LEVEL) {
       val stepCost = level.toLong() * 100L
       val nextThreshold = thresholdStart + stepCost
       if (safeXp < nextThreshold) break
       thresholdStart = nextThreshold
       level++
     }
-    val stepCost = if (level >= 99) 1L else level.toLong() * 100L
+    val stepCost = if (level >= MAX_CP_LEVEL) 1L else level.toLong() * 100L
     val xpIntoLevel = (safeXp - thresholdStart).coerceAtLeast(0L)
-    val progress = if (level >= 99) 1f else (xpIntoLevel.toFloat() / stepCost.toFloat()).coerceIn(0f, 1f)
-    val remainingXp = if (level >= 99) 0L else (stepCost - xpIntoLevel).coerceAtLeast(0L)
+    val progress = if (level >= MAX_CP_LEVEL) 1f else (xpIntoLevel.toFloat() / stepCost.toFloat()).coerceIn(0f, 1f)
+    val remainingXp = if (level >= MAX_CP_LEVEL) 0L else (stepCost - xpIntoLevel).coerceAtLeast(0L)
 
     val ageDays = if (acceptedAtMs > 0L && nowMs >= acceptedAtMs) {
       ((nowMs - acceptedAtMs) / 86_400_000L).coerceAtLeast(0L)
@@ -787,38 +933,31 @@ object SwarUserIdentity {
       else -> "${ageDays / 365L} वर्ष ${(ageDays % 365L) / 30L} माह"
     }
 
-    val title = when {
-      level >= 70 -> "लेजेंडरी सोलमेट्स"
-      level >= 45 -> "अनमोल दिव्य जोड़ी"
-      level >= 25 -> "रॉयल स्टार पार्टनर्स"
-      level >= 15 -> "गोल्डन हार्ट्स"
-      level >= 8 -> "दिल से जुड़े साथी"
-      level >= 3 -> "पक्के दोस्त"
-      else -> "नए CP दोस्त"
-    }
+    val tierSpec = cpTierForLevel(level)
+    val title = tierSpec.titleHindi
 
-    // Both CP Gift Level AND bond longevity (older bond = richer seat aura!) boost the visual aura tier (1..5)
+    // Both CP Gift Level (1..20) AND bond longevity (older bond = richer seat aura!) boost the visual aura tier (1..5)
     val maturityScore = level + (ageDays / 3L).toInt()
     val (auraTier, auraLabel, primaryColor, secondaryColor) = when {
-      maturityScore >= 50 || ageDays >= 90L -> QuadAura(
+      level >= 17 || maturityScore >= 24 || ageDays >= 90L -> QuadAura(
         5,
         "दिव्य नक्षत्र बंधन",
         Color(0xFFFFD54F),
         Color(0xFF00E5FF),
       )
-      maturityScore >= 28 || ageDays >= 30L -> QuadAura(
+      level >= 13 || maturityScore >= 16 || ageDays >= 30L -> QuadAura(
         4,
         "शाही धूमकेतु आभा",
         Color(0xFFFF4D94),
         Color(0xFFFFC107),
       )
-      maturityScore >= 14 || ageDays >= 14L -> QuadAura(
+      level >= 9 || maturityScore >= 10 || ageDays >= 14L -> QuadAura(
         3,
         "ऑरोरा ऊर्जा धारा",
         Color(0xFF00E5FF),
         Color(0xFFB388FF),
       )
-      maturityScore >= 5 || ageDays >= 3L -> QuadAura(
+      level >= 5 || maturityScore >= 5 || ageDays >= 3L -> QuadAura(
         2,
         "सुनहरी चिंगारी रिबन",
         Color(0xFFFF6EC7),

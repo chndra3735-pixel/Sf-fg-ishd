@@ -21,6 +21,10 @@ data class UserProfile(
   val equippedFrameLevel: Long = -1L,
   val equippedTypingLevel: Long = -1L,
   val equippedEntryVideoLevel: Long = -1L,
+  val equippedCpFrameLevel: Long = -1L,
+  val equippedCpTypingLevel: Long = -1L,
+  val equippedCpEntryVideoLevel: Long = -1L,
+  val equippedCpCollisionLevel: Long = -1L,
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,
 )
@@ -192,6 +196,22 @@ data class LevelRewardClaim(
   val badgeLevel: Long = 1L,
   val coinsGranted: Long = 0L,
   @ServerTimestamp val claimedAt: Timestamp? = null,
+)
+
+@androidx.annotation.Keep
+@IgnoreExtraProperties
+data class CpLevelTierConfig(
+  @DocumentId val id: String = "",
+  val cpLevel: Long = 1L,
+  val entryVideoUrl: String = "",
+  val avatarFrameUrl: String = "",
+  val typingBannerUrl: String = "",
+  val badgeUrl: String = "",
+  val seatCollisionUrl: String = "",
+  val collisionStyle: String = "heart_clash",
+  val rewardCoins: Long = 0L,
+  val updatedByUid: String = "",
+  @ServerTimestamp val updatedAt: Timestamp? = null,
 )
 
 @androidx.annotation.Keep

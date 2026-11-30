@@ -293,6 +293,40 @@ test("Only verified admin can write level_configs; all signed-in users can read 
   await assertFails(alice.collection("level_claims").get());
 });
 
+// 5b. CP 20-Level Configs (Entry video, Frame, Typing banner, Badge, Seat Heart Collision)
+test("Only verified admin can write cp_level_configs (1..20); all signed-in users can read them", async () => {
+  const verifiedAdmin = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const bob = testEnv.authenticatedContext(BOB_UID, {
+    email: "bob@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const unauth = testEnv.unauthenticatedContext().firestore();
+
+  const cpLevelPayload = {
+    cpLevel: 14,
+    entryVideoUrl: "https://example.supabase.co/storage/v1/object/public/swarroom-media/cp/entry14.mp4",
+    avatarFrameUrl: "https://example.supabase.co/storage/v1/object/public/swarroom-media/cp/frame14.gif",
+    typingBannerUrl: "https://example.supabase.co/storage/v1/object/public/swarroom-media/cp/typing14.gif",
+    badgeUrl: "https://example.supabase.co/storage/v1/object/public/swarroom-media/cp/badge14.png",
+    seatCollisionUrl: "https://example.supabase.co/storage/v1/object/public/swarroom-media/cp/heart_clash14.gif",
+    collisionStyle: "flame_hearts",
+    rewardCoins: 1500,
+    updatedByUid: ADMIN_UID,
+    updatedAt: serverTimestamp(),
+  };
+
+  await assertFails(unauth.collection("cp_level_configs").get());
+  await assertFails(bob.collection("cp_level_configs").doc("14").set({ ...cpLevelPayload, updatedByUid: BOB_UID }));
+  await assertFails(verifiedAdmin.collection("cp_level_configs").doc("21").set({ ...cpLevelPayload, cpLevel: 21 }));
+  await assertFails(verifiedAdmin.collection("cp_level_configs").doc("14").set({ ...cpLevelPayload, cpLevel: 15 }));
+  await assertSucceeds(verifiedAdmin.collection("cp_level_configs").doc("14").set(cpLevelPayload));
+  await assertSucceeds(verifiedAdmin.collection("cp_level_configs").doc("20").set({ ...cpLevelPayload, cpLevel: 20, collisionStyle: "starlight_hearts" }));
+  await assertSucceeds(bob.collection("cp_level_configs").get());
+});
+
 // 6. Live Room Presence, Heartbeats & Entry Message Cleanup
 test("Users manage own room presence heartbeat, host can prune stale presence, and users delete own join messages", async () => {
   const alice = testEnv.authenticatedContext(ALICE_UID).firestore();

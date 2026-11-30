@@ -129,6 +129,7 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.audio.DeviceMusicTrack
 import com.example.audio.RoomMusicState
+import com.example.data.model.CpLevelTierConfig
 import com.example.data.model.CpRelationship
 import com.example.data.model.EmojiCatalogItem
 import com.example.data.model.GiftCatalogItem
@@ -145,6 +146,7 @@ import com.example.data.model.UserProfile
 import com.example.data.model.VoiceRoom
 import com.example.ui.components.AdjacentCpFloatingCrest
 import com.example.ui.components.AdjacentCpSeatBridgeCanvas
+import com.example.ui.components.CpLevelCardsShowcaseDialog
 import com.example.ui.components.CrossRoomGiftMarqueeStrip
 import com.example.ui.components.EmojiPanelSheet
 import com.example.ui.components.FramedUserAvatar
@@ -302,6 +304,33 @@ fun VoiceRoomScreen(
   onEquipCosmetic: (frameLevel: Long?, typingLevel: Long?, entryVideoLevel: Long?) -> Unit = { _, _, _ -> },
   isEntryVideoMuted: Boolean = false,
   onToggleEntryVideoMuted: () -> Unit = {},
+  cpLevelConfigs: Map<Int, CpLevelTierConfig> = emptyMap(),
+  ownEquippedCpFrameLevel: Long = -1L,
+  ownEquippedCpTypingLevel: Long = -1L,
+  ownEquippedCpEntryVideoLevel: Long = -1L,
+  ownEquippedCpCollisionLevel: Long = -1L,
+  onSaveCpTierConfig: (
+    cpLevel: Int,
+    entryVideoLink: String,
+    entryVideoUri: Uri?,
+    frameLink: String,
+    frameUri: Uri?,
+    typingBannerLink: String,
+    typingBannerUri: Uri?,
+    badgeLink: String,
+    badgeUri: Uri?,
+    seatCollisionLink: String,
+    seatCollisionUri: Uri?,
+    collisionStyle: String,
+    rewardCoins: Long,
+    onDone: () -> Unit,
+  ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _, _, onDone -> onDone() },
+  onEquipCpCosmetic: (
+    cpFrameLevel: Long?,
+    cpTypingLevel: Long?,
+    cpEntryVideoLevel: Long?,
+    cpCollisionLevel: Long?,
+  ) -> Unit = { _, _, _, _ -> },
 ) {
   val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
   val coroutineScope = rememberCoroutineScope()
@@ -773,6 +802,54 @@ fun VoiceRoomScreen(
       val hostPairInfo = remember(hostPairCp?.cpXp, hostPairCp?.acceptedAtMs) {
         hostPairCp?.let { SwarUserIdentity.cpLevelInfoFor(it.cpXp, it.acceptedAtMs) }
       }
+      val hostLeftColChoice = if (topSeats.size >= 2) {
+        val uid = topSeats[0].occupantUid
+        if (uid == currentUserId) ownEquippedCpCollisionLevel else (userProfiles[uid]?.equippedCpCollisionLevel ?: -1L)
+      } else -1L
+      val hostRightColChoice = if (topSeats.size >= 2) {
+        val uid = topSeats[1].occupantUid
+        if (uid == currentUserId) ownEquippedCpCollisionLevel else (userProfiles[uid]?.equippedCpCollisionLevel ?: -1L)
+      } else -1L
+      val hostColChoice = when {
+        hostLeftColChoice > 0L -> hostLeftColChoice
+        hostRightColChoice > 0L -> hostRightColChoice
+        hostLeftColChoice == 0L && hostRightColChoice == 0L -> 0L
+        else -> -1L
+      }
+      val hostCollisionCfg = remember(hostPairInfo?.level, cpLevelConfigs, hostColChoice) {
+        hostPairInfo?.let { SwarUserIdentity.resolvedCpCollisionConfig(it.level, cpLevelConfigs, hostColChoice) }
+      }
+      val hostCollisionStyle = hostCollisionCfg?.collisionStyle?.ifBlank {
+        hostPairInfo?.let { SwarUserIdentity.cpTierForLevel(it.level).defaultCollisionStyle } ?: "heart_clash"
+      } ?: (hostPairInfo?.let { SwarUserIdentity.cpTierForLevel(it.level).defaultCollisionStyle } ?: "heart_clash")
+
+      fun resolveCombinedFrameForUid(uid: String, baseLevel: Int, baseEquippedFrame: Long): String {
+        val cpRel = SwarUserIdentity.findAcceptedCpForUser(uid, acceptedCpLinks)
+        val cpLvl = cpRel?.let { SwarUserIdentity.cpLevelInfoFor(it.cpXp, it.acceptedAtMs).level } ?: 0
+        val cpChoice = if (uid == currentUserId) ownEquippedCpFrameLevel else (userProfiles[uid]?.equippedCpFrameLevel ?: -1L)
+        val cpExplicit = if (cpLvl > 0 && cpChoice > 0L) {
+          SwarUserIdentity.resolvedCpFrameUrl(cpLvl, cpLevelConfigs, cpChoice)
+        } else ""
+        val regular = SwarUserIdentity.resolvedFrameUrl(baseLevel, levelConfigs, baseEquippedFrame)
+        val cpAuto = if (cpLvl > 0 && baseEquippedFrame != 0L && cpChoice != 0L) {
+          SwarUserIdentity.resolvedCpFrameUrl(cpLvl, cpLevelConfigs, -1L)
+        } else ""
+        return cpExplicit.ifBlank { regular }.ifBlank { cpAuto }
+      }
+
+      fun resolveCombinedTypingForUid(uid: String, baseLevel: Int, baseEquippedTyping: Long): String {
+        val cpRel = SwarUserIdentity.findAcceptedCpForUser(uid, acceptedCpLinks)
+        val cpLvl = cpRel?.let { SwarUserIdentity.cpLevelInfoFor(it.cpXp, it.acceptedAtMs).level } ?: 0
+        val cpChoice = if (uid == currentUserId) ownEquippedCpTypingLevel else (userProfiles[uid]?.equippedCpTypingLevel ?: -1L)
+        val cpExplicit = if (cpLvl > 0 && cpChoice > 0L) {
+          SwarUserIdentity.resolvedCpTypingBannerUrl(cpLvl, cpLevelConfigs, cpChoice)
+        } else ""
+        val regular = SwarUserIdentity.resolvedTypingBannerUrl(baseLevel, levelConfigs, baseEquippedTyping)
+        val cpAuto = if (cpLvl > 0 && baseEquippedTyping != 0L && cpChoice != 0L) {
+          SwarUserIdentity.resolvedCpTypingBannerUrl(cpLvl, cpLevelConfigs, -1L)
+        } else ""
+        return cpExplicit.ifBlank { regular }.ifBlank { cpAuto }
+      }
 
       Box(
         modifier = Modifier
@@ -784,6 +861,8 @@ fun VoiceRoomScreen(
             info = hostPairInfo,
             startCenterFractionX = 0.34f,
             endCenterFractionX = 0.66f,
+            customCollisionUrl = hostCollisionCfg?.seatCollisionUrl.orEmpty(),
+            collisionStyle = hostCollisionStyle,
             modifier = Modifier.matchParentSize(),
           )
         }
@@ -805,10 +884,10 @@ fun VoiceRoomScreen(
               } else {
                 userProfiles[occUid]?.equippedFrameLevel ?: -1L
               }
-              SwarUserIdentity.resolvedFrameUrl(
-                SwarUserIdentity.levelForCoins(occHp).level,
-                levelConfigs,
-                occEquippedFrame,
+              resolveCombinedFrameForUid(
+                uid = occUid,
+                baseLevel = SwarUserIdentity.levelForCoins(occHp).level,
+                baseEquippedFrame = occEquippedFrame,
               )
             } else ""
             val isCpPartnerSeated = SwarUserIdentity.findAcceptedCpForUser(occUid, acceptedCpLinks) != null
@@ -866,10 +945,28 @@ fun VoiceRoomScreen(
               val info = remember(rel.cpXp, rel.acceptedAtMs) {
                 SwarUserIdentity.cpLevelInfoFor(rel.cpXp, rel.acceptedAtMs)
               }
+              val leftUid = rowSeats.getOrNull(col)?.occupantUid.orEmpty()
+              val rightUid = rowSeats.getOrNull(col + 1)?.occupantUid.orEmpty()
+              val lChoice = if (leftUid == currentUserId) ownEquippedCpCollisionLevel else (userProfiles[leftUid]?.equippedCpCollisionLevel ?: -1L)
+              val rChoice = if (rightUid == currentUserId) ownEquippedCpCollisionLevel else (userProfiles[rightUid]?.equippedCpCollisionLevel ?: -1L)
+              val pairColChoice = when {
+                lChoice > 0L -> lChoice
+                rChoice > 0L -> rChoice
+                lChoice == 0L && rChoice == 0L -> 0L
+                else -> -1L
+              }
+              val pairCollisionCfg = remember(info.level, cpLevelConfigs, pairColChoice) {
+                SwarUserIdentity.resolvedCpCollisionConfig(info.level, cpLevelConfigs, pairColChoice)
+              }
+              val pairCollisionStyle = pairCollisionCfg?.collisionStyle?.ifBlank {
+                SwarUserIdentity.cpTierForLevel(info.level).defaultCollisionStyle
+              } ?: SwarUserIdentity.cpTierForLevel(info.level).defaultCollisionStyle
               AdjacentCpSeatBridgeCanvas(
                 info = info,
                 startCenterFractionX = (col + 0.5f) / 5f,
                 endCenterFractionX = (col + 1.5f) / 5f,
+                customCollisionUrl = pairCollisionCfg?.seatCollisionUrl.orEmpty(),
+                collisionStyle = pairCollisionStyle,
                 modifier = Modifier.matchParentSize(),
               )
             }
@@ -894,10 +991,10 @@ fun VoiceRoomScreen(
                     } else {
                       userProfiles[occUid]?.equippedFrameLevel ?: -1L
                     }
-                    SwarUserIdentity.resolvedFrameUrl(
-                      SwarUserIdentity.levelForCoins(occHp).level,
-                      levelConfigs,
-                      occEquippedFrame,
+                    resolveCombinedFrameForUid(
+                      uid = occUid,
+                      baseLevel = SwarUserIdentity.levelForCoins(occHp).level,
+                      baseEquippedFrame = occEquippedFrame,
                     )
                   } else ""
                   val isCpPartnerSeated = SwarUserIdentity.findAcceptedCpForUser(occUid, acceptedCpLinks) != null
@@ -982,7 +1079,7 @@ fun VoiceRoomScreen(
               userProfiles[msg.senderUid]?.equippedTypingLevel ?: -1L
             }
             val senderTypingBannerUrl = if (msg.messageType == "text") {
-              SwarUserIdentity.resolvedTypingBannerUrl(senderLevel, levelConfigs, senderEquippedTyping)
+              resolveCombinedTypingForUid(msg.senderUid, senderLevel, senderEquippedTyping)
             } else {
               ""
             }
@@ -1016,8 +1113,8 @@ fun VoiceRoomScreen(
 
       // Live Text Message Composer (expands cleanly above bottom bar)
       val ownLevel = remember(effectiveOwnHp) { SwarUserIdentity.levelForCoins(effectiveOwnHp).level }
-      val ownActiveTypingBanner = remember(ownLevel, levelConfigs, ownEquippedTypingLevel) {
-        SwarUserIdentity.resolvedTypingBannerUrl(ownLevel, levelConfigs, ownEquippedTypingLevel)
+      val ownActiveTypingBanner = remember(ownLevel, levelConfigs, ownEquippedTypingLevel, cpLevelConfigs, acceptedCpLinks, ownEquippedCpTypingLevel) {
+        resolveCombinedTypingForUid(currentUserId, ownLevel, ownEquippedTypingLevel)
       }
       AnimatedVisibility(visible = showComposer) {
         Column(
@@ -1286,8 +1383,22 @@ fun VoiceRoomScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         val sheetEquippedFrame = if (isSelf) ownEquippedFrameLevel else (remoteProfile?.equippedFrameLevel ?: -1L)
-        val activeFrameUrl = remember(levelInfo.level, levelConfigs, sheetEquippedFrame) {
-          SwarUserIdentity.resolvedFrameUrl(levelInfo.level, levelConfigs, sheetEquippedFrame)
+        val sheetCpRel = remember(profileTarget.uid, acceptedCpLinks) {
+          SwarUserIdentity.findAcceptedCpForUser(profileTarget.uid, acceptedCpLinks)
+        }
+        val sheetCpLevel = remember(sheetCpRel?.cpXp, sheetCpRel?.acceptedAtMs) {
+          sheetCpRel?.let { SwarUserIdentity.cpLevelInfoFor(it.cpXp, it.acceptedAtMs).level } ?: 0
+        }
+        val sheetCpFrameChoice = if (isSelf) ownEquippedCpFrameLevel else (remoteProfile?.equippedCpFrameLevel ?: -1L)
+        val activeFrameUrl = remember(levelInfo.level, levelConfigs, sheetEquippedFrame, sheetCpLevel, cpLevelConfigs, sheetCpFrameChoice) {
+          val cpExplicit = if (sheetCpLevel > 0 && sheetCpFrameChoice > 0L) {
+            SwarUserIdentity.resolvedCpFrameUrl(sheetCpLevel, cpLevelConfigs, sheetCpFrameChoice)
+          } else ""
+          val regular = SwarUserIdentity.resolvedFrameUrl(levelInfo.level, levelConfigs, sheetEquippedFrame)
+          val cpAuto = if (sheetCpLevel > 0 && sheetEquippedFrame != 0L && sheetCpFrameChoice != 0L) {
+            SwarUserIdentity.resolvedCpFrameUrl(sheetCpLevel, cpLevelConfigs, -1L)
+          } else ""
+          cpExplicit.ifBlank { regular }.ifBlank { cpAuto }
         }
         // 1. Top Circular DP with Animated Level Frame
         FramedUserAvatar(
@@ -1471,6 +1582,7 @@ fun VoiceRoomScreen(
           )
         }
 
+        var showSheetCpLevelCards by remember(profileTarget.uid) { mutableStateOf(false) }
         val targetCpRel = remember(profileTarget.uid, acceptedCpLinks) {
           SwarUserIdentity.findAcceptedCpForUser(profileTarget.uid, acceptedCpLinks)
         }
@@ -1495,6 +1607,17 @@ fun VoiceRoomScreen(
               }
             },
           )
+          OutlinedButton(
+            onClick = { showSheetCpLevelCards = true },
+            modifier = Modifier
+              .fillMaxWidth()
+              .minimumInteractiveComponentSize()
+              .testTag("sheet_open_cp_cards_button"),
+          ) {
+            Icon(Icons.Filled.Favorite, contentDescription = null, tint = Color(0xFFFF4081), modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("CP 20 लेवल कार्ड्स व दिल-टकराव देखें", color = Color(0xFFFFD1E3), fontWeight = FontWeight.Bold)
+          }
         } else if (!isSelf && ownCpRel == null) {
           OutlinedButton(
             onClick = {
@@ -1510,6 +1633,26 @@ fun VoiceRoomScreen(
             Spacer(modifier = Modifier.width(8.dp))
             Text("CP पार्टनर जोड़ने का अनुरोध भेजें", color = Color(0xFFFFB2CE), fontWeight = FontWeight.Bold)
           }
+        }
+        if (showSheetCpLevelCards) {
+          CpLevelCardsShowcaseDialog(
+            currentUserId = profileTarget.uid,
+            activeCpLink = targetCpRel ?: ownCpRel,
+            cpLevelConfigs = cpLevelConfigs,
+            isAdminUser = isAdminUser,
+            isUploadingMedia = isUploadingMedia,
+            sampleAvatarUrl = resolvedAvatar,
+            sampleDisplayName = resolvedName,
+            equippedCpFrameLevel = if (isSelf) ownEquippedCpFrameLevel else (remoteProfile?.equippedCpFrameLevel ?: -1L),
+            equippedCpTypingLevel = if (isSelf) ownEquippedCpTypingLevel else (remoteProfile?.equippedCpTypingLevel ?: -1L),
+            equippedCpEntryVideoLevel = if (isSelf) ownEquippedCpEntryVideoLevel else (remoteProfile?.equippedCpEntryVideoLevel ?: -1L),
+            equippedCpCollisionLevel = if (isSelf) ownEquippedCpCollisionLevel else (remoteProfile?.equippedCpCollisionLevel ?: -1L),
+            onEquipCpCosmetic = if (isSelf) onEquipCpCosmetic else { _, _, _, _ -> },
+            onSaveCpTierConfig = onSaveCpTierConfig,
+            isEntryVideoMuted = isEntryVideoMuted,
+            onToggleEntryVideoMuted = onToggleEntryVideoMuted,
+            onDismiss = { showSheetCpLevelCards = false },
+          )
         }
 
         if (showSheetLevelCards) {

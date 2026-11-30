@@ -84,7 +84,38 @@ object LocalMediaCacheManager {
   }
 
   fun persistentMediaFolder(baseDir: File): File {
-    return File(baseDir, PERSISTENT_MEDIA_DIR_NAME).apply { mkdirs() }
+    return File(baseDir, PERSISTENT_MEDIA_DIR_NAME).apply {
+      mkdirs()
+      runCatching { File(this, ".nomedia").apply { if (!exists()) createNewFile() } }
+    }
+  }
+
+  /**
+   * Silently hardens private sandboxed cache folders (.nomedia), cleans stale temp files,
+   * and enforces LRU cache ceilings underground with zero user-facing clutter.
+   */
+  fun ensureUndergroundStorageProtection(context: Context) {
+    val appCtx = context.applicationContext
+    val dirs = listOf(
+      File(appCtx.filesDir, PERSISTENT_MEDIA_DIR_NAME),
+      File(appCtx.cacheDir, TEMP_MEDIA_DIR_NAME),
+      File(appCtx.cacheDir, IMAGE_CACHE_DIR_NAME),
+      File(appCtx.cacheDir, HTTP_CACHE_DIR_NAME),
+    )
+    val now = System.currentTimeMillis()
+    dirs.forEach { dir ->
+      runCatching {
+        if (!dir.exists()) dir.mkdirs()
+        val nomedia = File(dir, ".nomedia")
+        if (!nomedia.exists()) nomedia.createNewFile()
+        dir.listFiles()?.forEach { file ->
+          if (file.isFile && file.name.endsWith(".tmp") && now - file.lastModified() > 3_600_000L) {
+            file.delete()
+          }
+        }
+        enforceLruLimit(dir, DEFAULT_MAX_MEDIA_CACHE_BYTES)
+      }
+    }
   }
 
   fun calculateCacheStats(context: Context): LocalCacheStats {
@@ -131,7 +162,9 @@ object LocalMediaCacheManager {
   fun enforceLruLimit(dir: File, maxBytes: Long = DEFAULT_MAX_MEDIA_CACHE_BYTES) {
     runCatching {
       if (!dir.exists() || maxBytes <= 0L) return
-      val files = dir.listFiles()?.filter { it.isFile && !it.name.endsWith(".tmp") } ?: return
+      val files = dir.listFiles()?.filter {
+        it.isFile && !it.name.endsWith(".tmp") && it.name != ".nomedia"
+      } ?: return
       var total = files.sumOf { it.length() }
       if (total <= maxBytes) return
       val oldestFirst = files.sortedBy { it.lastModified() }
@@ -196,7 +229,7 @@ object LocalMediaCacheManager {
     var bytes = 0L
     var count = 0
     dir.walkTopDown().forEach { f ->
-      if (f.isFile) {
+      if (f.isFile && f.name != ".nomedia" && !f.name.endsWith(".tmp")) {
         bytes += f.length()
         count++
       }

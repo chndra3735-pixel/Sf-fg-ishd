@@ -5,6 +5,7 @@ import com.example.R
 import com.example.data.model.AdminCoinGrantSummary
 import com.example.data.model.AdminLevelUpdateSummary
 import com.example.data.model.Conversation
+import com.example.data.model.CpLevelTierConfig
 import com.example.data.model.CpRelationship
 import com.example.data.model.DirectMessage
 import com.example.data.model.EmojiCatalogItem
@@ -1957,6 +1958,82 @@ class SwarRoomRepository(
     }
   }
 
+  // --- Admin-Managed 20-Level CP Cards (Frame, Entry Video, Typing Banner, Badge, Seat Heart Collision, Coins) ---
+
+  fun observeCpLevelConfigs(): Flow<Map<Int, CpLevelTierConfig>> = flow {
+    val uid = requireUserId()
+    val colRef = db.collection("cp_level_configs")
+    emitAll(
+      colRef.snapshots()
+        .map { snapshot ->
+          snapshot.toObjects(CpLevelTierConfig::class.java, ServerTimestampBehavior.ESTIMATE)
+            .associateBy { it.cpLevel.toInt() }
+        }
+        .catch { error -> handleFlowError(error, OperationType.LIST, "cp_level_configs", uid); throw error }
+    )
+  }
+
+  suspend fun upsertCpLevelConfig(
+    cpLevel: Int,
+    entryVideoUrl: String,
+    avatarFrameUrl: String,
+    typingBannerUrl: String,
+    badgeUrl: String,
+    seatCollisionUrl: String,
+    collisionStyle: String,
+    rewardCoins: Long,
+  ): Result<Unit> = runCatching {
+    val uid = requireUserId()
+    require(cpLevel in VALID_CP_TIER_LEVELS) { "अमान्य CP स्तर चयनित है (1-20)।" }
+    val safeStyle = if (collisionStyle in VALID_COLLISION_STYLES) collisionStyle else "heart_clash"
+    val docRef = db.collection("cp_level_configs").document(cpLevel.toString())
+    val payload = mapOf(
+      "cpLevel" to cpLevel.toLong(),
+      "entryVideoUrl" to entryVideoUrl.trim().take(800),
+      "avatarFrameUrl" to avatarFrameUrl.trim().take(800),
+      "typingBannerUrl" to typingBannerUrl.trim().take(800),
+      "badgeUrl" to badgeUrl.trim().take(800),
+      "seatCollisionUrl" to seatCollisionUrl.trim().take(800),
+      "collisionStyle" to safeStyle,
+      "rewardCoins" to rewardCoins.coerceIn(0L, 999999L),
+      "updatedByUid" to uid,
+      "updatedAt" to FieldValue.serverTimestamp(),
+    )
+    try {
+      docRef.set(payload).await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, docRef.path)
+      throw e
+    }
+  }
+
+  suspend fun updateEquippedCpCosmetics(
+    cpFrameLevel: Long,
+    cpTypingLevel: Long,
+    cpEntryVideoLevel: Long,
+    cpCollisionLevel: Long,
+  ): Result<Unit> = runCatching {
+    val uid = requireUserId()
+    val docRef = db.collection("users").document(uid)
+    val updates = mapOf(
+      "equippedCpFrameLevel" to cpFrameLevel.coerceIn(-1L, 20L),
+      "equippedCpTypingLevel" to cpTypingLevel.coerceIn(-1L, 20L),
+      "equippedCpEntryVideoLevel" to cpEntryVideoLevel.coerceIn(-1L, 20L),
+      "equippedCpCollisionLevel" to cpCollisionLevel.coerceIn(-1L, 20L),
+      "updatedAt" to FieldValue.serverTimestamp(),
+    )
+    try {
+      docRef.update(updates).await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+      throw e
+    }
+  }
+
   fun observeClaimedLevelTiers(): Flow<Set<Int>> = flow {
     val uid = requireUserId()
     val query = db.collection("level_claims").whereEqualTo("userId", uid)
@@ -2834,6 +2911,8 @@ class SwarRoomRepository(
 
   private companion object {
     val VALID_TIER_LEVELS = setOf(1, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120)
+    val VALID_CP_TIER_LEVELS = (1..20).toSet()
+    val VALID_COLLISION_STYLES = setOf("heart_clash", "royal_hearts", "flame_hearts", "starlight_hearts")
   }
 
   private fun handleFlowError(

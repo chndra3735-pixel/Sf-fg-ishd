@@ -790,6 +790,56 @@ class ExampleUnitTest {
       tmpDir.deleteRecursively()
     }
   }
+
+  @Test
+  fun cpLevelProgression_capsAt20LevelsAndResolvesCosmeticsAndCollision() {
+    assertEquals(20, SwarUserIdentity.MAX_CP_LEVEL)
+    assertEquals(20, SwarUserIdentity.cpLevelTiers.size)
+    assertEquals((1..20).toList(), SwarUserIdentity.cpLevelTiers.map { it.cpLevel })
+    assertEquals("CP Lv.1", SwarUserIdentity.cpLevelTiers.first().badgeLabel)
+    assertEquals("CP Lv.20", SwarUserIdentity.cpLevelTiers.last().badgeLabel)
+
+    val lv1 = SwarUserIdentity.cpLevelInfoFor(0L, System.currentTimeMillis())
+    assertEquals(1, lv1.level)
+    val lv3 = SwarUserIdentity.cpLevelInfoFor(350L, System.currentTimeMillis())
+    assertEquals(3, lv3.level)
+    // Massive XP caps strictly at CP Lv.20
+    val lvMax = SwarUserIdentity.cpLevelInfoFor(9_999_999L, System.currentTimeMillis())
+    assertEquals(20, lvMax.level)
+    assertEquals(1f, lvMax.progress, 0.0001f)
+    assertEquals(0L, lvMax.remainingXp)
+
+    val cpConfigs = mapOf(
+      2 to com.example.data.model.CpLevelTierConfig(
+        cpLevel = 2L,
+        avatarFrameUrl = "https://cdn.example.com/cp_frame_2.png",
+        seatCollisionUrl = "https://cdn.example.com/cp_clash_2.gif",
+        collisionStyle = "royal_hearts",
+      ),
+      15 to com.example.data.model.CpLevelTierConfig(
+        cpLevel = 15L,
+        avatarFrameUrl = "https://cdn.example.com/cp_frame_15.png",
+        entryVideoUrl = "https://cdn.example.com/cp_entry_15.mp4",
+        typingBannerUrl = "https://cdn.example.com/cp_typing_15.png",
+        seatCollisionUrl = "https://cdn.example.com/cp_clash_15.gif",
+        collisionStyle = "flame_hearts",
+      ),
+    )
+
+    // Unlocked up to CP Lv.10: resolves Lv.2 highest unlocked, keeps Lv.15 locked
+    assertEquals("https://cdn.example.com/cp_frame_2.png", SwarUserIdentity.resolvedCpFrameUrl(10, cpConfigs, -1L))
+    assertEquals("https://cdn.example.com/cp_clash_2.gif", SwarUserIdentity.resolvedCpCollisionConfig(10, cpConfigs, -1L)?.seatCollisionUrl)
+    assertNull(SwarUserIdentity.resolvedCpEntryVideo(10, cpConfigs, -1L))
+
+    // Unlocked up to CP Lv.16: auto resolves Lv.15, explicit 2L picks Lv.2, 0L sets plain
+    assertEquals("https://cdn.example.com/cp_frame_15.png", SwarUserIdentity.resolvedCpFrameUrl(16, cpConfigs, -1L))
+    assertEquals("https://cdn.example.com/cp_clash_2.gif", SwarUserIdentity.resolvedCpCollisionConfig(16, cpConfigs, 2L)?.seatCollisionUrl)
+    assertEquals("flame_hearts", SwarUserIdentity.resolvedCpCollisionConfig(16, cpConfigs, -1L)?.collisionStyle)
+    assertEquals("https://cdn.example.com/cp_typing_15.png", SwarUserIdentity.resolvedCpTypingBannerUrl(16, cpConfigs, -1L))
+    assertEquals(15, SwarUserIdentity.resolvedCpEntryVideo(16, cpConfigs, -1L)?.first?.cpLevel)
+    assertEquals("", SwarUserIdentity.resolvedCpFrameUrl(16, cpConfigs, 0L))
+    assertNull(SwarUserIdentity.resolvedCpCollisionConfig(16, cpConfigs, 0L))
+  }
 }
 
 

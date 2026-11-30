@@ -22,6 +22,7 @@ import com.example.audio.VoiceAudioEngine
 import com.example.data.model.AdminCoinGrantSummary
 import com.example.data.model.AdminLevelUpdateSummary
 import com.example.data.model.Conversation
+import com.example.data.model.CpLevelTierConfig
 import com.example.data.model.CpRelationship
 import com.example.data.model.DirectMessage
 import com.example.data.model.EmojiCatalogItem
@@ -172,9 +173,7 @@ class SwarRoomViewModel(
   )
   val isEntryVideoMuted: StateFlow<Boolean> = _isEntryVideoMuted.asStateFlow()
 
-  private val _isServerSaverEnabled = MutableStateFlow(
-    appContext?.let { LocalMediaCacheManager.isServerSaverEnabled(it) } ?: true
-  )
+  private val _isServerSaverEnabled = MutableStateFlow(true)
   val isServerSaverEnabled: StateFlow<Boolean> = _isServerSaverEnabled.asStateFlow()
 
   private val _localCacheStats = MutableStateFlow(LocalCacheStats())
@@ -295,6 +294,12 @@ class SwarRoomViewModel(
   // --- Per-Level Rewards (Entry Video, Animated Frame, Coins Bonus, Profile Badge) ---
   val levelConfigs: StateFlow<Map<Int, LevelTierConfig>> =
     repository.observeLevelConfigs()
+      .catch { emit(emptyMap()) }
+      .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+  // --- 20-Level CP Cards Rewards & Seat Heart-Collision Configs ---
+  val cpLevelConfigs: StateFlow<Map<Int, CpLevelTierConfig>> =
+    repository.observeCpLevelConfigs()
       .catch { emit(emptyMap()) }
       .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
@@ -632,19 +637,24 @@ class SwarRoomViewModel(
       }
     }
 
-    audioEngine.setServerSaverEnabled(_isServerSaverEnabled.value)
-    refreshLocalCacheStats()
+    audioEngine.setServerSaverEnabled(true)
+    appContext?.let { ctx ->
+      viewModelScope.launch(Dispatchers.IO) {
+        LocalMediaCacheManager.setServerSaverEnabled(ctx, true)
+        LocalMediaCacheManager.ensureUndergroundStorageProtection(ctx)
+        _localCacheStats.value = LocalMediaCacheManager.calculateCacheStats(ctx)
+      }
+    }
 
-    // Quietly prefetch level cosmetic assets onto local phone storage when Server Saver is enabled
+    // Quietly prefetch level cosmetic assets onto private local phone storage underground
     viewModelScope.launch {
-      combine(levelConfigs, _isServerSaverEnabled) { configs, saverOn -> configs to saverOn }
-        .collect { (configs, saverOn) ->
-          val ctx = appContext
-          if (saverOn && ctx != null && configs.isNotEmpty()) {
-            LocalMediaCacheManager.prefetchLevelConfigMedia(ctx, configs)
-            refreshLocalCacheStats()
-          }
+      levelConfigs.collect { configs ->
+        val ctx = appContext
+        if (ctx != null && configs.isNotEmpty()) {
+          LocalMediaCacheManager.prefetchLevelConfigMedia(ctx, configs)
+          refreshLocalCacheStats()
         }
+      }
     }
 
     // Observe global GitHub update repo configuration synced from Admin + BuildConfig.GITHUB_REPO
@@ -1279,17 +1289,27 @@ class SwarRoomViewModel(
           badgeTag = profile.clubTag,
         )
       }
-      // Play user's chosen (or highest unlocked) royal entry video inside THIS room only
+      // Play user's chosen (or highest unlocked) royal entry video — supporting both regular & unlocked CP entry video
       if (room != null && _activeRoomId.value == roomId) {
         val userLevel = SwarUserIdentity.levelForProfile(profile).level
         val configs = levelConfigs.value
-        val entryMatch = SwarUserIdentity.resolvedEntryVideo(userLevel, configs, profile.equippedEntryVideoLevel)
-        if (entryMatch != null) {
-          val (tier, entryUrl) = entryMatch
+        val activeCp = activeCpLink.value
+        val cpLevel = activeCp?.let { SwarUserIdentity.cpLevelInfoFor(it.cpXp, it.acceptedAtMs).level } ?: 0
+        val cpEntryMatch = if (cpLevel > 0 && profile.equippedCpEntryVideoLevel != 0L) {
+          SwarUserIdentity.resolvedCpEntryVideo(cpLevel, cpLevelConfigs.value, profile.equippedCpEntryVideoLevel)
+        } else null
+        val regularEntryMatch = SwarUserIdentity.resolvedEntryVideo(userLevel, configs, profile.equippedEntryVideoLevel)
+        val (resolvedBadgeLevel, entryUrl) = when {
+          cpEntryMatch != null && profile.equippedCpEntryVideoLevel > 0L -> cpEntryMatch.first.cpLevel to cpEntryMatch.second
+          regularEntryMatch != null -> regularEntryMatch.first.badgeLevel to regularEntryMatch.second
+          cpEntryMatch != null && profile.equippedEntryVideoLevel != 0L -> cpEntryMatch.first.cpLevel to cpEntryMatch.second
+          else -> 0 to ""
+        }
+        if (entryUrl.isNotBlank()) {
           repository.broadcastRoomEntryVideo(
             room = room,
             sender = profile,
-            badgeLevel = tier.badgeLevel,
+            badgeLevel = resolvedBadgeLevel,
             entryVideoUrl = entryUrl,
           ).onSuccess { entryEvent ->
             if (_activeRoomId.value == room.id && seenGiftEventIds.add(entryEvent.id)) {
@@ -2487,13 +2507,11 @@ class SwarRoomViewModel(
     _events.tryEmit(if (next) "एंट्री वीडियो की आवाज़ म्यूट की गई 🔇" else "एंट्री वीडियो की आवाज़ चालू की गई 🔊")
   }
 
-  fun toggleServerSaverEnabled(enabled: Boolean) {
-    _isServerSaverEnabled.value = enabled
-    appContext?.let { LocalMediaCacheManager.setServerSaverEnabled(it, enabled) }
-    audioEngine.setServerSaverEnabled(enabled)
-    _events.tryEmit(
-      if (enabled) "लोकल कैश व वॉइस सर्वर बचत मोड चालू ✓" else "सर्वर बचत मोड बंद किया गया"
-    )
+  fun toggleServerSaverEnabled(@Suppress("UNUSED_PARAMETER") enabled: Boolean) {
+    // Underground Server Saver & Local Phone Cache stays locked ON to prevent tampering
+    _isServerSaverEnabled.value = true
+    appContext?.let { LocalMediaCacheManager.setServerSaverEnabled(it, true) }
+    audioEngine.setServerSaverEnabled(true)
   }
 
   fun refreshLocalCacheStats() {
@@ -3433,6 +3451,127 @@ class SwarRoomViewModel(
       } finally {
         _isUploadingMedia.value = false
       }
+    }
+  }
+
+  fun saveCpLevelTierConfig(
+    cpLevel: Int,
+    entryVideoLink: String,
+    entryVideoUri: Uri?,
+    frameLink: String,
+    frameImageUri: Uri?,
+    typingBannerLink: String,
+    typingBannerImageUri: Uri?,
+    badgeLink: String,
+    badgeImageUri: Uri?,
+    seatCollisionLink: String,
+    seatCollisionImageUri: Uri?,
+    collisionStyle: String,
+    rewardCoins: Long,
+    onDone: () -> Unit = {},
+  ) {
+    if (!isAdminUser) {
+      _events.tryEmit("केवल एडमिन Gmail (chndra3735@gmail.com) से ही CP स्तर कार्ड सेटिंग बदली जा सकती है।")
+      return
+    }
+    viewModelScope.launch {
+      _isUploadingMedia.value = true
+      try {
+        suspend fun resolveOrUploadImage(rawLink: String, uri: Uri?, folder: String, errorLabel: String): String? {
+          var url = VideoLinkResolver.extractFirstHttpUrl(rawLink)
+          if (uri != null) {
+            val up = supabaseStorage.uploadMediaFromUri(
+              uri = uri,
+              folder = folder,
+              uid = currentUserId,
+              isVideo = false,
+            )
+            up.onSuccess { url = it }
+              .onFailure { err ->
+                _events.tryEmit(err.message ?: "$errorLabel अपलोड विफल")
+                return null
+              }
+          } else if (url.isNotBlank() && url.length <= 800 &&
+            !url.lowercase().let {
+              it.contains(".gif") || it.contains(".png") || it.contains(".webp") || it.contains(".jpg") || it.contains(".jpeg") || it.contains("supabase.co")
+            }
+          ) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+              VideoLinkResolver.resolveImageUrl(url)
+            }.onSuccess { resolved ->
+              if (resolved.length <= 800) url = resolved
+            }
+          }
+          return url
+        }
+
+        var finalEntryUrl = VideoLinkResolver.extractFirstHttpUrl(entryVideoLink)
+        if (entryVideoUri != null) {
+          val up = supabaseStorage.uploadMediaFromUri(
+            uri = entryVideoUri,
+            folder = "cp_entries",
+            uid = currentUserId,
+            isVideo = true,
+          )
+          up.onSuccess { finalEntryUrl = it }
+            .onFailure { err ->
+              _events.tryEmit(err.message ?: "CP एंट्री वीडियो अपलोड विफल")
+              return@launch
+            }
+        } else if (finalEntryUrl.isNotBlank()) {
+          finalEntryUrl = (VideoLinkResolver.instagramCanonicalReelUrl(finalEntryUrl) ?: finalEntryUrl).take(780)
+        }
+
+        val finalFrameUrl = resolveOrUploadImage(frameLink, frameImageUri, "cp_frames", "CP फ्रेम") ?: return@launch
+        val finalTypingUrl = resolveOrUploadImage(typingBannerLink, typingBannerImageUri, "cp_typing", "CP टाइपिंग पट्टी") ?: return@launch
+        val finalBadgeUrl = resolveOrUploadImage(badgeLink, badgeImageUri, "cp_badges", "CP बैज") ?: return@launch
+        val finalCollisionUrl = resolveOrUploadImage(seatCollisionLink, seatCollisionImageUri, "cp_collisions", "सीट टकराव एनीमेशन") ?: return@launch
+
+        repository.upsertCpLevelConfig(
+          cpLevel = cpLevel.coerceIn(1, SwarUserIdentity.MAX_CP_LEVEL),
+          entryVideoUrl = finalEntryUrl.take(800),
+          avatarFrameUrl = finalFrameUrl.take(800),
+          typingBannerUrl = finalTypingUrl.take(800),
+          badgeUrl = finalBadgeUrl.take(800),
+          seatCollisionUrl = finalCollisionUrl.take(800),
+          collisionStyle = collisionStyle,
+          rewardCoins = rewardCoins.coerceIn(0L, 999999L),
+        ).onSuccess {
+          _events.tryEmit("CP Lv.$cpLevel कार्ड व टकराव सेटिंग लाइव सेव हो गई! 💞")
+          onDone()
+        }.onFailure { err ->
+          _events.tryEmit(err.message ?: "CP कार्ड सेटिंग सेव करने में त्रुटि")
+        }
+      } finally {
+        _isUploadingMedia.value = false
+      }
+    }
+  }
+
+  fun equipCpCosmetic(
+    cpFrameLevel: Long? = null,
+    cpTypingLevel: Long? = null,
+    cpEntryVideoLevel: Long? = null,
+    cpCollisionLevel: Long? = null,
+  ) {
+    val profile = (userProfile.value as? UiState.Success)?.data ?: return
+    val nextFrame = (cpFrameLevel ?: profile.equippedCpFrameLevel).coerceIn(-1L, 20L)
+    val nextTyping = (cpTypingLevel ?: profile.equippedCpTypingLevel).coerceIn(-1L, 20L)
+    val nextEntry = (cpEntryVideoLevel ?: profile.equippedCpEntryVideoLevel).coerceIn(-1L, 20L)
+    val nextCollision = (cpCollisionLevel ?: profile.equippedCpCollisionLevel).coerceIn(-1L, 20L)
+    viewModelScope.launch {
+      repository.updateEquippedCpCosmetics(nextFrame, nextTyping, nextEntry, nextCollision)
+        .onSuccess {
+          val msg = if (nextFrame == 0L && nextTyping == 0L && nextEntry == 0L && nextCollision == 0L) {
+            "CP स्टाइल सादा सेट किया गया"
+          } else {
+            "CP स्टाइल सफलतापूर्वक लागू हो गया 💞"
+          }
+          _events.tryEmit(msg)
+        }
+        .onFailure { err ->
+          _events.tryEmit(err.message ?: "CP स्टाइल बदलने में त्रुटि")
+        }
     }
   }
 

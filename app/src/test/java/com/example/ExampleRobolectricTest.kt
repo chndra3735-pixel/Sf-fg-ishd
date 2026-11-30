@@ -2216,10 +2216,8 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `profile local storage card toggles server saver entry mute and clears local cache`() {
-    var serverSaver = true
-    var entryMuted = false
-    var cacheCleared = false
+  fun `profile hides local storage server saver and cache controls underground from screen`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
     val profileState = com.example.ui.viewmodel.UiState.Success(
       com.example.data.model.UserProfile(
         id = "u_storage",
@@ -2231,18 +2229,6 @@ class ExampleRobolectricTest {
     )
 
     composeTestRule.setContent {
-      val saverState = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(true) }
-      val muteState = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
-      val statsState = androidx.compose.runtime.remember {
-        androidx.compose.runtime.mutableStateOf(
-          com.example.data.repository.LocalCacheStats(
-            mediaBytes = 4_194_304L,
-            imageCacheBytes = 1_048_576L,
-            httpCacheBytes = 0L,
-            cachedMediaFiles = 6,
-          )
-        )
-      }
       SwarRoomTheme {
         com.example.ui.screens.ProfileScreen(
           profileState = profileState,
@@ -2251,41 +2237,36 @@ class ExampleRobolectricTest {
           onUploadAvatarDp = {},
           onUpdateProfile = { _, _, _, _, _ -> },
           onSignOut = {},
-          isEntryVideoMuted = muteState.value,
-          onToggleEntryVideoMuted = {
-            muteState.value = !muteState.value
-            entryMuted = muteState.value
-          },
-          isServerSaverEnabled = saverState.value,
-          onToggleServerSaverEnabled = { enabled ->
-            saverState.value = enabled
-            serverSaver = enabled
-          },
-          localCacheStats = statsState.value,
-          onClearLocalCache = {
-            cacheCleared = true
-            statsState.value = com.example.data.repository.LocalCacheStats()
-          },
         )
       }
     }
     composeTestRule.waitForIdle()
 
     composeTestRule.onNodeWithTag("profile_cosmetic_customizer_button").performScrollTo().assertIsDisplayed()
-    composeTestRule.onNodeWithTag("profile_local_storage_card").performScrollTo().assertIsDisplayed()
-    composeTestRule.onNodeWithTag("local_cache_size_text").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("profile_local_storage_card").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("profile_entry_mute_toggle").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("server_saver_toggle").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("local_cache_size_text").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("clear_local_cache_button").assertDoesNotExist()
 
-    composeTestRule.onNodeWithTag("profile_entry_mute_toggle").performScrollTo().performClick()
-    composeTestRule.waitForIdle()
-    assertEquals(true, entryMuted)
+    // Underground sandbox protection creates .nomedia isolation and cleans stale .tmp files only
+    val persistentDir = com.example.data.repository.LocalMediaCacheManager.persistentMediaFolder(context.filesDir)
+    val tempCacheDir = java.io.File(context.cacheDir, com.example.data.repository.LocalMediaCacheManager.TEMP_MEDIA_DIR_NAME)
+    val staleTmp = java.io.File(persistentDir, "orphan.tmp").apply {
+      writeText("partial")
+      setLastModified(System.currentTimeMillis() - 7_200_000L)
+    }
+    val validFile = java.io.File(persistentDir, "valid.mp4").apply {
+      writeText("cached_video")
+    }
 
-    composeTestRule.onNodeWithTag("server_saver_toggle").performScrollTo().performClick()
-    composeTestRule.waitForIdle()
-    assertEquals(false, serverSaver)
+    com.example.data.repository.LocalMediaCacheManager.ensureUndergroundStorageProtection(context)
 
-    composeTestRule.onNodeWithTag("clear_local_cache_button").performScrollTo().performClick()
-    composeTestRule.waitForIdle()
-    assertEquals(true, cacheCleared)
+    assertEquals(true, java.io.File(persistentDir, ".nomedia").exists())
+    assertEquals(true, java.io.File(tempCacheDir, ".nomedia").exists())
+    assertEquals(false, staleTmp.exists())
+    assertEquals(true, validFile.exists())
+    validFile.delete()
   }
 
   @Test
@@ -2712,6 +2693,227 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("bag_items_lazy_list").performScrollToNode(hasTestTag("bag_locked_card_40"))
     composeTestRule.onNodeWithTag("bag_locked_card_40").assertIsDisplayed()
     composeTestRule.onNodeWithTag("bag_wear_frame_40").assertDoesNotExist()
+  }
+
+  @Test
+  fun `CP partner dialog opens 20 CP level cards showcase and admin uploads collision frame video typing and badge`() {
+    val myUid = "u_admin_cp"
+    val partnerUid = "u_partner_cp"
+    val profile = com.example.data.model.UserProfile(
+      id = myUid,
+      userId = myUid,
+      displayName = "रॉयल एडमिन",
+      coins = 8_000L,
+      hp = 10_000L,
+    )
+    val cpLink = com.example.data.model.CpRelationship(
+      id = SwarUserIdentity.cpPairId(myUid, partnerUid),
+      memberUids = listOf(myUid, partnerUid),
+      memberNames = mapOf(myUid to "रॉयल एडमिन", partnerUid to "चाँदनी"),
+      memberNumericIds = mapOf(
+        myUid to SwarUserIdentity.numericIdForUid(myUid),
+        partnerUid to SwarUserIdentity.numericIdForUid(partnerUid),
+      ),
+      requesterUid = myUid,
+      recipientUid = partnerUid,
+      bondTitle = "सोलमेट",
+      status = "accepted",
+      cpXp = 9_999_999L,
+      acceptedAtMs = System.currentTimeMillis() - 10L * 86_400_000L,
+    )
+
+    var savedLevel = -1
+    var savedCollisionUrl = ""
+    var savedCollisionStyle = ""
+    var savedEntryUrl = ""
+    var savedFrameUrl = ""
+    var savedTypingUrl = ""
+    var savedBadgeUrl = ""
+    var savedCoins = -1L
+
+    composeTestRule.setContent {
+      SwarRoomTheme {
+        com.example.ui.screens.ProfileScreen(
+          profileState = com.example.ui.viewmodel.UiState.Success(profile),
+          isUploadingMedia = false,
+          isSupabaseConfigured = true,
+          isAdminUser = true,
+          onUploadAvatarDp = {},
+          onUpdateProfile = { _, _, _, _, _ -> },
+          onSignOut = {},
+          activeCpLink = cpLink,
+          onSaveCpTierConfig = { lvl, vidLink, _, frLink, _, typLink, _, bdgLink, _, colLink, _, colStyle, rewardCoins, onDone ->
+            savedLevel = lvl
+            savedEntryUrl = vidLink
+            savedFrameUrl = frLink
+            savedTypingUrl = typLink
+            savedBadgeUrl = bdgLink
+            savedCollisionUrl = colLink
+            savedCollisionStyle = colStyle
+            savedCoins = rewardCoins
+            onDone()
+          },
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("profile_cp_row").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("open_cp_level_cards_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("cp_level_cards_showcase_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("cp_level_cards_grid").performScrollToNode(hasTestTag("cp_level_card_1"))
+    composeTestRule.onNodeWithTag("cp_level_card_1").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("cp_level_cards_grid").performScrollToNode(hasTestTag("cp_level_card_20"))
+    composeTestRule.onNodeWithTag("cp_level_card_20").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("cp_level_tier_detail_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("cp_collision_style_flame_hearts").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("cp_tier_collision_input").performScrollTo().performTextInput("https://cdn.example.com/heart_clash_20.gif")
+    composeTestRule.onNodeWithTag("cp_tier_entry_video_input").performScrollTo().performTextInput("https://cdn.example.com/cp_entry_20.mp4")
+    composeTestRule.onNodeWithTag("cp_tier_frame_input").performScrollTo().performTextInput("https://cdn.example.com/cp_frame_20.png")
+    composeTestRule.onNodeWithTag("cp_tier_typing_banner_input").performScrollTo().performTextInput("https://cdn.example.com/cp_typing_20.png")
+    composeTestRule.onNodeWithTag("cp_tier_badge_input").performScrollTo().performTextInput("https://cdn.example.com/cp_badge_20.png")
+    composeTestRule.onNodeWithTag("cp_tier_coins_input").performScrollTo().performTextInput("5000")
+    composeTestRule.onNodeWithTag("save_cp_level_config_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+
+    assertEquals(20, savedLevel)
+    assertEquals("flame_hearts", savedCollisionStyle)
+    assertEquals("https://cdn.example.com/heart_clash_20.gif", savedCollisionUrl)
+    assertEquals("https://cdn.example.com/cp_entry_20.mp4", savedEntryUrl)
+    assertEquals("https://cdn.example.com/cp_frame_20.png", savedFrameUrl)
+    assertEquals("https://cdn.example.com/cp_typing_20.png", savedTypingUrl)
+    assertEquals("https://cdn.example.com/cp_badge_20.png", savedBadgeUrl)
+    assertEquals(5000L, savedCoins)
+  }
+
+  @Test
+  fun `voice room renders custom CP heart-collision bridge and opens 20 CP cards from partner sheet`() {
+    val room = com.example.data.model.VoiceRoom(
+      id = "room_cp_collision",
+      ownerId = "host_1",
+      ownerName = "होस्ट",
+      title = "दिल मिलन मंच",
+      roomCode = "778899",
+      seatCount = 10L,
+    )
+    val cpPair = com.example.data.model.CpRelationship(
+      id = SwarUserIdentity.cpPairId("guest_a", "guest_b"),
+      memberUids = listOf("guest_a", "guest_b"),
+      memberNames = mapOf("guest_a" to "राहुल", "guest_b" to "प्रिया"),
+      memberNumericIds = mapOf(
+        "guest_a" to SwarUserIdentity.numericIdForUid("guest_a"),
+        "guest_b" to SwarUserIdentity.numericIdForUid("guest_b"),
+      ),
+      requesterUid = "guest_a",
+      recipientUid = "guest_b",
+      bondTitle = "सोलमेट",
+      status = "accepted",
+      cpXp = 9_999_999L,
+      acceptedAtMs = System.currentTimeMillis() - 12L * 86_400_000L,
+    )
+    val cpConfigs = mapOf(
+      20 to com.example.data.model.CpLevelTierConfig(
+        cpLevel = 20L,
+        avatarFrameUrl = "https://cdn.example.com/cp_f20.png",
+        seatCollisionUrl = "https://cdn.example.com/custom_heart_collision_20.gif",
+        collisionStyle = "starlight_hearts",
+      ),
+    )
+    val seats = (0 until 10).map { idx ->
+      when (idx) {
+        0 -> com.example.data.model.RoomSeat(
+          id = "seat_0",
+          roomId = room.id,
+          roomOwnerId = room.ownerId,
+          seatIndex = 0L,
+          occupantUid = "host_1",
+          occupantName = "होस्ट",
+        )
+        2 -> com.example.data.model.RoomSeat(
+          id = "seat_2",
+          roomId = room.id,
+          roomOwnerId = room.ownerId,
+          seatIndex = 2L,
+          occupantUid = "guest_a",
+          occupantName = "राहुल",
+        )
+        3 -> com.example.data.model.RoomSeat(
+          id = "seat_3",
+          roomId = room.id,
+          roomOwnerId = room.ownerId,
+          seatIndex = 3L,
+          occupantUid = "guest_b",
+          occupantName = "प्रिया",
+        )
+        else -> com.example.data.model.RoomSeat(
+          id = "seat_$idx",
+          roomId = room.id,
+          roomOwnerId = room.ownerId,
+          seatIndex = idx.toLong(),
+        )
+      }
+    }
+
+    composeTestRule.setContent {
+      SwarRoomTheme {
+        com.example.ui.screens.VoiceRoomScreen(
+          room = room,
+          seats = seats,
+          messages = emptyList(),
+          currentUserId = "guest_a",
+          isAdminUser = false,
+          isUploadingMedia = false,
+          userCoins = 2000L,
+          emojiCatalog = emptyList(),
+          giftCatalog = emptyList(),
+          latestMarqueeGift = null,
+          activeFullScreenGift = null,
+          isMicMuted = true,
+          isSpeakerOn = true,
+          isMonitorLoopbackOn = false,
+          micAudioLevel = 0f,
+          acceptedCpLinks = listOf(cpPair),
+          cpLevelConfigs = cpConfigs,
+          onLeaveRoom = {},
+          onSeatTapped = { _, _, _ -> },
+          onLeaveSeat = {},
+          onToggleSeatLock = {},
+          onToggleMic = { _, _ -> },
+          onAudioPermissionGranted = {},
+          onToggleSpeaker = {},
+          onToggleMonitorLoopback = {},
+          onSendMessage = { _, _ -> },
+          onSendEmoji = {},
+          onAddCustomEmoji = { _, _, _, _, _, _ -> },
+          onUpdateCustomEmoji = { _, _, _, _, _, _, _, _ -> },
+          onDeleteCustomEmoji = { _, _ -> },
+          onSendGift = { _, _, _, _ -> },
+          onAddCustomGift = { _, _, _, _, _, _, _, _ -> },
+          onUpdateCustomGift = { _, _, _, _, _, _, _, _, _, _, _ -> },
+          onDeleteCustomGift = { _, _ -> },
+          onDismissFullScreenGift = {},
+          onClaimBonusCoins = {},
+          onUpdateRoomSettings = { _, _, _ -> },
+          onStartDirectChat = { _, _, _ -> },
+          onShowToast = {},
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("cp_adjacent_bridge_2_3").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("cp_collision_media_center").assertIsDisplayed()
+
+    composeTestRule.onAllNodesWithText("प्रिया").onFirst().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("sheet_open_cp_cards_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("cp_level_cards_showcase_dialog").assertIsDisplayed()
   }
 }
 

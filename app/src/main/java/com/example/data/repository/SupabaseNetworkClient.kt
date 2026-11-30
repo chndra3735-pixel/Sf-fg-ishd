@@ -190,12 +190,17 @@ object SupabaseNetworkClient {
     }
   }
 
+  private const val MAX_SINGLE_CACHE_FILE_BYTES = 45L * 1024L * 1024L
+
   private fun resolveMediaStorageDir(baseDir: File): File {
-    return if (baseDir.name == "files") {
-      File(baseDir, LocalMediaCacheManager.PERSISTENT_MEDIA_DIR_NAME).apply { mkdirs() }
+    val targetDir = if (baseDir.name == "files") {
+      File(baseDir, LocalMediaCacheManager.PERSISTENT_MEDIA_DIR_NAME)
     } else {
-      File(baseDir, LocalMediaCacheManager.TEMP_MEDIA_DIR_NAME).apply { mkdirs() }
+      File(baseDir, LocalMediaCacheManager.TEMP_MEDIA_DIR_NAME)
     }
+    targetDir.mkdirs()
+    runCatching { File(targetDir, ".nomedia").apply { if (!exists()) createNewFile() } }
+    return targetDir
   }
 
   private fun extractSafeExtension(remoteUrl: String): String {
@@ -234,29 +239,36 @@ object SupabaseNetworkClient {
     maxCacheBytes: Long = LocalMediaCacheManager.DEFAULT_MAX_MEDIA_CACHE_BYTES,
   ): File? {
     return runCatching {
-      findCachedMediaFile(cacheDir, remoteUrl)?.let { existing ->
+      val cleanUrl = remoteUrl.trim()
+      if (!cleanUrl.startsWith("https://", ignoreCase = true) && !cleanUrl.startsWith("http://", ignoreCase = true)) {
+        return@runCatching null
+      }
+      findCachedMediaFile(cacheDir, cleanUrl)?.let { existing ->
         return@runCatching existing
       }
       val dir = resolveMediaStorageDir(cacheDir)
-      val ext = extractSafeExtension(remoteUrl)
-      val key = sha256ShortKey(remoteUrl)
+      val ext = extractSafeExtension(cleanUrl)
+      val key = sha256ShortKey(cleanUrl)
       val target = File(dir, "media_$key.$ext")
+      if (!target.canonicalPath.startsWith(dir.canonicalPath)) {
+        return@runCatching null
+      }
       if (target.exists() && target.length() > 0L) {
         runCatching { target.setLastModified(System.currentTimeMillis()) }
         return@runCatching target
       }
       val requestBuilder = Request.Builder()
-        .url(remoteUrl)
+        .url(cleanUrl)
         .header(
           "User-Agent",
           "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
         )
         .get()
-      if (remoteUrl.contains("cdninstagram.com", ignoreCase = true) ||
-        remoteUrl.contains("fbcdn.net", ignoreCase = true)
+      if (cleanUrl.contains("cdninstagram.com", ignoreCase = true) ||
+        cleanUrl.contains("fbcdn.net", ignoreCase = true)
       ) {
         requestBuilder.header("Referer", "https://www.instagram.com/")
-      } else if (remoteUrl.contains("pinimg.com", ignoreCase = true)) {
+      } else if (cleanUrl.contains("pinimg.com", ignoreCase = true)) {
         requestBuilder.header("Referer", "https://www.pinterest.com/")
       }
       val request = requestBuilder.build()
@@ -267,15 +279,29 @@ object SupabaseNetworkClient {
           return@runCatching null
         }
         val body = response.body ?: return@runCatching null
+        val contentLen = body.contentLength()
+        if (contentLen > MAX_SINGLE_CACHE_FILE_BYTES) return@runCatching null
         val tmp = File(dir, "media_$key.tmp")
         var moved = false
         try {
+          var totalRead = 0L
+          var exceededCap = false
+          val buffer = ByteArray(16 * 1024)
           body.byteStream().use { input ->
             tmp.outputStream().use { output ->
-              input.copyTo(output)
+              while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                totalRead += read
+                if (totalRead > MAX_SINGLE_CACHE_FILE_BYTES) {
+                  exceededCap = true
+                  break
+                }
+                output.write(buffer, 0, read)
+              }
             }
           }
-          if (tmp.length() > 0L && tmp.renameTo(target)) {
+          if (!exceededCap && tmp.length() > 0L && tmp.renameTo(target)) {
             moved = true
             LocalMediaCacheManager.enforceLruLimit(dir, maxCacheBytes)
             target

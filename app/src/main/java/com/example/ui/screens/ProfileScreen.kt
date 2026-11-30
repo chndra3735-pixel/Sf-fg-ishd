@@ -29,13 +29,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
-import androidx.compose.material.icons.automirrored.filled.VolumeOff
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Backpack
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Diamond
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
@@ -44,7 +41,6 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MilitaryTech
 import androidx.compose.material.icons.filled.MonetizationOn
-import androidx.compose.material.icons.filled.SdStorage
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Style
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -63,13 +59,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -89,6 +82,7 @@ import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
 import com.example.data.model.AdminCoinGrantSummary
 import com.example.data.model.AdminLevelUpdateSummary
+import com.example.data.model.CpLevelTierConfig
 import com.example.data.model.CpRelationship
 import com.example.data.model.GiftCatalogItem
 import com.example.data.model.LevelTierConfig
@@ -101,6 +95,7 @@ import com.example.data.repository.AppUpdateInfo
 import com.example.data.repository.LocalCacheStats
 import com.example.ui.components.AdminUserAuditDialog
 import com.example.ui.components.AppUpdateCenterDialog
+import com.example.ui.components.CpLevelCardsShowcaseDialog
 import com.example.ui.components.CpPartnerDialog
 import com.example.ui.components.FamilyCrestEmblem
 import com.example.ui.components.FramedUserAvatar
@@ -194,6 +189,29 @@ fun ProfileScreen(
   isClearingCache: Boolean = false,
   onRefreshCacheStats: () -> Unit = {},
   onClearLocalCache: () -> Unit = {},
+  cpLevelConfigs: Map<Int, CpLevelTierConfig> = emptyMap(),
+  onSaveCpTierConfig: (
+    cpLevel: Int,
+    entryVideoLink: String,
+    entryVideoUri: Uri?,
+    frameLink: String,
+    frameUri: Uri?,
+    typingBannerLink: String,
+    typingBannerUri: Uri?,
+    badgeLink: String,
+    badgeUri: Uri?,
+    seatCollisionLink: String,
+    seatCollisionUri: Uri?,
+    collisionStyle: String,
+    rewardCoins: Long,
+    onDone: () -> Unit,
+  ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _, _, onDone -> onDone() },
+  onEquipCpCosmetic: (
+    cpFrameLevel: Long?,
+    cpTypingLevel: Long?,
+    cpEntryVideoLevel: Long?,
+    cpCollisionLevel: Long?,
+  ) -> Unit = { _, _, _, _ -> },
 ) {
   var showEditDialog by remember { mutableStateOf(false) }
   var showWalletDialog by remember { mutableStateOf(false) }
@@ -202,6 +220,7 @@ fun ProfileScreen(
   var showLevelDialog by remember { mutableStateOf(false) }
   var levelDialogInitialTab by remember { mutableIntStateOf(0) }
   var showCpPartnerDialog by remember { mutableStateOf(false) }
+  var showCpLevelCardsDialog by remember { mutableStateOf(false) }
   var showLanguageDialog by remember { mutableStateOf(false) }
   var showUpdateCenterDialog by remember { mutableStateOf(false) }
   var showAdminAuditDialog by remember { mutableStateOf(false) }
@@ -209,9 +228,6 @@ fun ProfileScreen(
   var activeFeatureInfo by remember { mutableStateOf<ProfileInfoPayload?>(null) }
 
   val context = LocalContext.current
-  LaunchedEffect(Unit) {
-    onRefreshCacheStats()
-  }
 
   val dpPicker = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.PickVisualMedia(),
@@ -229,12 +245,37 @@ fun ProfileScreen(
   val levelInfo = remember(profile?.hp) {
     SwarUserIdentity.levelForProfile(profile)
   }
-  val activeFrameUrl = remember(levelInfo.level, levelConfigs, profile?.equippedFrameLevel) {
-    SwarUserIdentity.resolvedFrameUrl(
+  val activeCpLevel = remember(activeCpLink?.cpXp, activeCpLink?.acceptedAtMs) {
+    activeCpLink?.let { SwarUserIdentity.cpLevelInfoFor(it.cpXp, it.acceptedAtMs).level } ?: 0
+  }
+  val activeFrameUrl = remember(
+    levelInfo.level,
+    levelConfigs,
+    profile?.equippedFrameLevel,
+    activeCpLevel,
+    cpLevelConfigs,
+    profile?.equippedCpFrameLevel,
+  ) {
+    val cpExplicit = if (activeCpLevel > 0 && (profile?.equippedCpFrameLevel ?: -1L) > 0L) {
+      SwarUserIdentity.resolvedCpFrameUrl(
+        cpLevel = activeCpLevel,
+        configs = cpLevelConfigs,
+        equippedLevel = profile?.equippedCpFrameLevel ?: -1L,
+      )
+    } else ""
+    val regular = SwarUserIdentity.resolvedFrameUrl(
       level = levelInfo.level,
       configs = levelConfigs,
       equippedLevel = profile?.equippedFrameLevel ?: -1L,
     )
+    val cpAuto = if (
+      activeCpLevel > 0 &&
+      (profile?.equippedFrameLevel ?: -1L) != 0L &&
+      (profile?.equippedCpFrameLevel ?: -1L) != 0L
+    ) {
+      SwarUserIdentity.resolvedCpFrameUrl(activeCpLevel, cpLevelConfigs, -1L)
+    } else ""
+    cpExplicit.ifBlank { regular }.ifBlank { cpAuto }
   }
   val unlockedBagItemCount = remember(levelInfo.level, levelConfigs) {
     val unlocked = SwarUserIdentity.unlockedTiersForLevel(levelInfo.level)
@@ -873,152 +914,6 @@ fun ProfileScreen(
       }
     }
 
-    // Local Phone Storage Cache & Voice Server Cost Saver Card
-    Surface(
-      shape = RoundedCornerShape(18.dp),
-      color = Color.White,
-      shadowElevation = 1.dp,
-      modifier = Modifier
-        .fillMaxWidth()
-        .border(1.dp, Color(0xFFE0EBFA), RoundedCornerShape(18.dp))
-        .testTag("profile_local_storage_card"),
-    ) {
-      Column(
-        modifier = Modifier.padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-      ) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          Box(
-            modifier = Modifier
-              .size(34.dp)
-              .clip(CircleShape)
-              .background(Color(0xFFE1F3FF)),
-            contentAlignment = Alignment.Center,
-          ) {
-            Icon(Icons.Filled.SdStorage, contentDescription = null, tint = Color(0xFF006CB5), modifier = Modifier.size(19.dp))
-          }
-          Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = "लोकल स्टोरेज और सर्वर बचत",
-              style = MaterialTheme.typography.titleSmall,
-              color = Color(0xFF171A23),
-              fontWeight = FontWeight.ExtraBold,
-            )
-            Text(
-              text = "वीडियो, फ्रेम व पट्टी फोन की मेमोरी में सेव रखकर सर्वर खर्च बचाएं",
-              style = MaterialTheme.typography.labelSmall,
-              color = Color(0xFF6B7388),
-            )
-          }
-        }
-
-        // Entry Video Audio Mute / Unmute Switch
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-          Icon(
-            imageVector = if (isEntryVideoMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-            contentDescription = null,
-            tint = if (isEntryVideoMuted) SwarCoral else Color(0xFF006CB5),
-            modifier = Modifier.size(20.dp),
-          )
-          Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = "एंट्री वीडियो आवाज़ म्यूट",
-              style = MaterialTheme.typography.labelLarge,
-              color = Color(0xFF171A23),
-              fontWeight = FontWeight.Bold,
-            )
-            Text(
-              text = if (isEntryVideoMuted) "म्यूट सक्रिय — प्रवेश वीडियो बिना आवाज़ चलेगा" else "चालू — प्रवेश वीडियो की आवाज़ सुनाई देगी",
-              style = MaterialTheme.typography.labelSmall,
-              color = Color(0xFF6B7388),
-            )
-          }
-          Switch(
-            checked = isEntryVideoMuted,
-            onCheckedChange = { onToggleEntryVideoMuted() },
-            colors = SwitchDefaults.colors(
-              checkedThumbColor = Color.White,
-              checkedTrackColor = SwarCoral,
-            ),
-            modifier = Modifier.testTag("profile_entry_mute_toggle"),
-          )
-        }
-
-        HorizontalDivider(color = Color(0xFFF0F2F7))
-
-        // Server Cost Saver (Local Phone Media Cache + Low-Bandwidth Voice DTX)
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-          Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = "लोकल फोन कैश व वॉइस डेटा सेवर",
-              style = MaterialTheme.typography.labelLarge,
-              color = Color(0xFF171A23),
-              fontWeight = FontWeight.Bold,
-            )
-            Text(
-              text = if (isServerSaverEnabled) {
-                "सक्रिय ✓ • मीडिया फोन में सेव और वॉइस बैंडविड्थ ऑप्टिमाइज्ड"
-              } else {
-                "बंद • उच्च बिटरेट स्ट्रीमिंग सक्रिय"
-              },
-              style = MaterialTheme.typography.labelSmall,
-              color = if (isServerSaverEnabled) Color(0xFF1B873F) else Color(0xFF6B7388),
-            )
-          }
-          Switch(
-            checked = isServerSaverEnabled,
-            onCheckedChange = onToggleServerSaverEnabled,
-            colors = SwitchDefaults.colors(
-              checkedThumbColor = Color.White,
-              checkedTrackColor = Color(0xFF1B873F),
-            ),
-            modifier = Modifier.testTag("server_saver_toggle"),
-          )
-        }
-
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-          Text(
-            text = "फोन कैश: ${localCacheStats.formattedSize} (${localCacheStats.cachedMediaFiles} फ़ाइलें)",
-            style = MaterialTheme.typography.labelMedium,
-            color = Color(0xFF3A4362),
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier
-              .weight(1f)
-              .testTag("local_cache_size_text"),
-          )
-          OutlinedButton(
-            onClick = onClearLocalCache,
-            enabled = !isClearingCache,
-            shape = RoundedCornerShape(10.dp),
-            modifier = Modifier.testTag("clear_local_cache_button"),
-          ) {
-            if (isClearingCache) {
-              CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-            } else {
-              Icon(Icons.Filled.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
-              Spacer(modifier = Modifier.width(4.dp))
-              Text("कैश साफ़ करें", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-            }
-          }
-        }
-      }
-    }
-
     if (!isSupabaseConfigured) {
       SupabaseConfigNoticeCard(isConfigured = false)
     }
@@ -1196,7 +1091,32 @@ fun ProfileScreen(
       onSendRequestById = onSendCpRequestById,
       onAcceptRequest = onAcceptCpRequest,
       onDeclineOrBreak = onDeclineOrBreakCp,
+      onOpenCpLevelCards = {
+        showCpPartnerDialog = false
+        showCpLevelCardsDialog = true
+      },
       onDismiss = { showCpPartnerDialog = false },
+    )
+  }
+
+  if (showCpLevelCardsDialog) {
+    CpLevelCardsShowcaseDialog(
+      currentUserId = profile?.userId.orEmpty(),
+      activeCpLink = activeCpLink,
+      cpLevelConfigs = cpLevelConfigs,
+      isAdminUser = isAdminUser,
+      isUploadingMedia = isUploadingMedia,
+      sampleAvatarUrl = profile?.avatarUrl.orEmpty(),
+      sampleDisplayName = displayName,
+      equippedCpFrameLevel = profile?.equippedCpFrameLevel ?: -1L,
+      equippedCpTypingLevel = profile?.equippedCpTypingLevel ?: -1L,
+      equippedCpEntryVideoLevel = profile?.equippedCpEntryVideoLevel ?: -1L,
+      equippedCpCollisionLevel = profile?.equippedCpCollisionLevel ?: -1L,
+      onEquipCpCosmetic = onEquipCpCosmetic,
+      onSaveCpTierConfig = onSaveCpTierConfig,
+      isEntryVideoMuted = isEntryVideoMuted,
+      onToggleEntryVideoMuted = onToggleEntryVideoMuted,
+      onDismiss = { showCpLevelCardsDialog = false },
     )
   }
 }

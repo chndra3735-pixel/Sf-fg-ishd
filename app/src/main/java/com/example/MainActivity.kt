@@ -418,6 +418,7 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
   val giftUploadError by viewModel.giftUploadError.collectAsStateWithLifecycle()
   val emojiUploadError by viewModel.emojiUploadError.collectAsStateWithLifecycle()
   val levelConfigs by viewModel.levelConfigs.collectAsStateWithLifecycle()
+  val cpLevelConfigs by viewModel.cpLevelConfigs.collectAsStateWithLifecycle()
   val claimedLevelTiers by viewModel.claimedLevelTiers.collectAsStateWithLifecycle()
   val activeRoomPresence by viewModel.activeRoomPresence.collectAsStateWithLifecycle()
   val configuredGithubRepo by viewModel.configuredGithubRepo.collectAsStateWithLifecycle()
@@ -761,6 +762,32 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
         },
         isEntryVideoMuted = isEntryVideoMuted,
         onToggleEntryVideoMuted = { viewModel.toggleEntryVideoMuted() },
+        cpLevelConfigs = cpLevelConfigs,
+        ownEquippedCpFrameLevel = userProfile?.equippedCpFrameLevel ?: -1L,
+        ownEquippedCpTypingLevel = userProfile?.equippedCpTypingLevel ?: -1L,
+        ownEquippedCpEntryVideoLevel = userProfile?.equippedCpEntryVideoLevel ?: -1L,
+        ownEquippedCpCollisionLevel = userProfile?.equippedCpCollisionLevel ?: -1L,
+        onSaveCpTierConfig = { cpLvl, vidLink, vidUri, frLink, frUri, typLink, typUri, bdgLink, bdgUri, colLink, colUri, colStyle, coinsReward, onDone ->
+          viewModel.saveCpLevelTierConfig(
+            cpLevel = cpLvl,
+            entryVideoLink = vidLink,
+            entryVideoUri = vidUri,
+            frameLink = frLink,
+            frameImageUri = frUri,
+            typingBannerLink = typLink,
+            typingBannerImageUri = typUri,
+            badgeLink = bdgLink,
+            badgeImageUri = bdgUri,
+            seatCollisionLink = colLink,
+            seatCollisionImageUri = colUri,
+            collisionStyle = colStyle,
+            rewardCoins = coinsReward,
+            onDone = onDone,
+          )
+        },
+        onEquipCpCosmetic = { frLvl, typLvl, entLvl, colLvl ->
+          viewModel.equipCpCosmetic(frLvl, typLvl, entLvl, colLvl)
+        },
       )
       SnackbarHost(
         hostState = snackbarHostState,
@@ -961,6 +988,28 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
           isClearingCache = isClearingCache,
           onRefreshCacheStats = { viewModel.refreshLocalCacheStats() },
           onClearLocalCache = { viewModel.clearLocalMediaCache() },
+          cpLevelConfigs = cpLevelConfigs,
+          onSaveCpTierConfig = { cpLvl, vidLink, vidUri, frLink, frUri, typLink, typUri, bdgLink, bdgUri, colLink, colUri, colStyle, coinsReward, onDone ->
+            viewModel.saveCpLevelTierConfig(
+              cpLevel = cpLvl,
+              entryVideoLink = vidLink,
+              entryVideoUri = vidUri,
+              frameLink = frLink,
+              frameImageUri = frUri,
+              typingBannerLink = typLink,
+              typingBannerImageUri = typUri,
+              badgeLink = bdgLink,
+              badgeImageUri = bdgUri,
+              seatCollisionLink = colLink,
+              seatCollisionImageUri = colUri,
+              collisionStyle = colStyle,
+              rewardCoins = coinsReward,
+              onDone = onDone,
+            )
+          },
+          onEquipCpCosmetic = { frLvl, typLvl, entLvl, colLvl ->
+            viewModel.equipCpCosmetic(frLvl, typLvl, entLvl, colLvl)
+          },
         )
       }
 

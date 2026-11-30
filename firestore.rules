@@ -51,6 +51,10 @@ service cloud.firestore {
              (!('equippedFrameLevel' in data.keys()) || (data.equippedFrameLevel is int && data.equippedFrameLevel >= -1 && data.equippedFrameLevel <= 120)) &&
              (!('equippedTypingLevel' in data.keys()) || (data.equippedTypingLevel is int && data.equippedTypingLevel >= -1 && data.equippedTypingLevel <= 120)) &&
              (!('equippedEntryVideoLevel' in data.keys()) || (data.equippedEntryVideoLevel is int && data.equippedEntryVideoLevel >= -1 && data.equippedEntryVideoLevel <= 120)) &&
+             (!('equippedCpFrameLevel' in data.keys()) || (data.equippedCpFrameLevel is int && data.equippedCpFrameLevel >= -1 && data.equippedCpFrameLevel <= 20)) &&
+             (!('equippedCpTypingLevel' in data.keys()) || (data.equippedCpTypingLevel is int && data.equippedCpTypingLevel >= -1 && data.equippedCpTypingLevel <= 20)) &&
+             (!('equippedCpEntryVideoLevel' in data.keys()) || (data.equippedCpEntryVideoLevel is int && data.equippedCpEntryVideoLevel >= -1 && data.equippedCpEntryVideoLevel <= 20)) &&
+             (!('equippedCpCollisionLevel' in data.keys()) || (data.equippedCpCollisionLevel is int && data.equippedCpCollisionLevel >= -1 && data.equippedCpCollisionLevel <= 20)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -239,6 +243,20 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function isValidCpLevelTierConfig(data) {
+      return data.cpLevel is int &&
+             data.cpLevel >= 1 && data.cpLevel <= 20 &&
+             data.entryVideoUrl is string && data.entryVideoUrl.size() <= 800 &&
+             data.avatarFrameUrl is string && data.avatarFrameUrl.size() <= 800 &&
+             data.typingBannerUrl is string && data.typingBannerUrl.size() <= 800 &&
+             data.badgeUrl is string && data.badgeUrl.size() <= 800 &&
+             data.seatCollisionUrl is string && data.seatCollisionUrl.size() <= 800 &&
+             data.collisionStyle in ['heart_clash', 'royal_hearts', 'flame_hearts', 'starlight_hearts'] &&
+             data.rewardCoins is int && data.rewardCoins >= 0 && data.rewardCoins <= 999999 &&
+             data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
     function isValidLevelClaim(data) {
       return data.userId is string && data.userId == request.auth.uid &&
              data.badgeLevel is int &&
@@ -322,7 +340,7 @@ service cloud.firestore {
                        request.auth.uid == userId &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'displayName', 'handle', 'avatarUrl', 'bio', 'gender', 'clubTag', 'coins', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'handle', 'avatarUrl', 'bio', 'gender', 'clubTag', 'coins', 'hp', 'equippedFrameLevel', 'equippedTypingLevel', 'equippedEntryVideoLevel', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'handle', 'avatarUrl', 'bio', 'gender', 'clubTag', 'coins', 'hp', 'equippedFrameLevel', 'equippedTypingLevel', 'equippedEntryVideoLevel', 'equippedCpFrameLevel', 'equippedCpTypingLevel', 'equippedCpEntryVideoLevel', 'equippedCpCollisionLevel', 'createdAt', 'updatedAt']) &&
                        isValidUserProfile(incoming());
 
       allow update: if isSignedIn() &&
@@ -331,7 +349,7 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt && (
                          (request.auth.uid == userId &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'handle', 'avatarUrl', 'bio', 'gender', 'clubTag', 'coins', 'hp', 'equippedFrameLevel', 'equippedTypingLevel', 'equippedEntryVideoLevel', 'updatedAt'])) ||
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'handle', 'avatarUrl', 'bio', 'gender', 'clubTag', 'coins', 'hp', 'equippedFrameLevel', 'equippedTypingLevel', 'equippedEntryVideoLevel', 'equippedCpFrameLevel', 'equippedCpTypingLevel', 'equippedCpEntryVideoLevel', 'equippedCpCollisionLevel', 'updatedAt'])) ||
                          (isAdmin() &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'hp', 'updatedAt']) &&
                           (!('coins' in incoming().diff(existing()).affectedKeys()) || incoming().coins >= existing().coins))
@@ -656,6 +674,23 @@ service cloud.firestore {
                                incoming().keys().hasAll(['badgeLevel', 'entryVideoUrl', 'avatarFrameUrl', 'rewardCoins', 'profileBadgeUrl', 'updatedByUid', 'updatedAt']) &&
                                incoming().keys().hasOnly(['badgeLevel', 'entryVideoUrl', 'avatarFrameUrl', 'rewardCoins', 'profileBadgeUrl', 'typingBannerUrl', 'updatedByUid', 'updatedAt']) &&
                                isValidLevelTierConfig(incoming());
+
+      allow delete: if isAdmin() && isValidId(tierId);
+    }
+
+    // 8b. Admin-managed 20 CP Level Cards (Entry Video, Frame, Typing Banner, Badge, Seat Heart-Collision Effect, Coins)
+    match /cp_level_configs/{tierId} {
+      allow get: if isSignedIn() && isValidId(tierId);
+      allow list: if isSignedIn();
+
+      allow create, update: if isAdmin() &&
+                               isValidId(tierId) &&
+                               tierId.matches('^([1-9]|1[0-9]|20)$') &&
+                               incoming().updatedByUid == request.auth.uid &&
+                               string(incoming().cpLevel) == tierId &&
+                               incoming().keys().hasAll(['cpLevel', 'entryVideoUrl', 'avatarFrameUrl', 'typingBannerUrl', 'badgeUrl', 'seatCollisionUrl', 'collisionStyle', 'rewardCoins', 'updatedByUid', 'updatedAt']) &&
+                               incoming().keys().hasOnly(['cpLevel', 'entryVideoUrl', 'avatarFrameUrl', 'typingBannerUrl', 'badgeUrl', 'seatCollisionUrl', 'collisionStyle', 'rewardCoins', 'updatedByUid', 'updatedAt']) &&
+                               isValidCpLevelTierConfig(incoming());
 
       allow delete: if isAdmin() && isValidId(tierId);
     }
