@@ -243,7 +243,8 @@ fun ProfileScreen(
       val f = if (cfg?.avatarFrameUrl?.isNotBlank() == true) 1 else 0
       val e = if (cfg?.entryVideoUrl?.isNotBlank() == true) 1 else 0
       val p = if (SwarUserIdentity.isTypingBoxTier(t.badgeLevel)) 1 else 0
-      f + e + p
+      val b = if (cfg?.profileBadgeUrl?.isNotBlank() == true) 1 else 0
+      f + e + p + b
     }
   }
   val coins = profile?.coins ?: 1500L

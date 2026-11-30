@@ -2574,6 +2574,7 @@ class ExampleRobolectricTest {
         badgeLevel = 120,
         avatarFrameUrl = "https://cdn.example.com/bag_frame_120.png",
         entryVideoUrl = "https://cdn.example.com/bag_entry_120.mp4",
+        profileBadgeUrl = "https://cdn.example.com/bag_badge_120.png",
       ),
     )
 
@@ -2629,30 +2630,88 @@ class ExampleRobolectricTest {
 
     composeTestRule.onNodeWithTag("profile_backpack_dialog").assertIsDisplayed()
 
-    // 1. Unlocked animation frames (LV.1, LV.10, LV.120) appear and can be worn on click
+    // 1. Unlocked animation frames (LV.1, LV.10, LV.120) appear in smooth LazyColumn & can be worn or made plain ("सादा")
+    composeTestRule.onNodeWithTag("bag_items_lazy_list").performScrollToNode(hasTestTag("bag_frame_card_120"))
     composeTestRule.onNodeWithTag("bag_frame_card_120").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("bag_wear_frame_10").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("bag_items_lazy_list").performScrollToNode(hasTestTag("bag_wear_frame_10"))
+    composeTestRule.onNodeWithTag("bag_wear_frame_10").performClick()
     composeTestRule.waitForIdle()
     assertEquals(10L, equippedFrame)
 
-    // 2. Entry videos tab shows unlocked LV.10 & LV.120 and plays immediately when worn
-    composeTestRule.onNodeWithTag("bag_tab_entries").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("bag_items_lazy_list").performScrollToNode(hasTestTag("bag_frame_plain_btn"))
+    composeTestRule.onNodeWithTag("bag_frame_plain_btn").performClick()
     composeTestRule.waitForIdle()
+    assertEquals(0L, equippedFrame)
+
+    // 2. Entry videos tab shows unlocked LV.10 & LV.120 and plays immediately when worn
+    composeTestRule.onNodeWithTag("bag_tab_entries").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("bag_items_lazy_list").performScrollToNode(hasTestTag("bag_entry_card_120"))
     composeTestRule.onNodeWithTag("bag_entry_card_120").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("bag_wear_entry_10").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("bag_items_lazy_list").performScrollToNode(hasTestTag("bag_wear_entry_10"))
+    composeTestRule.onNodeWithTag("bag_wear_entry_10").performClick()
     composeTestRule.waitForIdle()
     assertEquals(10L, equippedEntry)
-    composeTestRule.onNodeWithTag("bag_live_entry_stage").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("bag_live_entry_stage").assertIsDisplayed()
     composeTestRule.onNodeWithTag("entry_video_preview_royal_banner", useUnmergedTree = true).assertIsDisplayed()
 
     // 3. Typing patti tab shows unlocked LV.30/60/90/120 and activates live when worn
-    composeTestRule.onNodeWithTag("bag_tab_typing").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("bag_tab_typing").performClick()
     composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("bag_items_lazy_list").performScrollToNode(hasTestTag("bag_typing_card_120"))
     composeTestRule.onNodeWithTag("bag_typing_card_120").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("bag_wear_typing_60").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("bag_items_lazy_list").performScrollToNode(hasTestTag("bag_wear_typing_60"))
+    composeTestRule.onNodeWithTag("bag_wear_typing_60").performClick()
     composeTestRule.waitForIdle()
     assertEquals(60L, equippedTyping)
-    composeTestRule.onNodeWithTag("bag_live_typing_stage").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("bag_live_typing_stage").assertIsDisplayed()
+
+    // 4. All tab shows everything including uploaded badges & clear-all makes everything plain ("सब सादा")
+    composeTestRule.onNodeWithTag("bag_tab_all").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("bag_items_lazy_list").performScrollToNode(hasTestTag("bag_badge_card_120"))
+    composeTestRule.onNodeWithTag("bag_badge_card_120").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("bag_clear_all_button").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(0L, equippedFrame)
+    assertEquals(0L, equippedTyping)
+    assertEquals(0L, equippedEntry)
+  }
+
+  @Test
+  fun `profile backpack at lv25 unlocks up to lv20 rewards and keeps lv30 plus locked`() {
+    val hp25 = SwarUserIdentity.requiredHpForLevel(25)
+    val configs = mapOf(
+      10 to com.example.data.model.LevelTierConfig(badgeLevel = 10, avatarFrameUrl = "https://cdn.example.com/f10.png"),
+      20 to com.example.data.model.LevelTierConfig(badgeLevel = 20, avatarFrameUrl = "https://cdn.example.com/f20.png"),
+      40 to com.example.data.model.LevelTierConfig(badgeLevel = 40, avatarFrameUrl = "https://cdn.example.com/f40.png"),
+    )
+
+    composeTestRule.setContent {
+      SwarRoomTheme {
+        com.example.ui.components.ProfileBackpackDialog(
+          levelInfo = SwarUserIdentity.levelForCoins(hp25),
+          levelConfigs = configs,
+          sampleAvatarUrl = "",
+          sampleDisplayName = "सदस्य",
+          equippedFrameLevel = -1L,
+          equippedTypingLevel = -1L,
+          equippedEntryVideoLevel = -1L,
+          onEquipCosmetic = { _, _, _ -> },
+          isEntryVideoMuted = false,
+          onToggleEntryVideoMuted = {},
+          onOpenLevelCards = {},
+          onDismiss = {},
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("bag_items_lazy_list").performScrollToNode(hasTestTag("bag_frame_card_20"))
+    composeTestRule.onNodeWithTag("bag_frame_card_20").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("bag_items_lazy_list").performScrollToNode(hasTestTag("bag_locked_card_40"))
+    composeTestRule.onNodeWithTag("bag_locked_card_40").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("bag_wear_frame_40").assertDoesNotExist()
   }
 }
 
