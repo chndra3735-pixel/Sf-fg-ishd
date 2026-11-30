@@ -108,6 +108,7 @@ import com.example.ui.components.GoldenWingedLevelBadge
 import com.example.ui.components.JointCpProfileCard
 import com.example.ui.components.LanguageSelectionDialog
 import com.example.ui.components.LevelDetailsDialog
+import com.example.ui.components.ProfileBackpackDialog
 import com.example.ui.components.ProfileFeatureInfoDialog
 import com.example.ui.components.ProfileMenuRow
 import com.example.ui.components.StoreGradientCard
@@ -197,6 +198,7 @@ fun ProfileScreen(
   var showEditDialog by remember { mutableStateOf(false) }
   var showWalletDialog by remember { mutableStateOf(false) }
   var showStoreDialog by remember { mutableStateOf(false) }
+  var showBackpackDialog by remember { mutableStateOf(false) }
   var showLevelDialog by remember { mutableStateOf(false) }
   var levelDialogInitialTab by remember { mutableIntStateOf(0) }
   var showCpPartnerDialog by remember { mutableStateOf(false) }
@@ -233,6 +235,16 @@ fun ProfileScreen(
       configs = levelConfigs,
       equippedLevel = profile?.equippedFrameLevel ?: -1L,
     )
+  }
+  val unlockedBagItemCount = remember(levelInfo.level, levelConfigs) {
+    val unlocked = SwarUserIdentity.unlockedTiersForLevel(levelInfo.level)
+    unlocked.sumOf { t ->
+      val cfg = levelConfigs[t.badgeLevel]
+      val f = if (cfg?.avatarFrameUrl?.isNotBlank() == true) 1 else 0
+      val e = if (cfg?.entryVideoUrl?.isNotBlank() == true) 1 else 0
+      val p = if (SwarUserIdentity.isTypingBoxTier(t.badgeLevel)) 1 else 0
+      f + e + p
+    }
   }
   val coins = profile?.coins ?: 1500L
   val clubTag = profile?.clubTag.orEmpty().ifBlank { "SWAR" }
@@ -719,7 +731,9 @@ fun ProfileScreen(
           icon = Icons.Filled.Backpack,
           iconTint = Color.White,
           iconBgColor = Color(0xFF29B6F6),
-          onClick = { showStoreDialog = true },
+          trailingText = "$unlockedBagItemCount आइटम",
+          onClick = { showBackpackDialog = true },
+          modifier = Modifier.testTag("profile_backpack_row"),
         )
         MenuHairlineDivider()
 
@@ -1068,6 +1082,26 @@ fun ProfileScreen(
       coins = coins,
       gifts = giftCatalog,
       onDismiss = { showStoreDialog = false },
+    )
+  }
+
+  if (showBackpackDialog) {
+    ProfileBackpackDialog(
+      levelInfo = levelInfo,
+      levelConfigs = levelConfigs,
+      sampleAvatarUrl = profile?.avatarUrl.orEmpty(),
+      sampleDisplayName = displayName,
+      equippedFrameLevel = profile?.equippedFrameLevel ?: -1L,
+      equippedTypingLevel = profile?.equippedTypingLevel ?: -1L,
+      equippedEntryVideoLevel = profile?.equippedEntryVideoLevel ?: -1L,
+      onEquipCosmetic = onEquipCosmetic,
+      isEntryVideoMuted = isEntryVideoMuted,
+      onToggleEntryVideoMuted = onToggleEntryVideoMuted,
+      onOpenLevelCards = {
+        levelDialogInitialTab = 0
+        showLevelDialog = true
+      },
+      onDismiss = { showBackpackDialog = false },
     )
   }
 

@@ -2556,6 +2556,104 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("level_cards_grid").performScrollToNode(hasTestTag("level_card_120"))
     composeTestRule.onNodeWithTag("level_card_120").assertIsDisplayed()
   }
+
+  @Test
+  fun `profile backpack displays unlocked lv1 to lv120 frames entries and typing patti and wears and plays on click`() {
+    val hp120 = SwarUserIdentity.requiredHpForLevel(120)
+    val configs = mapOf(
+      1 to com.example.data.model.LevelTierConfig(
+        badgeLevel = 1,
+        avatarFrameUrl = "https://cdn.example.com/bag_frame_1.png",
+      ),
+      10 to com.example.data.model.LevelTierConfig(
+        badgeLevel = 10,
+        avatarFrameUrl = "https://cdn.example.com/bag_frame_10.png",
+        entryVideoUrl = "https://cdn.example.com/bag_entry_10.mp4",
+      ),
+      120 to com.example.data.model.LevelTierConfig(
+        badgeLevel = 120,
+        avatarFrameUrl = "https://cdn.example.com/bag_frame_120.png",
+        entryVideoUrl = "https://cdn.example.com/bag_entry_120.mp4",
+      ),
+    )
+
+    var equippedFrame = -1L
+    var equippedTyping = -1L
+    var equippedEntry = -1L
+
+    composeTestRule.setContent {
+      val frameState = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(-1L) }
+      val typingState = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(-1L) }
+      val entryState = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(-1L) }
+
+      val profile = com.example.data.model.UserProfile(
+        userId = "u_bag_test",
+        displayName = "रॉयल स्वर",
+        hp = hp120,
+        coins = 5000L,
+        equippedFrameLevel = frameState.value,
+        equippedTypingLevel = typingState.value,
+        equippedEntryVideoLevel = entryState.value,
+      )
+
+      SwarRoomTheme {
+        com.example.ui.screens.ProfileScreen(
+          profileState = com.example.ui.viewmodel.UiState.Success(profile),
+          isUploadingMedia = false,
+          isSupabaseConfigured = true,
+          onUploadAvatarDp = {},
+          onUpdateProfile = { _, _, _, _, _ -> },
+          onSignOut = {},
+          levelConfigs = configs,
+          onEquipCosmetic = { f, t, e ->
+            f?.let {
+              frameState.value = it
+              equippedFrame = it
+            }
+            t?.let {
+              typingState.value = it
+              equippedTyping = it
+            }
+            e?.let {
+              entryState.value = it
+              equippedEntry = it
+            }
+          },
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("profile_backpack_row").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("profile_backpack_dialog").assertIsDisplayed()
+
+    // 1. Unlocked animation frames (LV.1, LV.10, LV.120) appear and can be worn on click
+    composeTestRule.onNodeWithTag("bag_frame_card_120").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("bag_wear_frame_10").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(10L, equippedFrame)
+
+    // 2. Entry videos tab shows unlocked LV.10 & LV.120 and plays immediately when worn
+    composeTestRule.onNodeWithTag("bag_tab_entries").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("bag_entry_card_120").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("bag_wear_entry_10").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(10L, equippedEntry)
+    composeTestRule.onNodeWithTag("bag_live_entry_stage").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("entry_video_preview_royal_banner", useUnmergedTree = true).assertIsDisplayed()
+
+    // 3. Typing patti tab shows unlocked LV.30/60/90/120 and activates live when worn
+    composeTestRule.onNodeWithTag("bag_tab_typing").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("bag_typing_card_120").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("bag_wear_typing_60").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(60L, equippedTyping)
+    composeTestRule.onNodeWithTag("bag_live_typing_stage").performScrollTo().assertIsDisplayed()
+  }
 }
 
 

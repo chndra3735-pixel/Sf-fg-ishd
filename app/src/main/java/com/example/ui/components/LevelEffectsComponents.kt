@@ -2234,7 +2234,7 @@ private fun adminFieldColors() = OutlinedTextFieldDefaults.colors(
 
 @SuppressLint("UseKtx")
 @Composable
-private fun LevelEntryVideoPreviewBox(
+internal fun LevelEntryVideoPreviewBox(
   videoSource: String,
   entryLevel: Int = 1,
   senderName: String = "",
