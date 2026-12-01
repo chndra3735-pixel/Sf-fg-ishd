@@ -738,7 +738,7 @@ fun ProfileScreen(
           icon = Icons.Filled.Home,
           iconTint = Color.White,
           iconBgColor = Color(0xFF7B6BFF),
-          trailingText = if (activeCpLevel > 0) "$activeCpLevel कार्ड खुले" else "कार्ड्स देखें",
+          trailingText = if (activeCpLevel > 0) "मुख्य कार्ड Lv.$activeCpLevel" else "मुख्य कार्ड देखें",
           onClick = { showLoveHouseDialog = true },
           modifier = Modifier.testTag("profile_love_house_row"),
         )

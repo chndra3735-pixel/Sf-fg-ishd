@@ -80,13 +80,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -101,6 +107,8 @@ import com.example.ui.theme.SwarCoral
 import com.example.ui.theme.SwarCyan
 import com.example.ui.theme.SwarGold
 import com.example.ui.theme.SwarMint
+import kotlin.math.cos
+import kotlin.math.sin
 
 private val CP_COLLISION_STYLE_OPTIONS = listOf(
   "heart_clash" to "💞 दिल टकराव",
@@ -154,8 +162,8 @@ fun CpLevelCardsShowcaseDialog(
     }
   }
   val activeUserCpLevel = if (activeCpLink != null) cpInfo.level else 0
-  val unlockedTiers = remember(tiers, activeUserCpLevel) {
-    tiers.filter { it.cpLevel <= activeUserCpLevel }
+  val activeMainTier = remember(tiers, activeUserCpLevel) {
+    if (activeUserCpLevel > 0) tiers.lastOrNull { it.cpLevel <= activeUserCpLevel } else null
   }
   val partnerName = activeCpLink?.partnerNameFor(currentUserId).orEmpty().ifBlank { "पार्टनर" }
   val partnerAvatar = activeCpLink?.partnerAvatarFor(currentUserId).orEmpty()
@@ -219,21 +227,25 @@ fun CpLevelCardsShowcaseDialog(
             Column {
               Text(
                 text = if (unlockedOnly) {
-                  "लव हाउस • खुले हुए CP कार्ड्स (${unlockedTiers.size})"
+                  if (activeMainTier != null) {
+                    "लव हाउस • मुख्य कार्ड (${activeMainTier.badgeLabel})"
+                  } else {
+                    "लव हाउस • मुख्य CP कार्ड"
+                  }
                 } else {
                   "CP शाही स्तर कार्ड्स (Lv.1 ~ Lv.20)"
                 },
                 style = MaterialTheme.typography.titleMedium,
-                color = Color.White,
+                color = if (unlockedOnly || activeUserCpLevel >= 9) SwarGold else Color.White,
                 fontWeight = FontWeight.ExtraBold,
               )
               Text(
                 text = if (unlockedOnly) {
-                  "यहाँ सिर्फ़ आपके अनलॉक हुए पूरे CP कार्ड्स दिखाई देते हैं"
+                  "सिर्फ़ आपका वर्तमान अनलॉक मुख्य कार्ड • हर नए स्तर पर नया मुख्य कार्ड दिखेगा"
                 } else if (isAdminUser) {
                   "किसी भी कार्ड पर टैप करके दिल-टकराव, फ्रेम, एंट्री वीडियो व पट्टी अपलोड करें"
                 } else {
-                  "20 लेवल कार्ड्स • सीट दिल-टकराव, फ्रेम व एंट्री वीडियो देखें और लगाएं"
+                  "20 रॉयल कार्ड्स • जितना बड़ा लेवल, उतना ज़्यादा स्वर्णिम व भव्य लुक"
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = Color(0xFFE2BCE8),
@@ -340,28 +352,30 @@ fun CpLevelCardsShowcaseDialog(
               trackColor = Color(0x33FFFFFF),
             )
 
-            val heroCollisionConfig = remember(activeUserCpLevel, cpLevelConfigs, equippedCpCollisionLevel) {
-              SwarUserIdentity.resolvedCpCollisionConfig(
-                cpLevel = activeUserCpLevel.coerceAtLeast(1),
-                configs = cpLevelConfigs,
-                equippedLevel = equippedCpCollisionLevel,
+            if (!unlockedOnly || activeMainTier == null) {
+              val heroCollisionConfig = remember(activeUserCpLevel, cpLevelConfigs, equippedCpCollisionLevel) {
+                SwarUserIdentity.resolvedCpCollisionConfig(
+                  cpLevel = activeUserCpLevel.coerceAtLeast(1),
+                  configs = cpLevelConfigs,
+                  equippedLevel = equippedCpCollisionLevel,
+                )
+              }
+              CpSeatCollisionPreviewStage(
+                leftName = sampleDisplayName.ifBlank { "आप" },
+                leftAvatarUrl = sampleAvatarUrl,
+                rightName = partnerName,
+                rightAvatarUrl = partnerAvatar,
+                info = cpInfo,
+                customCollisionUrl = heroCollisionConfig?.seatCollisionUrl.orEmpty(),
+                collisionStyle = heroCollisionConfig?.collisionStyle.orEmpty().ifBlank { "heart_clash" },
+                modifier = Modifier.fillMaxWidth(),
               )
             }
-            CpSeatCollisionPreviewStage(
-              leftName = sampleDisplayName.ifBlank { "आप" },
-              leftAvatarUrl = sampleAvatarUrl,
-              rightName = partnerName,
-              rightAvatarUrl = partnerAvatar,
-              info = cpInfo,
-              customCollisionUrl = heroCollisionConfig?.seatCollisionUrl.orEmpty(),
-              collisionStyle = heroCollisionConfig?.collisionStyle.orEmpty().ifBlank { "heart_clash" },
-              modifier = Modifier.fillMaxWidth(),
-            )
           }
         }
 
         if (unlockedOnly) {
-          if (unlockedTiers.isEmpty()) {
+          if (activeMainTier == null) {
             Surface(
               shape = RoundedCornerShape(20.dp),
               color = Color(0xFF24133F),
@@ -386,14 +400,14 @@ fun CpLevelCardsShowcaseDialog(
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(
-                  text = "अभी कोई CP कार्ड अनलॉक नहीं है",
+                  text = "अभी कोई मुख्य CP कार्ड अनलॉक नहीं है",
                   style = MaterialTheme.typography.titleMedium,
                   color = SwarGold,
                   fontWeight = FontWeight.ExtraBold,
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                  text = "जैसे ही आप 10 अंकों की ID से CP जोड़ी बनाएंगे और लेवल खुलेंगे, आपके सभी खुले हुए पूरे CP कार्ड यहाँ दिखने लगेंगे।",
+                  text = "जैसे ही आप 10 अंकों की ID से CP जोड़ी बनाएंगे, आपका खुला हुआ वर्तमान मुख्य CP कार्ड यहाँ भव्य रूप में दिखाई देगा।",
                   style = MaterialTheme.typography.bodySmall,
                   color = Color(0xFFDDC8F4),
                 )
@@ -424,7 +438,7 @@ fun CpLevelCardsShowcaseDialog(
               contentPadding = PaddingValues(bottom = 12.dp),
               verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-              lazyColumnItems(unlockedTiers, key = { it.cpLevel }) { tier ->
+              lazyColumnItems(listOf(activeMainTier), key = { it.cpLevel }) { tier ->
                 val cfg = cpLevelConfigs[tier.cpLevel] ?: CpLevelTierConfig(
                   cpLevel = tier.cpLevel.toLong(),
                   collisionStyle = tier.defaultCollisionStyle,
@@ -432,7 +446,7 @@ fun CpLevelCardsShowcaseDialog(
                 LoveHouseFullUnlockedCard(
                   tier = tier,
                   config = cfg,
-                  isCurrent = activeUserCpLevel == tier.cpLevel,
+                  isCurrent = true,
                   isAdminUser = isAdminUser,
                   sampleAvatarUrl = sampleAvatarUrl,
                   sampleDisplayName = sampleDisplayName,
@@ -445,6 +459,7 @@ fun CpLevelCardsShowcaseDialog(
                   isEntryVideoMuted = isEntryVideoMuted,
                   onToggleEntryVideoMuted = onToggleEntryVideoMuted,
                   onEquipCpCosmetic = onEquipCpCosmetic,
+                  shimmerFraction = shimmerFraction,
                   onOpenDetails = { detailTier = tier },
                 )
               }
@@ -585,6 +600,189 @@ fun CpLevelCardsShowcaseDialog(
   }
 }
 
+private data class CpRoyalCardVisuals(
+  val stage: Int,
+  val cardGradient: List<Color>,
+  val borderGradient: List<Color>,
+  val innerTrimColor: Color,
+  val sheenTint: Color,
+  val rankTagHindi: String,
+)
+
+private fun cpRoyalVisualsFor(cpLevel: Int): CpRoyalCardVisuals {
+  val lvl = cpLevel.coerceIn(1, SwarUserIdentity.MAX_CP_LEVEL)
+  return when {
+    lvl >= 17 -> CpRoyalCardVisuals(
+      stage = 5,
+      cardGradient = listOf(Color(0xFF422909), Color(0xFF281506), Color(0xFF190C24)),
+      borderGradient = listOf(Color(0xFFFFF4B8), Color(0xFFFFD54F), Color(0xFFFF9100), Color(0xFFFFF4B8)),
+      innerTrimColor = Color(0xFFFFE57F),
+      sheenTint = Color(0xFFFFF3B0),
+      rankTagHindi = "सम्राट गोल्ड",
+    )
+    lvl >= 13 -> CpRoyalCardVisuals(
+      stage = 4,
+      cardGradient = listOf(Color(0xFF3E192E), Color(0xFF291124), Color(0xFF1A0B24)),
+      borderGradient = listOf(Color(0xFFFFE082), Color(0xFFFF4D94), Color(0xFFFFB300), Color(0xFFFFE082)),
+      innerTrimColor = Color(0xFFFFD54F),
+      sheenTint = Color(0xFFFFD54F),
+      rankTagHindi = "शाही स्वर्ण",
+    )
+    lvl >= 9 -> CpRoyalCardVisuals(
+      stage = 3,
+      cardGradient = listOf(Color(0xFF331B54), Color(0xFF22103E), Color(0xFF150A28)),
+      borderGradient = listOf(Color(0xFFFFD54F), Color(0xFFB388FF), Color(0xFFFFD54F)),
+      innerTrimColor = Color(0xFFEBD284),
+      sheenTint = Color(0xFFFFE082),
+      rankTagHindi = "रॉयल अमिथिस्ट",
+    )
+    lvl >= 5 -> CpRoyalCardVisuals(
+      stage = 2,
+      cardGradient = listOf(Color(0xFF241D52), Color(0xFF19123B), Color(0xFF120C29)),
+      borderGradient = listOf(Color(0xFF40C4FF), Color(0xFFFF80AB), Color(0xFFFFD54F)),
+      innerTrimColor = Color(0xFF7BE8FF),
+      sheenTint = Color(0xFF80D8FF),
+      rankTagHindi = "नीलम चमक",
+    )
+    else -> CpRoyalCardVisuals(
+      stage = 1,
+      cardGradient = listOf(Color(0xFF2E1747), Color(0xFF1E0E35), Color(0xFF140924)),
+      borderGradient = listOf(Color(0xFFFF7EB6), Color(0xFFFFD54F), Color(0xFFFF7EB6)),
+      innerTrimColor = Color(0xFFFFB3D1),
+      sheenTint = Color(0xFFFFB3C7),
+      rankTagHindi = "गुलाबी शुरुआत",
+    )
+  }
+}
+
+@Composable
+private fun CpRoyalLevelCrest(
+  tier: CpLevelTierSpec,
+  shimmerFraction: Float,
+  compact: Boolean = false,
+) {
+  val visuals = remember(tier.cpLevel) { cpRoyalVisualsFor(tier.cpLevel) }
+  val progress = (tier.cpLevel - 1).coerceIn(0, 19) / 19f
+  val shimmerBrush = Brush.linearGradient(
+    colors = listOf(
+      if (visuals.stage >= 4) Color(0xFFFFF8D6) else Color.White,
+      SwarGold,
+      if (visuals.stage >= 5) Color(0xFFFFE57F) else tier.secondaryColor,
+      Color.White,
+    ),
+    start = Offset((shimmerFraction - 0.25f) * 240f, 0f),
+    end = Offset((shimmerFraction + 0.25f) * 240f, 60f),
+  )
+
+  Box(
+    modifier = Modifier
+      .height(if (compact) 40.dp else 48.dp)
+      .widthIn(min = if (compact) 118.dp else 148.dp),
+    contentAlignment = Alignment.Center,
+  ) {
+    Canvas(modifier = Modifier.matchParentSize()) {
+      val w = size.width
+      val h = size.height
+      val cy = h / 2f
+      drawOval(
+        brush = Brush.radialGradient(
+          colors = listOf(
+            visuals.sheenTint.copy(alpha = 0.24f + 0.34f * progress),
+            if (visuals.stage >= 4) SwarGold.copy(alpha = 0.26f) else Color.Transparent,
+            Color.Transparent,
+          ),
+          center = Offset(w / 2f, cy),
+          radius = w * (0.42f + 0.14f * progress),
+        ),
+      )
+
+      // Progressive sunburst rays starting from stage 3 (Lv.9+)
+      if (visuals.stage >= 3) {
+        val rayCount = if (visuals.stage >= 5) 12 else if (visuals.stage == 4) 8 else 6
+        for (i in 0 until rayCount) {
+          val deg = shimmerFraction * 120f + i * (360f / rayCount)
+          val rad = Math.toRadians(deg.toDouble())
+          val r1 = h * 0.22f
+          val r2 = h * (0.46f + 0.10f * progress)
+          drawLine(
+            color = SwarGold.copy(alpha = 0.30f + 0.25f * progress),
+            start = Offset(w / 2f + (cos(rad) * r1).toFloat(), cy + (sin(rad) * r1 * 0.65f).toFloat()),
+            end = Offset(w / 2f + (cos(rad) * r2 * 1.4f).toFloat(), cy + (sin(rad) * r2 * 0.85f).toFloat()),
+            strokeWidth = if (compact) 1.dp.toPx() else 1.4.dp.toPx(),
+            cap = StrokeCap.Round,
+          )
+        }
+      }
+
+      // Twin ornate golden wings starting from stage 3 (Lv.9+), richer at Lv.13-20
+      if (visuals.stage >= 3) {
+        val wingBrush = Brush.linearGradient(
+          colors = listOf(Color(0xFFFFF6C7), SwarGold, Color(0xFFD48800)),
+          start = Offset(0f, 0f),
+          end = Offset(w, h),
+        )
+        val leftWing = Path().apply {
+          moveTo(w * 0.22f, cy - h * 0.16f)
+          lineTo(w * 0.03f, h * 0.10f)
+          lineTo(w * 0.10f, h * 0.38f)
+          lineTo(w * 0.04f, h * 0.56f)
+          lineTo(w * 0.23f, cy + h * 0.26f)
+          close()
+        }
+        val rightWing = Path().apply {
+          moveTo(w * 0.78f, cy - h * 0.16f)
+          lineTo(w * 0.97f, h * 0.10f)
+          lineTo(w * 0.90f, h * 0.38f)
+          lineTo(w * 0.96f, h * 0.56f)
+          lineTo(w * 0.77f, cy + h * 0.26f)
+          close()
+        }
+        drawPath(leftWing, wingBrush)
+        drawPath(rightWing, wingBrush)
+        drawPath(leftWing, Color.White.copy(alpha = 0.5f), style = Stroke(width = 1.dp.toPx(), join = StrokeJoin.Round))
+        drawPath(rightWing, Color.White.copy(alpha = 0.5f), style = Stroke(width = 1.dp.toPx(), join = StrokeJoin.Round))
+      }
+    }
+
+    Surface(
+      color = if (visuals.stage >= 4) Color(0xCC2C1704) else tier.primaryColor.copy(alpha = 0.26f),
+      shape = RoundedCornerShape(14.dp),
+      modifier = Modifier
+        .padding(horizontal = if (visuals.stage >= 3) 14.dp else 4.dp)
+        .border(
+          width = (1.1f + progress * 0.8f).dp,
+          brush = if (visuals.stage >= 3) {
+            Brush.horizontalGradient(listOf(SwarGold, Color(0xFFFFF3B0), Color(0xFFFF9100), SwarGold))
+          } else {
+            Brush.horizontalGradient(listOf(tier.primaryColor, tier.secondaryColor))
+          },
+          shape = RoundedCornerShape(14.dp),
+        ),
+    ) {
+      Row(
+        modifier = Modifier.padding(horizontal = if (compact) 9.dp else 12.dp, vertical = if (compact) 4.dp else 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+      ) {
+        Icon(
+          imageVector = if (visuals.stage >= 4) Icons.Filled.WorkspacePremium else Icons.Filled.Favorite,
+          contentDescription = null,
+          tint = if (visuals.stage >= 3) SwarGold else tier.primaryColor,
+          modifier = Modifier.size(if (compact) 14.dp else 16.dp),
+        )
+        Text(
+          text = tier.badgeLabel,
+          style = (if (compact) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleSmall).copy(
+            brush = if (visuals.stage >= 3) shimmerBrush else null,
+            fontWeight = FontWeight.ExtraBold,
+          ),
+          color = if (visuals.stage >= 3) Color.Unspecified else Color.White,
+        )
+      }
+    }
+  }
+}
+
 @Composable
 private fun LoveHouseFullUnlockedCard(
   tier: CpLevelTierSpec,
@@ -602,98 +800,105 @@ private fun LoveHouseFullUnlockedCard(
   isEntryVideoMuted: Boolean,
   onToggleEntryVideoMuted: () -> Unit,
   onEquipCpCosmetic: (Long?, Long?, Long?, Long?) -> Unit,
+  shimmerFraction: Float,
   onOpenDetails: () -> Unit,
 ) {
   val cardInfo = remember(tier) {
     SwarUserIdentity.cpLevelInfoFor(tier.requiredXp, System.currentTimeMillis())
   }
+  val visuals = remember(tier.cpLevel) { cpRoyalVisualsFor(tier.cpLevel) }
   val collisionStyle = config.collisionStyle.ifBlank { tier.defaultCollisionStyle }
   val tierLong = tier.cpLevel.toLong()
   Surface(
-    shape = RoundedCornerShape(20.dp),
+    shape = RoundedCornerShape(22.dp),
     color = Color.Transparent,
     modifier = Modifier
       .fillMaxWidth()
-      .clip(RoundedCornerShape(20.dp))
-      .background(
-        Brush.verticalGradient(
-          listOf(Color(0xFF2E174E), Color(0xFF1C0E34), Color(0xFF140926))
-        )
-      )
+      .clip(RoundedCornerShape(22.dp))
+      .background(Brush.verticalGradient(visuals.cardGradient))
       .border(
-        width = if (isCurrent) 2.dp else 1.2.dp,
-        brush = Brush.horizontalGradient(listOf(tier.primaryColor, SwarGold, tier.secondaryColor)),
-        shape = RoundedCornerShape(20.dp),
+        width = (1.6f + (tier.cpLevel / 20f) * 1.1f).dp,
+        brush = Brush.horizontalGradient(visuals.borderGradient),
+        shape = RoundedCornerShape(22.dp),
       )
       .testTag("love_house_full_card_${tier.cpLevel}"),
   ) {
-    Column(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(14.dp),
-      verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-      // Top Card Header: Crest + Hindi Title + Status + Detail Button
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-      ) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          modifier = Modifier.weight(1f),
-        ) {
-          Surface(
-            color = tier.primaryColor.copy(alpha = 0.24f),
-            shape = RoundedCornerShape(10.dp),
-            modifier = Modifier.border(1.dp, tier.primaryColor, RoundedCornerShape(10.dp)),
-          ) {
-            Row(
-              modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-              Icon(Icons.Filled.Favorite, contentDescription = null, tint = tier.primaryColor, modifier = Modifier.size(13.dp))
-              Text(
-                text = tier.badgeLabel,
-                style = MaterialTheme.typography.labelMedium,
-                color = Color.White,
-                fontWeight = FontWeight.ExtraBold,
-              )
-            }
-          }
-          Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = tier.titleHindi,
-              style = MaterialTheme.typography.titleSmall,
-              color = SwarGold,
-              fontWeight = FontWeight.ExtraBold,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-              text = if (isCurrent) "सक्रिय स्तर • अनलॉक ✓" else "अनलॉक ✓ • ${tier.requiredXp} XP",
-              style = MaterialTheme.typography.labelSmall,
-              color = SwarMint,
-            )
-          }
-        }
-        OutlinedButton(
-          onClick = onOpenDetails,
-          contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-          modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .testTag("love_house_card_detail_${tier.cpLevel}"),
-        ) {
-          Text(
-            text = if (isAdminUser) "एडमिन / एडिट" else "पूरा देखें",
-            style = MaterialTheme.typography.labelSmall,
-            color = Color.White,
-            fontWeight = FontWeight.Bold,
+    Box(modifier = Modifier.fillMaxWidth()) {
+      Canvas(modifier = Modifier.matchParentSize()) {
+        val bandW = size.width * 0.42f
+        val startX = (size.width + bandW) * shimmerFraction - bandW
+        drawRect(
+          brush = Brush.linearGradient(
+            colors = listOf(
+              Color.Transparent,
+              visuals.sheenTint.copy(alpha = 0.08f + (tier.cpLevel / 20f) * 0.14f),
+              Color.Transparent,
+            ),
+            start = Offset(startX, 0f),
+            end = Offset(startX + bandW, size.height),
+          )
+        )
+        if (visuals.stage >= 3) {
+          val pad = 8.dp.toPx()
+          drawRect(
+            color = visuals.innerTrimColor.copy(alpha = 0.25f + (tier.cpLevel / 20f) * 0.25f),
+            topLeft = Offset(pad, pad),
+            size = Size(size.width - pad * 2, size.height - pad * 2),
+            style = Stroke(width = 0.9.dp.toPx()),
           )
         }
       }
+
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        // Top Card Header: Royal Winged/Golden Crest + Hindi Title + Status + Detail Button
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.weight(1f),
+          ) {
+            CpRoyalLevelCrest(tier = tier, shimmerFraction = shimmerFraction, compact = true)
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = tier.titleHindi,
+                style = MaterialTheme.typography.titleSmall,
+                color = SwarGold,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              Text(
+                text = if (isCurrent) "मुख्य सक्रिय कार्ड • ${visuals.rankTagHindi}" else "अनलॉक ✓ • ${tier.requiredXp} XP",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (visuals.stage >= 4) Color(0xFFFFE57F) else SwarMint,
+                fontWeight = FontWeight.Bold,
+              )
+            }
+          }
+          OutlinedButton(
+            onClick = onOpenDetails,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            modifier = Modifier
+              .minimumInteractiveComponentSize()
+              .testTag("love_house_card_detail_${tier.cpLevel}"),
+          ) {
+            Text(
+              text = if (isAdminUser) "एडमिन / एडिट" else "पूरा देखें",
+              style = MaterialTheme.typography.labelSmall,
+              color = SwarGold,
+              fontWeight = FontWeight.Bold,
+            )
+          }
+        }
 
       // Live Adjacent-Seat Heart Collision Stage
       CpSeatCollisionPreviewStage(
@@ -866,6 +1071,7 @@ private fun LoveHouseFullUnlockedCard(
           }
         }
       }
+      }
     }
   }
 }
@@ -963,24 +1169,38 @@ private fun CpLevelCardTile(
   shimmerFraction: Float,
   onClick: () -> Unit,
 ) {
+  val visuals = remember(tier.cpLevel) { cpRoyalVisualsFor(tier.cpLevel) }
+  val prestigeRatio = (tier.cpLevel - 1).coerceIn(0, 19) / 19f
   val borderBrush = when {
-    isCurrent -> Brush.horizontalGradient(listOf(SwarGold, Color(0xFFFF4081), SwarGold))
-    isUnlocked -> Brush.horizontalGradient(listOf(tier.primaryColor, tier.secondaryColor))
-    else -> Brush.horizontalGradient(listOf(Color(0xFF3E2A63), Color(0xFF4F3478)))
+    isCurrent -> Brush.horizontalGradient(listOf(Color(0xFFFFF4B8), SwarGold, Color(0xFFFF4081), SwarGold, Color(0xFFFFF4B8)))
+    isUnlocked -> Brush.horizontalGradient(visuals.borderGradient)
+    visuals.stage >= 3 -> Brush.horizontalGradient(visuals.borderGradient.map { it.copy(alpha = 0.65f) })
+    else -> Brush.horizontalGradient(listOf(Color(0xFF47316E), Color(0xFF634194)))
   }
+  val titleBrush = Brush.linearGradient(
+    colors = listOf(SwarGold, Color(0xFFFFF6C7), Color(0xFFFFB300), SwarGold),
+    start = Offset((shimmerFraction - 0.25f) * 200f, 0f),
+    end = Offset((shimmerFraction + 0.25f) * 200f, 40f),
+  )
+
   Surface(
-    shape = RoundedCornerShape(18.dp),
+    shape = RoundedCornerShape(20.dp),
     color = Color.Transparent,
     modifier = Modifier
       .fillMaxWidth()
-      .height(206.dp)
-      .clip(RoundedCornerShape(18.dp))
-      .background(
-        Brush.verticalGradient(
-          listOf(Color(0xFF2D194B), Color(0xFF1D1036), Color(0xFF130A24))
-        )
+      .height(220.dp)
+      .clip(RoundedCornerShape(20.dp))
+      .background(Brush.verticalGradient(visuals.cardGradient))
+      .border(
+        width = when {
+          isCurrent -> 2.3.dp
+          visuals.stage >= 4 -> 1.8.dp
+          visuals.stage >= 3 -> 1.5.dp
+          else -> 1.2.dp
+        },
+        brush = borderBrush,
+        shape = RoundedCornerShape(20.dp),
       )
-      .border(if (isCurrent) 2.dp else 1.2.dp, borderBrush, RoundedCornerShape(18.dp))
       .clickable(onClick = onClick)
       .testTag("cp_level_card_${tier.cpLevel}"),
   ) {
@@ -990,22 +1210,57 @@ private fun CpLevelCardTile(
         .padding(10.dp),
     ) {
       Canvas(modifier = Modifier.matchParentSize()) {
-        val bandW = size.width * 0.36f
+        val bandW = size.width * (0.34f + prestigeRatio * 0.14f)
         val startX = (size.width + bandW) * shimmerFraction - bandW
         drawRect(
           brush = Brush.linearGradient(
             colors = listOf(
               Color.Transparent,
-              tier.glowColor.copy(alpha = 0.14f + (tier.cpLevel / 20f) * 0.16f),
+              visuals.sheenTint.copy(alpha = 0.12f + prestigeRatio * 0.22f),
               Color.Transparent,
             ),
             start = Offset(startX, 0f),
             end = Offset(startX + bandW, size.height),
           )
         )
+        // Inner golden filigree frame & corner diamond stars that grow richer with CP level
+        if (visuals.stage >= 2) {
+          val inset = 2.dp.toPx()
+          drawRect(
+            color = visuals.innerTrimColor.copy(alpha = 0.22f + prestigeRatio * 0.34f),
+            topLeft = Offset(inset, inset),
+            size = Size(size.width - inset * 2, size.height - inset * 2),
+            style = Stroke(width = (0.7f + prestigeRatio * 0.6f).dp.toPx()),
+          )
+        }
+        if (visuals.stage >= 3) {
+          val cornerColor = SwarGold.copy(alpha = 0.55f + prestigeRatio * 0.45f)
+          val r = (2.2f + prestigeRatio * 1.4f).dp.toPx()
+          drawCircle(cornerColor, radius = r, center = Offset(8.dp.toPx(), 8.dp.toPx()))
+          drawCircle(cornerColor, radius = r, center = Offset(8.dp.toPx(), size.height - 8.dp.toPx()))
+          drawCircle(cornerColor, radius = r, center = Offset(size.width - 8.dp.toPx(), size.height - 8.dp.toPx()))
+        }
       }
 
-      // Status icon top right
+      // Top-left prestige crown tag on high royal tiers + Status icon top right
+      if (visuals.stage >= 4) {
+        Surface(
+          color = SwarGold.copy(alpha = 0.20f),
+          shape = RoundedCornerShape(7.dp),
+          modifier = Modifier
+            .align(Alignment.TopStart)
+            .border(0.7.dp, SwarGold.copy(alpha = 0.6f), RoundedCornerShape(7.dp)),
+        ) {
+          Text(
+            text = if (visuals.stage == 5) "👑 सम्राट" else "✨ स्वर्ण",
+            fontSize = 8.sp,
+            fontWeight = FontWeight.ExtraBold,
+            color = Color(0xFFFFF3B0),
+            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+          )
+        }
+      }
+
       Box(modifier = Modifier.align(Alignment.TopEnd)) {
         if (isCurrent) {
           Surface(color = SwarGold, shape = RoundedCornerShape(8.dp)) {
@@ -1020,51 +1275,37 @@ private fun CpLevelCardTile(
         } else if (isUnlocked) {
           Icon(Icons.Filled.CheckCircle, contentDescription = "अनलॉक", tint = SwarMint, modifier = Modifier.size(16.dp))
         } else {
-          Icon(Icons.Filled.Lock, contentDescription = "लॉक्ड", tint = Color(0xFF8374A8), modifier = Modifier.size(14.dp))
+          Icon(Icons.Filled.Lock, contentDescription = "लॉक्ड", tint = Color(0xFF9F8CC2), modifier = Modifier.size(14.dp))
         }
       }
 
       Column(
         modifier = Modifier
           .fillMaxSize()
-          .padding(top = 6.dp),
+          .padding(top = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween,
       ) {
-        Surface(
-          color = tier.primaryColor.copy(alpha = 0.22f),
-          shape = RoundedCornerShape(12.dp),
-          modifier = Modifier.border(1.2.dp, Brush.horizontalGradient(listOf(tier.primaryColor, tier.secondaryColor)), RoundedCornerShape(12.dp)),
-        ) {
-          Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-          ) {
-            Icon(Icons.Filled.Favorite, contentDescription = null, tint = tier.primaryColor, modifier = Modifier.size(14.dp))
-            Text(
-              text = tier.badgeLabel,
-              style = MaterialTheme.typography.labelLarge,
-              color = Color.White,
-              fontWeight = FontWeight.ExtraBold,
-            )
-          }
-        }
+        CpRoyalLevelCrest(tier = tier, shimmerFraction = shimmerFraction, compact = true)
 
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
           Text(
             text = tier.titleHindi,
-            style = MaterialTheme.typography.labelMedium,
-            color = SwarGold,
-            fontWeight = FontWeight.Bold,
+            style = MaterialTheme.typography.labelMedium.copy(
+              brush = if (visuals.stage >= 3) titleBrush else null,
+              fontWeight = FontWeight.ExtraBold,
+            ),
+            color = if (visuals.stage >= 3) Color.Unspecified else SwarGold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
           Text(
-            text = if (tier.requiredXp == 0L) "शुरुआती स्तर" else "${tier.requiredXp} XP",
+            text = if (tier.requiredXp == 0L) "शुरुआती स्तर" else "${tier.requiredXp} XP • ${visuals.rankTagHindi}",
             style = MaterialTheme.typography.labelSmall,
-            color = Color(0xFFBBAAD8),
+            color = if (visuals.stage >= 4) Color(0xFFFFE57F) else Color(0xFFCBB9EA),
             fontSize = 10.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
           )
         }
 
@@ -1091,11 +1332,15 @@ private fun CpLevelCardTile(
 
         // Bottom live strip (DP frame + Collision image + Setup/Open cue)
         Surface(
-          color = Color(0x660F0820),
+          color = if (visuals.stage >= 4) Color(0x881B0F02) else Color(0x660F0820),
           shape = RoundedCornerShape(12.dp),
           modifier = Modifier
             .fillMaxWidth()
-            .border(0.8.dp, tier.primaryColor.copy(alpha = 0.35f), RoundedCornerShape(12.dp)),
+            .border(
+              width = 0.9.dp,
+              color = if (visuals.stage >= 3) SwarGold.copy(alpha = 0.55f) else tier.primaryColor.copy(alpha = 0.4f),
+              shape = RoundedCornerShape(12.dp),
+            ),
         ) {
           Row(
             modifier = Modifier
@@ -1109,8 +1354,8 @@ private fun CpLevelCardTile(
               name = sampleDisplayName,
               avatarSize = 24.dp,
               frameUrl = config.avatarFrameUrl,
-              borderColor = tier.primaryColor,
-              borderWidth = 1.dp,
+              borderColor = if (visuals.stage >= 3) SwarGold else tier.primaryColor,
+              borderWidth = 1.2.dp,
             )
             if (config.seatCollisionUrl.isNotBlank()) {
               AsyncImage(
@@ -1129,14 +1374,19 @@ private fun CpLevelCardTile(
                 modifier = Modifier
                   .size(24.dp)
                   .clip(CircleShape)
-                  .border(1.dp, tier.secondaryColor, CircleShape),
+                  .border(1.dp, SwarGold, CircleShape),
                 contentScale = ContentScale.Crop,
               )
             } else {
-              Icon(Icons.Filled.Favorite, contentDescription = null, tint = Color(0xFFFF4081), modifier = Modifier.size(18.dp))
+              Icon(
+                imageVector = Icons.Filled.Favorite,
+                contentDescription = null,
+                tint = if (visuals.stage >= 4) SwarGold else Color(0xFFFF4081),
+                modifier = Modifier.size(18.dp),
+              )
             }
             Surface(
-              color = if (isAdminUser) Color(0xFF3D2469) else tier.primaryColor.copy(alpha = 0.24f),
+              color = if (isAdminUser) Color(0xFF3D2469) else if (visuals.stage >= 4) Color(0xFF6B4200) else tier.primaryColor.copy(alpha = 0.24f),
               shape = RoundedCornerShape(8.dp),
             ) {
               Row(

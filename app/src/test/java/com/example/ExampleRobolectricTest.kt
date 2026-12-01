@@ -2925,25 +2925,10 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `love house shows only unlocked full CP cards and hides locked cards`() {
+  fun `love house shows only the latest unlocked main CP card and hides previous and locked cards`() {
     val myUid = "u_love_house_me"
     val partnerUid = "u_love_house_partner"
-    val cpLv3Xp = SwarUserIdentity.requiredXpForCpLevel(3)
-    val cpLink = com.example.data.model.CpRelationship(
-      id = SwarUserIdentity.cpPairId(myUid, partnerUid),
-      memberUids = listOf(myUid, partnerUid),
-      memberNames = mapOf(myUid to "आरव", partnerUid to "मीरा"),
-      memberNumericIds = mapOf(
-        myUid to SwarUserIdentity.numericIdForUid(myUid),
-        partnerUid to SwarUserIdentity.numericIdForUid(partnerUid),
-      ),
-      requesterUid = myUid,
-      recipientUid = partnerUid,
-      bondTitle = "सोलमेट",
-      status = "accepted",
-      cpXp = cpLv3Xp,
-      acceptedAtMs = System.currentTimeMillis() - 10L * 86_400_000L,
-    )
+    val cpLv2Xp = SwarUserIdentity.requiredXpForCpLevel(2)
     val cpConfigs = mapOf(
       1 to com.example.data.model.CpLevelTierConfig(
         cpLevel = 1L,
@@ -2963,10 +2948,6 @@ class ExampleRobolectricTest {
         avatarFrameUrl = "https://cdn.example.com/cp_frame_3.png",
         collisionStyle = "flame_hearts",
       ),
-      4 to com.example.data.model.CpLevelTierConfig(
-        cpLevel = 4L,
-        avatarFrameUrl = "https://cdn.example.com/cp_frame_4.png",
-      ),
     )
     var equippedCollisionLevel = -1L
     val profile = com.example.data.model.UserProfile(
@@ -2975,6 +2956,21 @@ class ExampleRobolectricTest {
       displayName = "आरव",
       coins = 1000L,
       hp = 1000L,
+    )
+    val cpLink = com.example.data.model.CpRelationship(
+      id = SwarUserIdentity.cpPairId(myUid, partnerUid),
+      memberUids = listOf(myUid, partnerUid),
+      memberNames = mapOf(myUid to "आरव", partnerUid to "मीरा"),
+      memberNumericIds = mapOf(
+        myUid to SwarUserIdentity.numericIdForUid(myUid),
+        partnerUid to SwarUserIdentity.numericIdForUid(partnerUid),
+      ),
+      requesterUid = myUid,
+      recipientUid = partnerUid,
+      bondTitle = "सोलमेट",
+      status = "accepted",
+      cpXp = cpLv2Xp,
+      acceptedAtMs = System.currentTimeMillis() - 10L * 86_400_000L,
     )
 
     composeTestRule.setContent {
@@ -3000,19 +2996,16 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
 
     composeTestRule.onNodeWithTag("love_house_unlocked_dialog").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("love_house_cards_list").performScrollToNode(hasTestTag("love_house_full_card_1"))
-    composeTestRule.onNodeWithTag("love_house_full_card_1").assertIsDisplayed()
+    // When CP Lv.2 is unlocked, ONLY the Lv.2 main card is displayed
     composeTestRule.onNodeWithTag("love_house_cards_list").performScrollToNode(hasTestTag("love_house_full_card_2"))
     composeTestRule.onNodeWithTag("love_house_full_card_2").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("love_house_cards_list").performScrollToNode(hasTestTag("love_house_full_card_3"))
-    composeTestRule.onNodeWithTag("love_house_full_card_3").assertIsDisplayed()
 
-    // Locked CP Lv.4 card & 20-card showcase grid must NOT appear inside Love House
-    composeTestRule.onNodeWithTag("love_house_full_card_4").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("cp_level_card_4").assertDoesNotExist()
+    // Previous card (Lv.1) and locked card (Lv.3) must NOT be displayed
+    composeTestRule.onNodeWithTag("love_house_full_card_1").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("love_house_full_card_3").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("cp_level_card_3").assertDoesNotExist()
     composeTestRule.onNodeWithTag("cp_level_cards_grid").assertDoesNotExist()
 
-    composeTestRule.onNodeWithTag("love_house_cards_list").performScrollToNode(hasTestTag("love_house_full_card_2"))
     composeTestRule.onNodeWithTag("love_house_equip_collision_2").performClick()
     composeTestRule.waitForIdle()
     assertEquals(2L, equippedCollisionLevel)
