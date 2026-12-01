@@ -939,6 +939,7 @@ fun RoyalGoldenEntryBanner(
   frameUrl: String = "",
   modifier: Modifier = Modifier,
   compact: Boolean = false,
+  showLevelCrest: Boolean = true,
 ) {
   val safeLevel = entryLevel.coerceIn(1, 120)
   val tier = remember(safeLevel) { SwarUserIdentity.tierForLevel(safeLevel) }
@@ -1267,7 +1268,7 @@ fun RoyalGoldenEntryBanner(
                     modifier = Modifier.size(if (compact) 11.dp else 14.dp),
                   )
                   Text(
-                    text = "LV.$safeLevel",
+                    text = if (showLevelCrest) "LV.$safeLevel" else "रॉयल एंट्री",
                     style = TextStyle(
                       brush = chipTextBrush,
                       fontSize = if (compact) 10.sp else 12.sp,
@@ -1350,7 +1351,7 @@ fun RoyalGoldenEntryBanner(
                 modifier = Modifier.size(if (compact) 13.dp else 18.dp),
               )
               Text(
-                text = tier.badgeLabel,
+                text = if (showLevelCrest) tier.badgeLabel else "वीआईपी",
                 style = TextStyle(
                   brush = Brush.linearGradient(
                     colors = listOf(tier.textColor, Color(0xFFFFFBE6), SwarGold, tier.textColor),
@@ -2242,6 +2243,7 @@ internal fun LevelEntryVideoPreviewBox(
   frameUrl: String = "",
   isMuted: Boolean = true,
   onToggleMute: (() -> Unit)? = null,
+  showLevelCrest: Boolean = true,
 ) {
   val context = LocalContext.current
   var playbackUri by remember(videoSource) {
@@ -2428,6 +2430,7 @@ internal fun LevelEntryVideoPreviewBox(
       entryLevel = entryLevel,
       frameUrl = frameUrl,
       compact = true,
+      showLevelCrest = showLevelCrest,
       modifier = Modifier
         .align(Alignment.TopCenter)
         .fillMaxWidth()

@@ -1115,6 +1115,9 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("profile_cp_row").performScrollTo().performClick()
     composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("cp_level_cards_showcase_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("cp_open_partner_hub_button").performClick()
+    composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("cp_partner_dialog").assertIsDisplayed()
     composeTestRule.onNodeWithTag("cp_own_numeric_id").assertIsDisplayed()
     composeTestRule.onNodeWithTag("cp_generate_sync_id_button").performClick()
@@ -2660,7 +2663,7 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `profile backpack at lv25 unlocks up to lv20 rewards and keeps lv30 plus locked`() {
+  fun `profile backpack at lv25 shows only unlocked frames in 3 columns with no level text and no locked cards`() {
     val hp25 = SwarUserIdentity.requiredHpForLevel(25)
     val configs = mapOf(
       10 to com.example.data.model.LevelTierConfig(badgeLevel = 10, avatarFrameUrl = "https://cdn.example.com/f10.png"),
@@ -2690,9 +2693,10 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("bag_items_lazy_list").performScrollToNode(hasTestTag("bag_frame_card_20"))
     composeTestRule.onNodeWithTag("bag_frame_card_20").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("bag_items_lazy_list").performScrollToNode(hasTestTag("bag_locked_card_40"))
-    composeTestRule.onNodeWithTag("bag_locked_card_40").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("bag_locked_card_40").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("bag_frame_card_40").assertDoesNotExist()
     composeTestRule.onNodeWithTag("bag_wear_frame_40").assertDoesNotExist()
+    assertTrue(composeTestRule.onAllNodesWithText("LV.", substring = true).fetchSemanticsNodes().isEmpty())
   }
 
   @Test
@@ -2760,6 +2764,10 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("profile_cp_row").performScrollTo().performClick()
     composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("cp_level_cards_showcase_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("cp_open_partner_hub_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("cp_partner_dialog").assertIsDisplayed()
     composeTestRule.onNodeWithTag("open_cp_level_cards_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
 
@@ -2914,6 +2922,100 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("sheet_open_cp_cards_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("cp_level_cards_showcase_dialog").assertIsDisplayed()
+  }
+
+  @Test
+  fun `love house shows only unlocked full CP cards and hides locked cards`() {
+    val myUid = "u_love_house_me"
+    val partnerUid = "u_love_house_partner"
+    val cpLv3Xp = SwarUserIdentity.requiredXpForCpLevel(3)
+    val cpLink = com.example.data.model.CpRelationship(
+      id = SwarUserIdentity.cpPairId(myUid, partnerUid),
+      memberUids = listOf(myUid, partnerUid),
+      memberNames = mapOf(myUid to "आरव", partnerUid to "मीरा"),
+      memberNumericIds = mapOf(
+        myUid to SwarUserIdentity.numericIdForUid(myUid),
+        partnerUid to SwarUserIdentity.numericIdForUid(partnerUid),
+      ),
+      requesterUid = myUid,
+      recipientUid = partnerUid,
+      bondTitle = "सोलमेट",
+      status = "accepted",
+      cpXp = cpLv3Xp,
+      acceptedAtMs = System.currentTimeMillis() - 10L * 86_400_000L,
+    )
+    val cpConfigs = mapOf(
+      1 to com.example.data.model.CpLevelTierConfig(
+        cpLevel = 1L,
+        avatarFrameUrl = "https://cdn.example.com/cp_frame_1.png",
+        collisionStyle = "heart_clash",
+      ),
+      2 to com.example.data.model.CpLevelTierConfig(
+        cpLevel = 2L,
+        avatarFrameUrl = "https://cdn.example.com/cp_frame_2.png",
+        typingBannerUrl = "https://cdn.example.com/cp_typing_2.png",
+        seatCollisionUrl = "https://cdn.example.com/cp_col_2.gif",
+        collisionStyle = "royal_hearts",
+        rewardCoins = 500L,
+      ),
+      3 to com.example.data.model.CpLevelTierConfig(
+        cpLevel = 3L,
+        avatarFrameUrl = "https://cdn.example.com/cp_frame_3.png",
+        collisionStyle = "flame_hearts",
+      ),
+      4 to com.example.data.model.CpLevelTierConfig(
+        cpLevel = 4L,
+        avatarFrameUrl = "https://cdn.example.com/cp_frame_4.png",
+      ),
+    )
+    var equippedCollisionLevel = -1L
+    val profile = com.example.data.model.UserProfile(
+      id = myUid,
+      userId = myUid,
+      displayName = "आरव",
+      coins = 1000L,
+      hp = 1000L,
+    )
+
+    composeTestRule.setContent {
+      SwarRoomTheme {
+        com.example.ui.screens.ProfileScreen(
+          profileState = com.example.ui.viewmodel.UiState.Success(profile),
+          isUploadingMedia = false,
+          isSupabaseConfigured = true,
+          onUploadAvatarDp = {},
+          onUpdateProfile = { _, _, _, _, _ -> },
+          onSignOut = {},
+          activeCpLink = cpLink,
+          cpLevelConfigs = cpConfigs,
+          onEquipCpCosmetic = { _, _, _, col ->
+            if (col != null) equippedCollisionLevel = col
+          },
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("profile_love_house_row").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("love_house_unlocked_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("love_house_cards_list").performScrollToNode(hasTestTag("love_house_full_card_1"))
+    composeTestRule.onNodeWithTag("love_house_full_card_1").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("love_house_cards_list").performScrollToNode(hasTestTag("love_house_full_card_2"))
+    composeTestRule.onNodeWithTag("love_house_full_card_2").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("love_house_cards_list").performScrollToNode(hasTestTag("love_house_full_card_3"))
+    composeTestRule.onNodeWithTag("love_house_full_card_3").assertIsDisplayed()
+
+    // Locked CP Lv.4 card & 20-card showcase grid must NOT appear inside Love House
+    composeTestRule.onNodeWithTag("love_house_full_card_4").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("cp_level_card_4").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("cp_level_cards_grid").assertDoesNotExist()
+
+    composeTestRule.onNodeWithTag("love_house_cards_list").performScrollToNode(hasTestTag("love_house_full_card_2"))
+    composeTestRule.onNodeWithTag("love_house_equip_collision_2").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(2L, equippedCollisionLevel)
   }
 }
 

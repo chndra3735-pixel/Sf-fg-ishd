@@ -221,6 +221,7 @@ fun ProfileScreen(
   var levelDialogInitialTab by remember { mutableIntStateOf(0) }
   var showCpPartnerDialog by remember { mutableStateOf(false) }
   var showCpLevelCardsDialog by remember { mutableStateOf(false) }
+  var showLoveHouseDialog by remember { mutableStateOf(false) }
   var showLanguageDialog by remember { mutableStateOf(false) }
   var showUpdateCenterDialog by remember { mutableStateOf(false) }
   var showAdminAuditDialog by remember { mutableStateOf(false) }
@@ -737,13 +738,9 @@ fun ProfileScreen(
           icon = Icons.Filled.Home,
           iconTint = Color.White,
           iconBgColor = Color(0xFF7B6BFF),
-          onClick = {
-            activeFeatureInfo = ProfileInfoPayload(
-              title = "लव हाउस (क्लब परिवार)",
-              highlight = "आपका क्लब: $clubTag",
-              description = "अपने दोस्तों और रूम मेंबर्स के साथ एक खास क्लब टैग साझा करें और लाइव रूम में एक साथ चमकें।",
-            )
-          },
+          trailingText = if (activeCpLevel > 0) "$activeCpLevel कार्ड खुले" else "कार्ड्स देखें",
+          onClick = { showLoveHouseDialog = true },
+          modifier = Modifier.testTag("profile_love_house_row"),
         )
         MenuHairlineDivider()
 
@@ -754,16 +751,16 @@ fun ProfileScreen(
             "CP Lv.${cpInfo.level}"
           }
           outgoingCpRequests.isNotEmpty() -> "प्रतीक्षारत"
-          else -> "CP जोड़ें"
+          else -> "1–20 कार्ड्स"
         }
         ProfileMenuRow(
-          title = "CP स्तर • कपल / दोस्त जोड़ें",
+          title = "CP स्तर • 1–20 कार्ड्स",
           icon = Icons.Filled.Favorite,
           iconTint = Color.White,
           iconBgColor = Color(0xFFFF4081),
           showNewBadge = incomingCpRequests.isNotEmpty(),
           trailingText = cpBadgeText,
-          onClick = { showCpPartnerDialog = true },
+          onClick = { showCpLevelCardsDialog = true },
           modifier = Modifier.testTag("profile_cp_row"),
         )
         MenuHairlineDivider()
@@ -1116,7 +1113,38 @@ fun ProfileScreen(
       onSaveCpTierConfig = onSaveCpTierConfig,
       isEntryVideoMuted = isEntryVideoMuted,
       onToggleEntryVideoMuted = onToggleEntryVideoMuted,
+      unlockedOnly = false,
+      onOpenPartnerHub = {
+        showCpLevelCardsDialog = false
+        showCpPartnerDialog = true
+      },
       onDismiss = { showCpLevelCardsDialog = false },
+    )
+  }
+
+  if (showLoveHouseDialog) {
+    CpLevelCardsShowcaseDialog(
+      currentUserId = profile?.userId.orEmpty(),
+      activeCpLink = activeCpLink,
+      cpLevelConfigs = cpLevelConfigs,
+      isAdminUser = isAdminUser,
+      isUploadingMedia = isUploadingMedia,
+      sampleAvatarUrl = profile?.avatarUrl.orEmpty(),
+      sampleDisplayName = displayName,
+      equippedCpFrameLevel = profile?.equippedCpFrameLevel ?: -1L,
+      equippedCpTypingLevel = profile?.equippedCpTypingLevel ?: -1L,
+      equippedCpEntryVideoLevel = profile?.equippedCpEntryVideoLevel ?: -1L,
+      equippedCpCollisionLevel = profile?.equippedCpCollisionLevel ?: -1L,
+      onEquipCpCosmetic = onEquipCpCosmetic,
+      onSaveCpTierConfig = onSaveCpTierConfig,
+      isEntryVideoMuted = isEntryVideoMuted,
+      onToggleEntryVideoMuted = onToggleEntryVideoMuted,
+      unlockedOnly = true,
+      onOpenPartnerHub = {
+        showLoveHouseDialog = false
+        showCpPartnerDialog = true
+      },
+      onDismiss = { showLoveHouseDialog = false },
     )
   }
 }

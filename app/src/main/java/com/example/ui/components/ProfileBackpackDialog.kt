@@ -21,8 +21,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -32,11 +34,9 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Backpack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Style
-import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -54,13 +54,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -88,38 +88,23 @@ fun ProfileBackpackDialog(
   onEquipCosmetic: (frameLevel: Long?, typingLevel: Long?, entryVideoLevel: Long?) -> Unit,
   isEntryVideoMuted: Boolean,
   onToggleEntryVideoMuted: () -> Unit,
-  onOpenLevelCards: () -> Unit,
+  onOpenLevelCards: () -> Unit = {},
   onDismiss: () -> Unit,
 ) {
-  val allTiers = SwarUserIdentity.levelTiers
   val unlockedTiers = remember(levelInfo.level) {
     SwarUserIdentity.unlockedTiersForLevel(levelInfo.level)
   }
-  val lockedTiers = remember(levelInfo.level) {
-    allTiers.filter { levelInfo.level < it.minLevel }
-  }
 
+  // Bag strictly displays ONLY unlocked cosmetics (never locked items and never level numbers/status)
   val unlockedFrameTiers = remember(unlockedTiers, levelConfigs) {
     unlockedTiers.filter { levelConfigs[it.badgeLevel]?.avatarFrameUrl?.isNotBlank() == true }.asReversed()
   }
-  val lockedFrameTiers = remember(lockedTiers, levelConfigs) {
-    lockedTiers.filter { levelConfigs[it.badgeLevel]?.avatarFrameUrl?.isNotBlank() == true }
-  }
-
   val unlockedEntryTiers = remember(unlockedTiers, levelConfigs) {
     unlockedTiers.filter { levelConfigs[it.badgeLevel]?.entryVideoUrl?.isNotBlank() == true }.asReversed()
   }
-  val lockedEntryTiers = remember(lockedTiers, levelConfigs) {
-    lockedTiers.filter { levelConfigs[it.badgeLevel]?.entryVideoUrl?.isNotBlank() == true }
-  }
-
   val unlockedTypingTiers = remember(unlockedTiers) {
     unlockedTiers.filter { SwarUserIdentity.isTypingBoxTier(it.badgeLevel) }.asReversed()
   }
-  val lockedTypingTiers = remember(lockedTiers) {
-    lockedTiers.filter { SwarUserIdentity.isTypingBoxTier(it.badgeLevel) }
-  }
-
   val unlockedBadgeTiers = remember(unlockedTiers, levelConfigs) {
     unlockedTiers.filter { levelConfigs[it.badgeLevel]?.profileBadgeUrl?.isNotBlank() == true }.asReversed()
   }
@@ -168,7 +153,7 @@ fun ProfileBackpackDialog(
           .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
-        // 1. Pinned Top Header
+        // 1. Pinned Clean Header (NO level text inside Bag)
         Row(
           modifier = Modifier.fillMaxWidth(),
           verticalAlignment = Alignment.CenterVertically,
@@ -197,7 +182,7 @@ fun ProfileBackpackDialog(
             }
             Column {
               Text(
-                text = "मेरा बैगपैक • LV.${levelInfo.level} ($totalUnlockedCount अनलॉक)",
+                text = "मेरा बैगपैक • $totalUnlockedCount आइटम",
                 style = MaterialTheme.typography.titleMedium,
                 color = Color.White,
                 fontWeight = FontWeight.ExtraBold,
@@ -205,7 +190,7 @@ fun ProfileBackpackDialog(
                 overflow = TextOverflow.Ellipsis,
               )
               Text(
-                text = "स्क्रॉल करके मिले हुए फ्रेम, एंट्री वीडियो व पट्टी चुनें या सादा रखें",
+                text = "प्राप्त फ्रेम, एंट्री वीडियो व टाइपिंग पट्टी चुनें या सादा रखें",
                 style = MaterialTheme.typography.labelSmall,
                 color = Color(0xFFB3ACE0),
                 maxLines = 1,
@@ -225,7 +210,7 @@ fun ProfileBackpackDialog(
           }
         }
 
-        // 2. Pinned Compact Active Status + Plain ("सादा") Controls + Expandable Live Preview
+        // 2. Pinned Active Cosmetic Status & Plain ("सादा") Controls (No level numbers shown)
         Surface(
           shape = RoundedCornerShape(16.dp),
           color = Color(0xFF1D173C),
@@ -255,49 +240,21 @@ fun ProfileBackpackDialog(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
               ) {
-                Row(
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                  OrnateWingedLevelCrest(
-                    tier = SwarUserIdentity.tierForLevel(levelInfo.level),
-                    displayText = "LV.${levelInfo.level}",
-                    badgeWidth = 78.dp,
-                    badgeHeight = 26.dp,
-                    isCompact = true,
-                  )
-                  Text(
-                    text = when {
-                      equippedFrameLevel == 0L -> "फ्रेम: सादा"
-                      equippedFrameLevel > 0L -> "फ्रेम: LV.$equippedFrameLevel"
-                      activeFrameUrl.isNotBlank() -> "फ्रेम: ऑटो"
-                      else -> "फ्रेम: सादा"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFFE6E1FA),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                  )
-                }
+                Text(
+                  text = sampleDisplayName.ifBlank { "मेरा स्टाइल" },
+                  style = MaterialTheme.typography.labelLarge,
+                  color = Color.White,
+                  fontWeight = FontWeight.ExtraBold,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
                 Text(
                   text = buildString {
-                    append(
-                      when {
-                        equippedEntryVideoLevel == 0L -> "एंट्री: सादा"
-                        equippedEntryVideoLevel > 0L -> "एंट्री: LV.$equippedEntryVideoLevel"
-                        activeEntryMatch != null -> "एंट्री: ${activeEntryMatch.first.badgeLabel}"
-                        else -> "एंट्री: कोई नहीं"
-                      }
-                    )
+                    append(if (equippedFrameLevel == 0L || activeFrameUrl.isBlank()) "फ्रेम: सादा" else "फ्रेम: सक्रिय ✓")
                     append("  •  ")
-                    append(
-                      when {
-                        equippedTypingLevel == 0L -> "पट्टी: सादा"
-                        equippedTypingLevel > 0L -> "पट्टी: LV.$equippedTypingLevel"
-                        activeTypingUrl.isNotBlank() -> "पट्टी: सक्रिय"
-                        else -> "पट्टी: LV.30+"
-                      }
-                    )
+                    append(if (equippedEntryVideoLevel == 0L || activeEntryMatch == null) "एंट्री: सादा" else "एंट्री: सक्रिय ✓")
+                    append("  •  ")
+                    append(if (equippedTypingLevel == 0L || activeTypingUrl.isBlank()) "पट्टी: सादा" else "पट्टी: सक्रिय ✓")
                   },
                   style = MaterialTheme.typography.labelSmall,
                   color = SwarCyan,
@@ -355,6 +312,7 @@ fun ProfileBackpackDialog(
                   frameUrl = activeFrameUrl,
                   isMuted = isEntryVideoMuted,
                   onToggleMute = onToggleEntryVideoMuted,
+                  showLevelCrest = false,
                 )
                 Surface(
                   onClick = { showVideoStage = false },
@@ -385,7 +343,7 @@ fun ProfileBackpackDialog(
                 TypingBannerChatBubble(
                   senderName = sampleDisplayName.ifBlank { "Swar" },
                   messageText = "पहनी हुई टाइपिंग पट्टी लाइव चल रही है ✨",
-                  badgeTag = "LV.${levelInfo.level}",
+                  badgeTag = "★",
                   bannerUrl = activeTypingUrl,
                   modifier = Modifier.fillMaxWidth(),
                 )
@@ -394,7 +352,7 @@ fun ProfileBackpackDialog(
           }
         }
 
-        // 3. Pinned 4 Category Filter Tabs (Smooth instant switching!)
+        // 3. 4 Category Filter Tabs
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -437,18 +395,20 @@ fun ProfileBackpackDialog(
           )
         }
 
-        // 4. Buttery-Smooth LazyColumn for Scrolling Up & Down Through All LV.1–LV.120 Items
-        LazyColumn(
+        // 4. Crisp 3-Column Grid for Frames, Entry Videos & Badges (Strictly Unlocked Only, Zero Level Text)
+        LazyVerticalGrid(
+          columns = GridCells.Fixed(3),
           modifier = Modifier
             .weight(1f)
             .fillMaxWidth()
             .testTag("bag_items_lazy_list"),
-          verticalArrangement = Arrangement.spacedBy(10.dp),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
           contentPadding = PaddingValues(bottom = 8.dp),
         ) {
           when (selectedBagTab) {
             0 -> {
-              item(key = "frame_quick_mode") {
+              item(key = "frame_quick_mode", span = { GridItemSpan(3) }) {
                 BagQuickModeRow(
                   plainLabel = "सादा (कोई फ्रेम नहीं)",
                   isPlainSelected = equippedFrameLevel == 0L,
@@ -461,11 +421,11 @@ fun ProfileBackpackDialog(
                 )
               }
               if (unlockedFrameTiers.isEmpty()) {
-                item(key = "frame_empty") {
+                item(key = "frame_empty", span = { GridItemSpan(3) }) {
                   BagEmptyCategoryCard(
                     icon = Icons.Filled.Style,
-                    title = "अनलॉक स्तरों पर अभी कोई फ्रेम नहीं है",
-                    subtitle = "जैसे-जैसे नए लेवल (LV.1 से LV.120) खुलेंगे और कार्ड में फ्रेम अपलोड होंगे, वे सभी यहाँ बैग में दिखेंगे।",
+                    title = "बैग में अभी कोई फ्रेम नहीं है",
+                    subtitle = "नए फ्रेम मिलने पर वे सभी यहाँ 3 कॉलम में पूरे फ्रेम के साथ दिखेंगे।",
                   )
                 }
               } else {
@@ -473,7 +433,7 @@ fun ProfileBackpackDialog(
                   val frameUrl = levelConfigs[tier.badgeLevel]?.avatarFrameUrl.orEmpty()
                   val isExplicitlyWorn = equippedFrameLevel == tier.badgeLevel.toLong()
                   val isCurrentlyActive = activeFrameUrl == frameUrl && equippedFrameLevel != 0L
-                  BagFrameItemCard(
+                  BagFrameGridTile(
                     tier = tier,
                     frameUrl = frameUrl,
                     sampleAvatarUrl = sampleAvatarUrl,
@@ -490,22 +450,10 @@ fun ProfileBackpackDialog(
                   )
                 }
               }
-              if (lockedFrameTiers.isNotEmpty()) {
-                item(key = "locked_frames_hdr") {
-                  BagSectionLabel("🔒 आगे के लेवल पर मिलने वाले फ्रेम (${lockedFrameTiers.size})")
-                }
-                items(lockedFrameTiers, key = { "locked_frame_${it.badgeLevel}" }) { tier ->
-                  BagLockedRewardCard(
-                    tier = tier,
-                    rewardTypeLabel = "एनीमेशन फ्रेम",
-                    previewImageUrl = levelConfigs[tier.badgeLevel]?.avatarFrameUrl.orEmpty(),
-                  )
-                }
-              }
             }
 
             1 -> {
-              item(key = "entry_quick_mode") {
+              item(key = "entry_quick_mode", span = { GridItemSpan(3) }) {
                 BagQuickModeRow(
                   plainLabel = "बंद (सादा प्रवेश)",
                   isPlainSelected = equippedEntryVideoLevel == 0L,
@@ -527,18 +475,18 @@ fun ProfileBackpackDialog(
                 )
               }
               if (unlockedEntryTiers.isEmpty()) {
-                item(key = "entry_empty") {
+                item(key = "entry_empty", span = { GridItemSpan(3) }) {
                   BagEmptyCategoryCard(
                     icon = Icons.Filled.Movie,
-                    title = "अनलॉक स्तरों पर अभी कोई एंट्री वीडियो नहीं है",
-                    subtitle = "लेवल कार्ड्स में अपलोड किए गए सभी एंट्री वीडियो लेवल खुलते ही यहाँ बैग में आकर चलने के लिए तैयार रहेंगे।",
+                    title = "बैग में अभी कोई एंट्री वीडियो नहीं है",
+                    subtitle = "प्राप्त हुए सभी एंट्री वीडियो यहाँ चुनने और चलाने के लिए उपलब्ध होंगे।",
                   )
                 }
               } else {
                 items(unlockedEntryTiers, key = { "entry_${it.badgeLevel}" }) { tier ->
                   val isExplicitlyWorn = equippedEntryVideoLevel == tier.badgeLevel.toLong()
                   val isCurrentlyActive = activeEntryMatch?.first?.badgeLevel == tier.badgeLevel && equippedEntryVideoLevel != 0L
-                  BagEntryVideoItemCard(
+                  BagEntryGridTile(
                     tier = tier,
                     sampleAvatarUrl = sampleAvatarUrl,
                     sampleDisplayName = sampleDisplayName,
@@ -566,22 +514,10 @@ fun ProfileBackpackDialog(
                   )
                 }
               }
-              if (lockedEntryTiers.isNotEmpty()) {
-                item(key = "locked_entries_hdr") {
-                  BagSectionLabel("🔒 आगे के लेवल पर मिलने वाले एंट्री वीडियो (${lockedEntryTiers.size})")
-                }
-                items(lockedEntryTiers, key = { "locked_entry_${it.badgeLevel}" }) { tier ->
-                  BagLockedRewardCard(
-                    tier = tier,
-                    rewardTypeLabel = "रॉयल एंट्री वीडियो",
-                    previewImageUrl = "",
-                  )
-                }
-              }
             }
 
             2 -> {
-              item(key = "typing_quick_mode") {
+              item(key = "typing_quick_mode", span = { GridItemSpan(3) }) {
                 BagQuickModeRow(
                   plainLabel = "सादा चैट बबल",
                   isPlainSelected = equippedTypingLevel == 0L,
@@ -594,15 +530,19 @@ fun ProfileBackpackDialog(
                 )
               }
               if (unlockedTypingTiers.isEmpty()) {
-                item(key = "typing_empty") {
+                item(key = "typing_empty", span = { GridItemSpan(3) }) {
                   BagEmptyCategoryCard(
                     icon = Icons.Filled.AutoAwesome,
-                    title = "पहली गोल्डन टाइपिंग पट्टी LV.30 पर मिलेगी",
-                    subtitle = "LV.30, LV.60, LV.90 और LV.120 खुलने पर सभी चमकती गोल्डन टाइपिंग पट्टियाँ अपने आप बैग में आ जाएंगी।",
+                    title = "बैग में अभी कोई टाइपिंग पट्टी नहीं है",
+                    subtitle = "मिली हुई सभी गोल्डन टाइपिंग पट्टियाँ यहीं बैग में दिखेंगी।",
                   )
                 }
               } else {
-                items(unlockedTypingTiers, key = { "typing_${it.badgeLevel}" }) { tier ->
+                items(
+                  items = unlockedTypingTiers,
+                  key = { "typing_${it.badgeLevel}" },
+                  span = { GridItemSpan(3) },
+                ) { tier ->
                   val bannerUrl = SwarUserIdentity.effectiveTierTypingBannerUrl(tier.badgeLevel, levelConfigs)
                   val isExplicitlyWorn = equippedTypingLevel == tier.badgeLevel.toLong()
                   val isCurrentlyActive = activeTypingUrl == bannerUrl && equippedTypingLevel != 0L
@@ -622,40 +562,27 @@ fun ProfileBackpackDialog(
                   )
                 }
               }
-              if (lockedTypingTiers.isNotEmpty()) {
-                item(key = "locked_typing_hdr") {
-                  BagSectionLabel("🔒 आगे के लेवल पर मिलने वाली टाइपिंग पट्टी (${lockedTypingTiers.size})")
-                }
-                items(lockedTypingTiers, key = { "locked_typing_${it.badgeLevel}" }) { tier ->
-                  BagLockedRewardCard(
-                    tier = tier,
-                    rewardTypeLabel = "गोल्डन टाइपिंग पट्टी",
-                    previewImageUrl = "",
-                  )
-                }
-              }
             }
 
             else -> {
-              // Tab 3: Complete All-in-One Scrollable Collection (Frames + Entry Videos + Typing Pattis + Badges + Upcoming)
               if (totalUnlockedCount == 0) {
-                item(key = "all_empty") {
+                item(key = "all_empty", span = { GridItemSpan(3) }) {
                   BagEmptyCategoryCard(
                     icon = Icons.Filled.Backpack,
-                    title = "बैग में अभी कोई आइटम अनलॉक नहीं है",
-                    subtitle = "रूम में रॉकेट HP से लेवल बढ़ने पर या लेवल कार्ड्स में मीडिया जोड़ने पर सारे आइटम यहीं बैग में दिखेंगे।",
+                    title = "बैग अभी खाली है",
+                    subtitle = "जो भी फ्रेम, एंट्री वीडियो, टाइपिंग पट्टी व बैज आपको मिलेंगे, वे सभी बिना किसी लेवल टैग के यहाँ दिखेंगे।",
                   )
                 }
               } else {
                 if (unlockedFrameTiers.isNotEmpty()) {
-                  item(key = "all_frames_hdr") {
+                  item(key = "all_frames_hdr", span = { GridItemSpan(3) }) {
                     BagSectionLabel("👑 एनीमेशन फ्रेम (${unlockedFrameTiers.size})")
                   }
                   items(unlockedFrameTiers, key = { "all_frame_${it.badgeLevel}" }) { tier ->
                     val frameUrl = levelConfigs[tier.badgeLevel]?.avatarFrameUrl.orEmpty()
                     val isExplicitlyWorn = equippedFrameLevel == tier.badgeLevel.toLong()
                     val isCurrentlyActive = activeFrameUrl == frameUrl && equippedFrameLevel != 0L
-                    BagFrameItemCard(
+                    BagFrameGridTile(
                       tier = tier,
                       frameUrl = frameUrl,
                       sampleAvatarUrl = sampleAvatarUrl,
@@ -670,13 +597,13 @@ fun ProfileBackpackDialog(
                   }
                 }
                 if (unlockedEntryTiers.isNotEmpty()) {
-                  item(key = "all_entries_hdr") {
+                  item(key = "all_entries_hdr", span = { GridItemSpan(3) }) {
                     BagSectionLabel("🎬 एंट्री वीडियो (${unlockedEntryTiers.size})")
                   }
                   items(unlockedEntryTiers, key = { "all_entry_${it.badgeLevel}" }) { tier ->
                     val isExplicitlyWorn = equippedEntryVideoLevel == tier.badgeLevel.toLong()
                     val isCurrentlyActive = activeEntryMatch?.first?.badgeLevel == tier.badgeLevel && equippedEntryVideoLevel != 0L
-                    BagEntryVideoItemCard(
+                    BagEntryGridTile(
                       tier = tier,
                       sampleAvatarUrl = sampleAvatarUrl,
                       sampleDisplayName = sampleDisplayName,
@@ -705,10 +632,14 @@ fun ProfileBackpackDialog(
                   }
                 }
                 if (unlockedTypingTiers.isNotEmpty()) {
-                  item(key = "all_typing_hdr") {
+                  item(key = "all_typing_hdr", span = { GridItemSpan(3) }) {
                     BagSectionLabel("💬 गोल्डन टाइपिंग पट्टी (${unlockedTypingTiers.size})")
                   }
-                  items(unlockedTypingTiers, key = { "all_typing_${it.badgeLevel}" }) { tier ->
+                  items(
+                    items = unlockedTypingTiers,
+                    key = { "all_typing_${it.badgeLevel}" },
+                    span = { GridItemSpan(3) },
+                  ) { tier ->
                     val bannerUrl = SwarUserIdentity.effectiveTierTypingBannerUrl(tier.badgeLevel, levelConfigs)
                     val isExplicitlyWorn = equippedTypingLevel == tier.badgeLevel.toLong()
                     val isCurrentlyActive = activeTypingUrl == bannerUrl && equippedTypingLevel != 0L
@@ -726,62 +657,19 @@ fun ProfileBackpackDialog(
                   }
                 }
                 if (unlockedBadgeTiers.isNotEmpty()) {
-                  item(key = "all_badges_hdr") {
-                    BagSectionLabel("🏅 अर्जित प्रोफ़ाइल बैज / ब्याज (${unlockedBadgeTiers.size})")
+                  item(key = "all_badges_hdr", span = { GridItemSpan(3) }) {
+                    BagSectionLabel("🏅 अर्जित प्रोफ़ाइल बैज (${unlockedBadgeTiers.size})")
                   }
                   items(unlockedBadgeTiers, key = { "all_badge_${it.badgeLevel}" }) { tier ->
-                    BagUnlockedBadgeCard(
+                    BagUnlockedBadgeTile(
                       tier = tier,
                       badgeUrl = levelConfigs[tier.badgeLevel]?.profileBadgeUrl.orEmpty(),
                     )
                   }
                 }
               }
-              val upcomingAll = (lockedFrameTiers + lockedEntryTiers + lockedTypingTiers)
-                .distinctBy { it.badgeLevel }
-                .sortedBy { it.badgeLevel }
-              if (upcomingAll.isNotEmpty()) {
-                item(key = "all_locked_hdr") {
-                  BagSectionLabel("🔒 अगले लेवल खुलने पर मिलने वाले इनाम (${upcomingAll.size})")
-                }
-                items(upcomingAll, key = { "all_locked_${it.badgeLevel}" }) { tier ->
-                  val parts = buildList {
-                    if (levelConfigs[tier.badgeLevel]?.avatarFrameUrl?.isNotBlank() == true) add("फ्रेम")
-                    if (levelConfigs[tier.badgeLevel]?.entryVideoUrl?.isNotBlank() == true) add("एंट्री वीडियो")
-                    if (SwarUserIdentity.isTypingBoxTier(tier.badgeLevel)) add("टाइपिंग पट्टी")
-                    if (levelConfigs[tier.badgeLevel]?.profileBadgeUrl?.isNotBlank() == true) add("बैज")
-                  }.joinToString(" + ")
-                  BagLockedRewardCard(
-                    tier = tier,
-                    rewardTypeLabel = parts.ifBlank { "लेवल इनाम" },
-                    previewImageUrl = levelConfigs[tier.badgeLevel]?.avatarFrameUrl.orEmpty(),
-                  )
-                }
-              }
             }
           }
-        }
-
-        // 5. Pinned Compact Footer CTA
-        OutlinedButton(
-          onClick = {
-            onDismiss()
-            onOpenLevelCards()
-          },
-          shape = RoundedCornerShape(12.dp),
-          modifier = Modifier
-            .fillMaxWidth()
-            .height(44.dp)
-            .testTag("bag_open_level_cards_button"),
-        ) {
-          Icon(Icons.Filled.WorkspacePremium, contentDescription = null, tint = SwarGold, modifier = Modifier.size(18.dp))
-          Spacer(modifier = Modifier.width(6.dp))
-          Text(
-            text = "सभी 120 लेवल कार्ड्स व सेटअप देखें",
-            color = Color.White,
-            fontWeight = FontWeight.Bold,
-            style = MaterialTheme.typography.labelLarge,
-          )
         }
       }
     }
@@ -893,8 +781,12 @@ private fun BagQuickModeRow(
   }
 }
 
+/**
+ * 3-Column Bag Frame Tile: displays the FULL animated/PNG frame unclipped over a clean DP preview,
+ * without any level label or lock state.
+ */
 @Composable
-private fun BagFrameItemCard(
+private fun BagFrameGridTile(
   tier: LevelTierSpec,
   frameUrl: String,
   sampleAvatarUrl: String,
@@ -904,83 +796,87 @@ private fun BagFrameItemCard(
   onWearOrRemove: () -> Unit,
 ) {
   Surface(
+    onClick = onWearOrRemove,
     shape = RoundedCornerShape(16.dp),
     color = Color(0xFF1D173A),
     modifier = Modifier
       .fillMaxWidth()
       .border(
-        width = if (isCurrentlyActive) 1.5.dp else 1.dp,
-        color = if (isCurrentlyActive) SwarMint else tier.rimColor.copy(alpha = 0.45f),
+        width = if (isCurrentlyActive) 1.6.dp else 1.dp,
+        color = if (isCurrentlyActive) SwarMint else tier.rimColor.copy(alpha = 0.5f),
         shape = RoundedCornerShape(16.dp),
       )
       .testTag("bag_frame_card_${tier.badgeLevel}"),
   ) {
-    Row(
+    Column(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(12.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(12.dp),
+        .padding(horizontal = 6.dp, vertical = 10.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-      FramedUserAvatar(
-        url = sampleAvatarUrl,
-        name = sampleDisplayName,
-        avatarSize = 52.dp,
-        frameUrl = frameUrl,
-        borderColor = tier.rimColor,
-        borderWidth = 2.dp,
-      )
-      Column(
-        modifier = Modifier.weight(1f),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+      // Generous full-frame showcase canvas (100% unclipped wings/crowns visible!)
+      Box(
+        modifier = Modifier.size(84.dp),
+        contentAlignment = Alignment.Center,
       ) {
-        OrnateWingedLevelCrest(
-          tier = tier,
-          displayText = tier.badgeLabel,
-          badgeWidth = 96.dp,
-          badgeHeight = 32.dp,
-          isCompact = true,
+        UserAvatar(
+          url = sampleAvatarUrl,
+          name = sampleDisplayName,
+          size = 52.dp,
+          borderColor = tier.rimColor,
+          borderWidth = 1.5.dp,
         )
-        Text(
-          text = "${tier.titleHindi} एनीमेशन फ्रेम",
-          style = MaterialTheme.typography.labelLarge,
-          color = Color.White,
-          fontWeight = FontWeight.Bold,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-          text = if (isCurrentlyActive) "● अभी DP पर पहना हुआ है" else "अनलॉक ✓ • पहनने के लिए टैप करें",
-          style = MaterialTheme.typography.labelSmall,
-          color = if (isCurrentlyActive) SwarMint else Color(0xFFB5ACDA),
-        )
+        if (frameUrl.isNotBlank()) {
+          AsyncImage(
+            model = frameUrl,
+            contentDescription = "${tier.titleHindi} फ्रेम",
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Fit,
+          )
+        }
       }
+
+      Text(
+        text = tier.titleHindi,
+        style = MaterialTheme.typography.labelSmall,
+        color = Color.White,
+        fontWeight = FontWeight.Bold,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        textAlign = TextAlign.Center,
+      )
+
       Button(
         onClick = onWearOrRemove,
         colors = ButtonDefaults.buttonColors(
-          containerColor = if (isExplicitlyWorn) SwarMint.copy(alpha = 0.2f) else SwarGold,
+          containerColor = if (isExplicitlyWorn) SwarMint.copy(alpha = 0.22f) else SwarGold,
           contentColor = if (isExplicitlyWorn) SwarMint else Color(0xFF2B1800),
         ),
-        shape = RoundedCornerShape(12.dp),
-        contentPadding = PaddingValues(horizontal = 14.dp),
+        shape = RoundedCornerShape(10.dp),
+        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
         modifier = Modifier
-          .height(48.dp)
+          .fillMaxWidth()
+          .height(36.dp)
           .testTag("bag_wear_frame_${tier.badgeLevel}"),
       ) {
         if (isExplicitlyWorn) {
-          Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
-          Spacer(modifier = Modifier.width(4.dp))
-          Text("उतारें", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+          Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(13.dp))
+          Spacer(modifier = Modifier.width(3.dp))
+          Text("पहना ✓", fontWeight = FontWeight.ExtraBold, fontSize = 11.sp, maxLines = 1)
         } else {
-          Text("पहनें", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+          Text("पहनें", fontWeight = FontWeight.ExtraBold, fontSize = 11.sp, maxLines = 1)
         }
       }
     }
   }
 }
 
+/**
+ * 3-Column Bag Entry Video Tile without any level text.
+ */
 @Composable
-private fun BagEntryVideoItemCard(
+private fun BagEntryGridTile(
   tier: LevelTierSpec,
   sampleAvatarUrl: String,
   sampleDisplayName: String,
@@ -997,88 +893,94 @@ private fun BagEntryVideoItemCard(
     modifier = Modifier
       .fillMaxWidth()
       .border(
-        width = if (isCurrentlyActive || isPreviewing) 1.5.dp else 1.dp,
+        width = if (isCurrentlyActive || isPreviewing) 1.6.dp else 1.dp,
         color = if (isCurrentlyActive) SwarMint else SwarGold.copy(alpha = 0.55f),
         shape = RoundedCornerShape(16.dp),
       )
       .testTag("bag_entry_card_${tier.badgeLevel}"),
   ) {
     Column(
-      modifier = Modifier.padding(12.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp),
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 6.dp, vertical = 8.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+      Box(
+        modifier = Modifier
+          .fillMaxWidth()
+          .height(64.dp)
+          .clip(RoundedCornerShape(12.dp))
+          .background(
+            Brush.verticalGradient(listOf(Color(0xFF2D1E54), Color(0xFF150E2C)))
+          )
+          .border(1.dp, tier.rimColor.copy(alpha = 0.5f), RoundedCornerShape(12.dp)),
+        contentAlignment = Alignment.Center,
       ) {
-        Text(
-          text = "🎬 ${tier.badgeLabel} • ${tier.titleHindi} एंट्री वीडियो",
-          style = MaterialTheme.typography.labelLarge,
-          color = Color.White,
-          fontWeight = FontWeight.ExtraBold,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-          modifier = Modifier.weight(1f),
-        )
-        if (isCurrentlyActive) {
-          Text(
-            text = "सक्रिय ✓",
-            style = MaterialTheme.typography.labelSmall,
-            color = SwarMint,
-            fontWeight = FontWeight.ExtraBold,
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          FramedUserAvatar(
+            url = sampleAvatarUrl,
+            name = sampleDisplayName,
+            avatarSize = 34.dp,
+            frameUrl = activeFrameUrl,
+            borderColor = SwarGold,
+            borderWidth = 1.dp,
+          )
+          Icon(
+            imageVector = Icons.Filled.Movie,
+            contentDescription = null,
+            tint = SwarCyan,
+            modifier = Modifier.size(18.dp),
           )
         }
       }
 
-      RoyalGoldenEntryBanner(
-        senderName = sampleDisplayName,
-        senderAvatarUrl = sampleAvatarUrl,
-        entryLevel = tier.badgeLevel,
-        frameUrl = activeFrameUrl,
-        compact = true,
-        modifier = Modifier.fillMaxWidth(),
+      Text(
+        text = "${tier.titleHindi} एंट्री",
+        style = MaterialTheme.typography.labelSmall,
+        color = Color.White,
+        fontWeight = FontWeight.Bold,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        textAlign = TextAlign.Center,
       )
 
       Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
       ) {
         OutlinedButton(
           onClick = onPlayPreview,
-          shape = RoundedCornerShape(12.dp),
+          shape = RoundedCornerShape(8.dp),
+          contentPadding = PaddingValues(horizontal = 2.dp),
           modifier = Modifier
-            .weight(1f)
-            .height(48.dp)
+            .weight(0.9f)
+            .height(34.dp)
             .testTag("bag_play_entry_${tier.badgeLevel}"),
         ) {
-          Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = SwarCyan, modifier = Modifier.size(18.dp))
-          Spacer(modifier = Modifier.width(4.dp))
-          Text(
-            text = if (isPreviewing) "चल रहा है" else "चलाकर देखें",
-            color = SwarCyan,
-            fontWeight = FontWeight.Bold,
-            fontSize = 12.sp,
-          )
+          Icon(Icons.Filled.PlayArrow, contentDescription = "प्रीव्यू देखें", tint = SwarCyan, modifier = Modifier.size(14.dp))
         }
         Button(
           onClick = onWearAndPlay,
           colors = ButtonDefaults.buttonColors(
-            containerColor = if (isExplicitlyWorn) SwarMint.copy(alpha = 0.2f) else SwarGold,
+            containerColor = if (isExplicitlyWorn) SwarMint.copy(alpha = 0.22f) else SwarGold,
             contentColor = if (isExplicitlyWorn) SwarMint else Color(0xFF2B1800),
           ),
-          shape = RoundedCornerShape(12.dp),
+          shape = RoundedCornerShape(8.dp),
+          contentPadding = PaddingValues(horizontal = 4.dp),
           modifier = Modifier
-            .weight(1f)
-            .height(48.dp)
+            .weight(1.4f)
+            .height(34.dp)
             .testTag("bag_wear_entry_${tier.badgeLevel}"),
         ) {
           Text(
-            text = if (isExplicitlyWorn) "पहना है ✓ (बंद करें)" else "पहनें व चलाएं ▶",
+            text = if (isExplicitlyWorn) "सक्रिय ✓" else "पहनें",
             fontWeight = FontWeight.ExtraBold,
-            fontSize = 12.sp,
+            fontSize = 10.sp,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
           )
         }
       }
@@ -1095,6 +997,11 @@ private fun BagTypingBannerItemCard(
   isCurrentlyActive: Boolean,
   onWearOrRemove: () -> Unit,
 ) {
+  val cleanTitle = remember(bannerUrl) {
+    SwarUserIdentity.typingBoxThemeTitle(bannerUrl)
+      .replace(Regex("""\s*\(LV\.\d+\)"""), "")
+      .trim()
+  }
   Surface(
     shape = RoundedCornerShape(16.dp),
     color = Color(0xFF1D173A),
@@ -1117,7 +1024,7 @@ private fun BagTypingBannerItemCard(
         horizontalArrangement = Arrangement.SpaceBetween,
       ) {
         Text(
-          text = "💬 ${SwarUserIdentity.typingBoxThemeTitle(bannerUrl)}",
+          text = "💬 $cleanTitle",
           style = MaterialTheme.typography.labelLarge,
           color = SwarGold,
           fontWeight = FontWeight.ExtraBold,
@@ -1138,7 +1045,7 @@ private fun BagTypingBannerItemCard(
       TypingBannerChatBubble(
         senderName = sampleDisplayName.ifBlank { "Swar" },
         messageText = "शानदार लाइव गोल्डन टाइपिंग पट्टी ✨",
-        badgeTag = "LV.${tier.badgeLevel}",
+        badgeTag = "★",
         bannerUrl = bannerUrl,
         modifier = Modifier.fillMaxWidth(),
       )
@@ -1165,108 +1072,54 @@ private fun BagTypingBannerItemCard(
   }
 }
 
+/**
+ * 3-Column Bag Badge Tile without any level text.
+ */
 @Composable
-private fun BagUnlockedBadgeCard(
+private fun BagUnlockedBadgeTile(
   tier: LevelTierSpec,
   badgeUrl: String,
 ) {
   Surface(
-    shape = RoundedCornerShape(14.dp),
+    shape = RoundedCornerShape(16.dp),
     color = Color(0xFF1D173A),
     modifier = Modifier
       .fillMaxWidth()
-      .border(1.dp, tier.rimColor.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+      .border(1.dp, tier.rimColor.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
       .testTag("bag_badge_card_${tier.badgeLevel}"),
   ) {
-    Row(
+    Column(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(12.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(12.dp),
+        .padding(horizontal = 6.dp, vertical = 10.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
       AsyncImage(
         model = badgeUrl,
-        contentDescription = "LV.${tier.badgeLevel} बैज",
+        contentDescription = "${tier.titleHindi} बैज",
         modifier = Modifier
-          .size(44.dp)
+          .size(62.dp)
           .clip(CircleShape)
           .border(1.5.dp, SwarGold, CircleShape),
-        contentScale = ContentScale.Crop,
+        contentScale = ContentScale.Fit,
       )
-      Column(modifier = Modifier.weight(1f)) {
-        Text(
-          text = "${tier.badgeLabel} • ${tier.titleHindi} बैज",
-          style = MaterialTheme.typography.labelLarge,
-          color = Color.White,
-          fontWeight = FontWeight.Bold,
-        )
-        Text(
-          text = "अनलॉक ✓ • आपकी प्रोफ़ाइल पर सक्रिय है",
-          style = MaterialTheme.typography.labelSmall,
-          color = SwarMint,
-        )
-      }
-    }
-  }
-}
-
-@Composable
-private fun BagLockedRewardCard(
-  tier: LevelTierSpec,
-  rewardTypeLabel: String,
-  previewImageUrl: String,
-) {
-  Surface(
-    shape = RoundedCornerShape(14.dp),
-    color = Color(0xFF181330),
-    modifier = Modifier
-      .fillMaxWidth()
-      .alpha(0.76f)
-      .border(1.dp, Color(0xFF2E2654), RoundedCornerShape(14.dp))
-      .testTag("bag_locked_card_${tier.badgeLevel}"),
-  ) {
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(12.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-      Box(
-        modifier = Modifier
-          .size(42.dp)
-          .clip(CircleShape)
-          .background(Color(0xFF251E46)),
-        contentAlignment = Alignment.Center,
-      ) {
-        if (previewImageUrl.isNotBlank()) {
-          AsyncImage(
-            model = previewImageUrl,
-            contentDescription = null,
-            modifier = Modifier
-              .fillMaxSize()
-              .alpha(0.45f),
-            contentScale = ContentScale.Crop,
-          )
-        }
-        Icon(Icons.Filled.Lock, contentDescription = "लॉक्ड", tint = SwarGold, modifier = Modifier.size(18.dp))
-      }
-      Column(modifier = Modifier.weight(1f)) {
-        Text(
-          text = "${tier.badgeLabel} • $rewardTypeLabel",
-          style = MaterialTheme.typography.labelLarge,
-          color = Color(0xFFE0DAF8),
-          fontWeight = FontWeight.Bold,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-          text = "LV.${tier.minLevel} खुलने पर यह आइटम बैग में अनलॉक होगा",
-          style = MaterialTheme.typography.labelSmall,
-          color = Color(0xFFA7A0CE),
-        )
-      }
+      Text(
+        text = "${tier.titleHindi} बैज",
+        style = MaterialTheme.typography.labelSmall,
+        color = Color.White,
+        fontWeight = FontWeight.Bold,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        textAlign = TextAlign.Center,
+      )
+      Text(
+        text = "सक्रिय ✓",
+        style = MaterialTheme.typography.labelSmall,
+        color = SwarMint,
+        fontSize = 10.sp,
+        fontWeight = FontWeight.Bold,
+      )
     }
   }
 }
@@ -1297,11 +1150,13 @@ private fun BagEmptyCategoryCard(
         style = MaterialTheme.typography.labelLarge,
         color = Color.White,
         fontWeight = FontWeight.Bold,
+        textAlign = TextAlign.Center,
       )
       Text(
         text = subtitle,
         style = MaterialTheme.typography.bodySmall,
         color = Color(0xFFB1AAD8),
+        textAlign = TextAlign.Center,
       )
     }
   }

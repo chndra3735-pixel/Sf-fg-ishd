@@ -29,9 +29,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items as lazyColumnItems
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -44,6 +46,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MonetizationOn
@@ -138,6 +141,8 @@ fun CpLevelCardsShowcaseDialog(
   ) -> Unit,
   isEntryVideoMuted: Boolean = false,
   onToggleEntryVideoMuted: () -> Unit = {},
+  unlockedOnly: Boolean = false,
+  onOpenPartnerHub: (() -> Unit)? = null,
   onDismiss: () -> Unit,
 ) {
   val tiers = SwarUserIdentity.cpLevelTiers
@@ -149,6 +154,9 @@ fun CpLevelCardsShowcaseDialog(
     }
   }
   val activeUserCpLevel = if (activeCpLink != null) cpInfo.level else 0
+  val unlockedTiers = remember(tiers, activeUserCpLevel) {
+    tiers.filter { it.cpLevel <= activeUserCpLevel }
+  }
   val partnerName = activeCpLink?.partnerNameFor(currentUserId).orEmpty().ifBlank { "पार्टनर" }
   val partnerAvatar = activeCpLink?.partnerAvatarFor(currentUserId).orEmpty()
 
@@ -175,7 +183,7 @@ fun CpLevelCardsShowcaseDialog(
         .widthIn(max = 760.dp)
         .fillMaxHeight(0.90f)
         .border(1.3.dp, Brush.linearGradient(listOf(Color(0xFFFF4081), SwarGold, SwarCyan)), RoundedCornerShape(24.dp))
-        .testTag("cp_level_cards_showcase_dialog"),
+        .testTag(if (unlockedOnly) "love_house_unlocked_dialog" else "cp_level_cards_showcase_dialog"),
     ) {
       Column(
         modifier = Modifier
@@ -201,17 +209,28 @@ fun CpLevelCardsShowcaseDialog(
                 .background(Brush.linearGradient(listOf(Color(0xFFE91E63), Color(0xFF9C27B0)))),
               contentAlignment = Alignment.Center,
             ) {
-              Icon(Icons.Filled.Favorite, contentDescription = "CP स्तर", tint = Color.White, modifier = Modifier.size(20.dp))
+              Icon(
+                imageVector = if (unlockedOnly) Icons.Filled.Home else Icons.Filled.Favorite,
+                contentDescription = if (unlockedOnly) "लव हाउस" else "CP स्तर",
+                tint = Color.White,
+                modifier = Modifier.size(20.dp),
+              )
             }
             Column {
               Text(
-                text = "CP शाही स्तर कार्ड्स (Lv.1 ~ Lv.20)",
+                text = if (unlockedOnly) {
+                  "लव हाउस • खुले हुए CP कार्ड्स (${unlockedTiers.size})"
+                } else {
+                  "CP शाही स्तर कार्ड्स (Lv.1 ~ Lv.20)"
+                },
                 style = MaterialTheme.typography.titleMedium,
                 color = Color.White,
                 fontWeight = FontWeight.ExtraBold,
               )
               Text(
-                text = if (isAdminUser) {
+                text = if (unlockedOnly) {
+                  "यहाँ सिर्फ़ आपके अनलॉक हुए पूरे CP कार्ड्स दिखाई देते हैं"
+                } else if (isAdminUser) {
                   "किसी भी कार्ड पर टैप करके दिल-टकराव, फ्रेम, एंट्री वीडियो व पट्टी अपलोड करें"
                 } else {
                   "20 लेवल कार्ड्स • सीट दिल-टकराव, फ्रेम व एंट्री वीडियो देखें और लगाएं"
@@ -221,15 +240,36 @@ fun CpLevelCardsShowcaseDialog(
               )
             }
           }
-          IconButton(
-            onClick = onDismiss,
-            modifier = Modifier
-              .minimumInteractiveComponentSize()
-              .clip(CircleShape)
-              .background(Color(0xFF2B1848))
-              .testTag("close_cp_level_cards_button"),
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
           ) {
-            Icon(Icons.Filled.Close, contentDescription = "बंद करें", tint = Color.White)
+            if (onOpenPartnerHub != null) {
+              OutlinedButton(
+                onClick = onOpenPartnerHub,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                modifier = Modifier
+                  .minimumInteractiveComponentSize()
+                  .testTag("cp_open_partner_hub_button"),
+              ) {
+                Text(
+                  text = "💞 जोड़ी / ID",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = SwarGold,
+                  fontWeight = FontWeight.ExtraBold,
+                )
+              }
+            }
+            IconButton(
+              onClick = onDismiss,
+              modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .clip(CircleShape)
+                .background(Color(0xFF2B1848))
+                .testTag("close_cp_level_cards_button"),
+            ) {
+              Icon(Icons.Filled.Close, contentDescription = "बंद करें", tint = Color.White)
+            }
           }
         }
 
@@ -320,105 +360,197 @@ fun CpLevelCardsShowcaseDialog(
           }
         }
 
-        // 2 Tabs: All 20 Cards | Equip Unlocked CP Style
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          Surface(
-            onClick = { selectedTab = 0 },
-            shape = RoundedCornerShape(12.dp),
-            color = if (selectedTab == 0) Color(0xFFE91E63) else Color(0xFF271543),
-            modifier = Modifier
-              .weight(1f)
-              .border(1.dp, if (selectedTab == 0) SwarGold else Color(0xFF472973), RoundedCornerShape(12.dp))
-              .testTag("cp_level_cards_tab"),
-          ) {
-            Box(
-              modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
-              contentAlignment = Alignment.Center,
+        if (unlockedOnly) {
+          if (unlockedTiers.isEmpty()) {
+            Surface(
+              shape = RoundedCornerShape(20.dp),
+              color = Color(0xFF24133F),
+              modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .border(1.2.dp, Color(0xFFFF4081).copy(alpha = 0.55f), RoundedCornerShape(20.dp))
+                .testTag("love_house_empty_card"),
             ) {
-              Text(
-                text = "💞 20 CP कार्ड्स (1–20)",
-                style = MaterialTheme.typography.labelMedium,
-                color = Color.White,
-                fontWeight = FontWeight.ExtraBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
+              Column(
+                modifier = Modifier
+                  .fillMaxSize()
+                  .padding(24.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.Home,
+                  contentDescription = null,
+                  tint = Color(0xFFFF4081),
+                  modifier = Modifier.size(48.dp),
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                  text = "अभी कोई CP कार्ड अनलॉक नहीं है",
+                  style = MaterialTheme.typography.titleMedium,
+                  color = SwarGold,
+                  fontWeight = FontWeight.ExtraBold,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                  text = "जैसे ही आप 10 अंकों की ID से CP जोड़ी बनाएंगे और लेवल खुलेंगे, आपके सभी खुले हुए पूरे CP कार्ड यहाँ दिखने लगेंगे।",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = Color(0xFFDDC8F4),
+                )
+                if (onOpenPartnerHub != null) {
+                  Spacer(modifier = Modifier.height(16.dp))
+                  Button(
+                    onClick = onOpenPartnerHub,
+                    colors = ButtonDefaults.buttonColors(
+                      containerColor = Color(0xFFE91E63),
+                      contentColor = Color.White,
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                      .minimumInteractiveComponentSize()
+                      .testTag("love_house_link_cp_button"),
+                  ) {
+                    Text("💞 अभी CP जोड़ी बनाएं / ID डालें", fontWeight = FontWeight.ExtraBold)
+                  }
+                }
+              }
             }
-          }
-          Surface(
-            onClick = { selectedTab = 1 },
-            shape = RoundedCornerShape(12.dp),
-            color = if (selectedTab == 1) SwarCyan else Color(0xFF271543),
-            modifier = Modifier
-              .weight(1f)
-              .border(1.dp, if (selectedTab == 1) SwarCyan else Color(0xFF472973), RoundedCornerShape(12.dp))
-              .testTag("cp_level_style_tab"),
-          ) {
-            Box(
-              modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
-              contentAlignment = Alignment.Center,
+          } else {
+            LazyColumn(
+              modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .testTag("love_house_cards_list"),
+              contentPadding = PaddingValues(bottom = 12.dp),
+              verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-              Text(
-                text = "✨ मेरा CP स्टाइल",
-                style = MaterialTheme.typography.labelMedium,
-                color = if (selectedTab == 1) Color(0xFF002233) else Color.White,
-                fontWeight = FontWeight.ExtraBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-            }
-          }
-        }
-
-        if (selectedTab == 0) {
-          LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 152.dp),
-            modifier = Modifier
-              .weight(1f)
-              .fillMaxWidth()
-              .testTag("cp_level_cards_grid"),
-            contentPadding = PaddingValues(bottom = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-          ) {
-            items(tiers, key = { it.cpLevel }) { tier ->
-              val cfg = cpLevelConfigs[tier.cpLevel] ?: CpLevelTierConfig(
-                cpLevel = tier.cpLevel.toLong(),
-                collisionStyle = tier.defaultCollisionStyle,
-              )
-              val isCurrent = activeUserCpLevel == tier.cpLevel
-              val isUnlocked = activeUserCpLevel >= tier.cpLevel
-              CpLevelCardTile(
-                tier = tier,
-                config = cfg,
-                isCurrent = isCurrent,
-                isUnlocked = isUnlocked,
-                isAdminUser = isAdminUser,
-                sampleAvatarUrl = sampleAvatarUrl,
-                sampleDisplayName = sampleDisplayName,
-                shimmerFraction = shimmerFraction,
-                onClick = { detailTier = tier },
-              )
+              lazyColumnItems(unlockedTiers, key = { it.cpLevel }) { tier ->
+                val cfg = cpLevelConfigs[tier.cpLevel] ?: CpLevelTierConfig(
+                  cpLevel = tier.cpLevel.toLong(),
+                  collisionStyle = tier.defaultCollisionStyle,
+                )
+                LoveHouseFullUnlockedCard(
+                  tier = tier,
+                  config = cfg,
+                  isCurrent = activeUserCpLevel == tier.cpLevel,
+                  isAdminUser = isAdminUser,
+                  sampleAvatarUrl = sampleAvatarUrl,
+                  sampleDisplayName = sampleDisplayName,
+                  partnerName = partnerName,
+                  partnerAvatarUrl = partnerAvatar,
+                  equippedCpFrameLevel = equippedCpFrameLevel,
+                  equippedCpTypingLevel = equippedCpTypingLevel,
+                  equippedCpEntryVideoLevel = equippedCpEntryVideoLevel,
+                  equippedCpCollisionLevel = equippedCpCollisionLevel,
+                  isEntryVideoMuted = isEntryVideoMuted,
+                  onToggleEntryVideoMuted = onToggleEntryVideoMuted,
+                  onEquipCpCosmetic = onEquipCpCosmetic,
+                  onOpenDetails = { detailTier = tier },
+                )
+              }
             }
           }
         } else {
-          CpUnlockedStyleTab(
-            activeUserCpLevel = activeUserCpLevel,
-            cpLevelConfigs = cpLevelConfigs,
-            sampleAvatarUrl = sampleAvatarUrl,
-            sampleDisplayName = sampleDisplayName,
-            equippedCpFrameLevel = equippedCpFrameLevel,
-            equippedCpTypingLevel = equippedCpTypingLevel,
-            equippedCpEntryVideoLevel = equippedCpEntryVideoLevel,
-            equippedCpCollisionLevel = equippedCpCollisionLevel,
-            onEquipCpCosmetic = onEquipCpCosmetic,
-            modifier = Modifier
-              .weight(1f)
-              .fillMaxWidth(),
-          )
+          // 2 Tabs: All 20 Cards | Equip Unlocked CP Style
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Surface(
+              onClick = { selectedTab = 0 },
+              shape = RoundedCornerShape(12.dp),
+              color = if (selectedTab == 0) Color(0xFFE91E63) else Color(0xFF271543),
+              modifier = Modifier
+                .weight(1f)
+                .border(1.dp, if (selectedTab == 0) SwarGold else Color(0xFF472973), RoundedCornerShape(12.dp))
+                .testTag("cp_level_cards_tab"),
+            ) {
+              Box(
+                modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
+                contentAlignment = Alignment.Center,
+              ) {
+                Text(
+                  text = "💞 20 CP कार्ड्स (1–20)",
+                  style = MaterialTheme.typography.labelMedium,
+                  color = Color.White,
+                  fontWeight = FontWeight.ExtraBold,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+            }
+            Surface(
+              onClick = { selectedTab = 1 },
+              shape = RoundedCornerShape(12.dp),
+              color = if (selectedTab == 1) SwarCyan else Color(0xFF271543),
+              modifier = Modifier
+                .weight(1f)
+                .border(1.dp, if (selectedTab == 1) SwarCyan else Color(0xFF472973), RoundedCornerShape(12.dp))
+                .testTag("cp_level_style_tab"),
+            ) {
+              Box(
+                modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
+                contentAlignment = Alignment.Center,
+              ) {
+                Text(
+                  text = "✨ मेरा CP स्टाइल",
+                  style = MaterialTheme.typography.labelMedium,
+                  color = if (selectedTab == 1) Color(0xFF002233) else Color.White,
+                  fontWeight = FontWeight.ExtraBold,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+            }
+          }
+
+          if (selectedTab == 0) {
+            LazyVerticalGrid(
+              columns = GridCells.Adaptive(minSize = 152.dp),
+              modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .testTag("cp_level_cards_grid"),
+              contentPadding = PaddingValues(bottom = 8.dp),
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+              verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              items(tiers, key = { it.cpLevel }) { tier ->
+                val cfg = cpLevelConfigs[tier.cpLevel] ?: CpLevelTierConfig(
+                  cpLevel = tier.cpLevel.toLong(),
+                  collisionStyle = tier.defaultCollisionStyle,
+                )
+                val isCurrent = activeUserCpLevel == tier.cpLevel
+                val isUnlocked = activeUserCpLevel >= tier.cpLevel
+                CpLevelCardTile(
+                  tier = tier,
+                  config = cfg,
+                  isCurrent = isCurrent,
+                  isUnlocked = isUnlocked,
+                  isAdminUser = isAdminUser,
+                  sampleAvatarUrl = sampleAvatarUrl,
+                  sampleDisplayName = sampleDisplayName,
+                  shimmerFraction = shimmerFraction,
+                  onClick = { detailTier = tier },
+                )
+              }
+            }
+          } else {
+            CpUnlockedStyleTab(
+              activeUserCpLevel = activeUserCpLevel,
+              cpLevelConfigs = cpLevelConfigs,
+              sampleAvatarUrl = sampleAvatarUrl,
+              sampleDisplayName = sampleDisplayName,
+              equippedCpFrameLevel = equippedCpFrameLevel,
+              equippedCpTypingLevel = equippedCpTypingLevel,
+              equippedCpEntryVideoLevel = equippedCpEntryVideoLevel,
+              equippedCpCollisionLevel = equippedCpCollisionLevel,
+              onEquipCpCosmetic = onEquipCpCosmetic,
+              modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            )
+          }
         }
       }
     }
@@ -450,6 +582,291 @@ fun CpLevelCardsShowcaseDialog(
       onToggleEntryVideoMuted = onToggleEntryVideoMuted,
       onDismiss = { detailTier = null },
     )
+  }
+}
+
+@Composable
+private fun LoveHouseFullUnlockedCard(
+  tier: CpLevelTierSpec,
+  config: CpLevelTierConfig,
+  isCurrent: Boolean,
+  isAdminUser: Boolean,
+  sampleAvatarUrl: String,
+  sampleDisplayName: String,
+  partnerName: String,
+  partnerAvatarUrl: String,
+  equippedCpFrameLevel: Long,
+  equippedCpTypingLevel: Long,
+  equippedCpEntryVideoLevel: Long,
+  equippedCpCollisionLevel: Long,
+  isEntryVideoMuted: Boolean,
+  onToggleEntryVideoMuted: () -> Unit,
+  onEquipCpCosmetic: (Long?, Long?, Long?, Long?) -> Unit,
+  onOpenDetails: () -> Unit,
+) {
+  val cardInfo = remember(tier) {
+    SwarUserIdentity.cpLevelInfoFor(tier.requiredXp, System.currentTimeMillis())
+  }
+  val collisionStyle = config.collisionStyle.ifBlank { tier.defaultCollisionStyle }
+  val tierLong = tier.cpLevel.toLong()
+  Surface(
+    shape = RoundedCornerShape(20.dp),
+    color = Color.Transparent,
+    modifier = Modifier
+      .fillMaxWidth()
+      .clip(RoundedCornerShape(20.dp))
+      .background(
+        Brush.verticalGradient(
+          listOf(Color(0xFF2E174E), Color(0xFF1C0E34), Color(0xFF140926))
+        )
+      )
+      .border(
+        width = if (isCurrent) 2.dp else 1.2.dp,
+        brush = Brush.horizontalGradient(listOf(tier.primaryColor, SwarGold, tier.secondaryColor)),
+        shape = RoundedCornerShape(20.dp),
+      )
+      .testTag("love_house_full_card_${tier.cpLevel}"),
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(14.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      // Top Card Header: Crest + Hindi Title + Status + Detail Button
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          modifier = Modifier.weight(1f),
+        ) {
+          Surface(
+            color = tier.primaryColor.copy(alpha = 0.24f),
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.border(1.dp, tier.primaryColor, RoundedCornerShape(10.dp)),
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              Icon(Icons.Filled.Favorite, contentDescription = null, tint = tier.primaryColor, modifier = Modifier.size(13.dp))
+              Text(
+                text = tier.badgeLabel,
+                style = MaterialTheme.typography.labelMedium,
+                color = Color.White,
+                fontWeight = FontWeight.ExtraBold,
+              )
+            }
+          }
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = tier.titleHindi,
+              style = MaterialTheme.typography.titleSmall,
+              color = SwarGold,
+              fontWeight = FontWeight.ExtraBold,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+              text = if (isCurrent) "सक्रिय स्तर • अनलॉक ✓" else "अनलॉक ✓ • ${tier.requiredXp} XP",
+              style = MaterialTheme.typography.labelSmall,
+              color = SwarMint,
+            )
+          }
+        }
+        OutlinedButton(
+          onClick = onOpenDetails,
+          contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+          modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .testTag("love_house_card_detail_${tier.cpLevel}"),
+        ) {
+          Text(
+            text = if (isAdminUser) "एडमिन / एडिट" else "पूरा देखें",
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White,
+            fontWeight = FontWeight.Bold,
+          )
+        }
+      }
+
+      // Live Adjacent-Seat Heart Collision Stage
+      CpSeatCollisionPreviewStage(
+        leftName = sampleDisplayName.ifBlank { "आप" },
+        leftAvatarUrl = sampleAvatarUrl,
+        rightName = partnerName,
+        rightAvatarUrl = partnerAvatarUrl,
+        info = cardInfo,
+        customCollisionUrl = config.seatCollisionUrl,
+        collisionStyle = collisionStyle,
+        modifier = Modifier.fillMaxWidth(),
+      )
+
+      // Full Frame + Badge + Bonus Coins Row
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+          FramedUserAvatar(
+            url = sampleAvatarUrl,
+            name = sampleDisplayName,
+            avatarSize = 60.dp,
+            frameUrl = config.avatarFrameUrl,
+            borderColor = tier.primaryColor,
+            borderWidth = 2.dp,
+          )
+          Spacer(modifier = Modifier.height(4.dp))
+          Text(
+            text = if (config.avatarFrameUrl.isNotBlank()) "CP फ्रेम ✓" else "डिफ़ॉल्ट फ्रेम",
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White,
+          )
+        }
+
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+          if (config.badgeUrl.isNotBlank()) {
+            AsyncImage(
+              model = config.badgeUrl,
+              contentDescription = "CP बैज",
+              modifier = Modifier
+                .size(54.dp)
+                .clip(CircleShape)
+                .border(1.5.dp, SwarGold, CircleShape),
+              contentScale = ContentScale.Crop,
+            )
+          } else {
+            Box(
+              modifier = Modifier
+                .size(54.dp)
+                .clip(CircleShape)
+                .background(Color(0xFF2B174D))
+                .border(1.dp, tier.secondaryColor, CircleShape),
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(Icons.Filled.WorkspacePremium, contentDescription = null, tint = SwarGold, modifier = Modifier.size(28.dp))
+            }
+          }
+          Spacer(modifier = Modifier.height(4.dp))
+          Text("CP बैज", style = MaterialTheme.typography.labelSmall, color = Color.White)
+        }
+
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+          Box(
+            modifier = Modifier
+              .size(54.dp)
+              .clip(CircleShape)
+              .background(SwarGold.copy(alpha = 0.16f))
+              .border(1.5.dp, SwarGold, CircleShape),
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(Icons.Filled.MonetizationOn, contentDescription = null, tint = SwarGold, modifier = Modifier.size(26.dp))
+          }
+          Spacer(modifier = Modifier.height(4.dp))
+          Text(
+            text = if (config.rewardCoins > 0L) "+${config.rewardCoins} कॉइन" else "${tier.requiredXp} XP",
+            style = MaterialTheme.typography.labelSmall,
+            color = SwarGold,
+            fontWeight = FontWeight.Bold,
+          )
+        }
+      }
+
+      if (config.typingBannerUrl.isNotBlank()) {
+        TypingBannerChatBubble(
+          senderName = sampleDisplayName.ifBlank { "Swar" },
+          messageText = "${tier.titleHindi} • लव हाउस कार्ड 💞",
+          badgeTag = tier.badgeLabel,
+          bannerUrl = config.typingBannerUrl,
+          modifier = Modifier.fillMaxWidth(),
+        )
+      }
+
+      if (config.entryVideoUrl.isNotBlank()) {
+        LevelEntryVideoPreviewBox(
+          videoSource = config.entryVideoUrl,
+          entryLevel = tier.cpLevel,
+          senderName = sampleDisplayName,
+          senderAvatarUrl = sampleAvatarUrl,
+          frameUrl = config.avatarFrameUrl,
+          isMuted = isEntryVideoMuted,
+          onToggleMute = onToggleEntryVideoMuted,
+        )
+      }
+
+      // Direct Equip Actions
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        OutlinedButton(
+          onClick = { onEquipCpCosmetic(null, null, null, if (equippedCpCollisionLevel == tierLong) 0L else tierLong) },
+          modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .testTag("love_house_equip_collision_${tier.cpLevel}"),
+        ) {
+          Text(
+            text = if (equippedCpCollisionLevel == tierLong) "दिल टकराव सक्रिय ✓" else "दिल टकराव लगाएं",
+            fontSize = 11.sp,
+            color = SwarMint,
+            fontWeight = FontWeight.Bold,
+          )
+        }
+        if (config.avatarFrameUrl.isNotBlank()) {
+          OutlinedButton(
+            onClick = { onEquipCpCosmetic(if (equippedCpFrameLevel == tierLong) 0L else tierLong, null, null, null) },
+            modifier = Modifier
+              .minimumInteractiveComponentSize()
+              .testTag("love_house_equip_frame_${tier.cpLevel}"),
+          ) {
+            Text(
+              text = if (equippedCpFrameLevel == tierLong) "फ्रेम पहना ✓" else "फ्रेम पहनें",
+              fontSize = 11.sp,
+              color = SwarGold,
+              fontWeight = FontWeight.Bold,
+            )
+          }
+        }
+        if (config.typingBannerUrl.isNotBlank()) {
+          OutlinedButton(
+            onClick = { onEquipCpCosmetic(null, if (equippedCpTypingLevel == tierLong) 0L else tierLong, null, null) },
+            modifier = Modifier
+              .minimumInteractiveComponentSize()
+              .testTag("love_house_equip_typing_${tier.cpLevel}"),
+          ) {
+            Text(
+              text = if (equippedCpTypingLevel == tierLong) "पट्टी सक्रिय ✓" else "पट्टी लगाएं",
+              fontSize = 11.sp,
+              color = SwarCyan,
+              fontWeight = FontWeight.Bold,
+            )
+          }
+        }
+        if (config.entryVideoUrl.isNotBlank()) {
+          OutlinedButton(
+            onClick = { onEquipCpCosmetic(null, null, if (equippedCpEntryVideoLevel == tierLong) 0L else tierLong, null) },
+            modifier = Modifier
+              .minimumInteractiveComponentSize()
+              .testTag("love_house_equip_entry_${tier.cpLevel}"),
+          ) {
+            Text(
+              text = if (equippedCpEntryVideoLevel == tierLong) "एंट्री सक्रिय ✓" else "एंट्री चुनें",
+              fontSize = 11.sp,
+              color = Color.White,
+              fontWeight = FontWeight.Bold,
+            )
+          }
+        }
+      }
+    }
   }
 }
 
