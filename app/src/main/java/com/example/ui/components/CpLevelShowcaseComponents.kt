@@ -316,12 +316,12 @@ fun CpLevelCardsShowcaseDialog(
                 Text(
                   text = if (activeCpLink != null) {
                     if (cpInfo.level >= SwarUserIdentity.MAX_CP_LEVEL) {
-                      "सर्वोच्च CP Lv.20 प्राप्त! XP: ${activeCpLink.cpXp}"
+                      "सर्वोच्च CP Lv.20 प्राप्त! XP: ${SwarUserIdentity.formatIndianNumber(activeCpLink.cpXp)}"
                     } else {
-                      "XP: ${activeCpLink.cpXp} • अगले स्तर के लिए ${cpInfo.remainingXp} XP शेष"
+                      "XP: ${SwarUserIdentity.formatIndianNumber(activeCpLink.cpXp)} • अगला स्तर: ${SwarUserIdentity.formatIndianNumber(cpInfo.remainingXp)} XP शेष"
                     }
                   } else {
-                    "अधिकतम स्तर: CP Lv.20 (${SwarUserIdentity.requiredXpForCpLevel(20)} XP)"
+                    "अधिकतम स्तर: CP Lv.20 (${SwarUserIdentity.formatIndianNumber(SwarUserIdentity.requiredXpForCpLevel(20))} XP)"
                   },
                   style = MaterialTheme.typography.labelSmall,
                   color = Color(0xFFDDC8F4),
@@ -975,7 +975,7 @@ private fun LoveHouseFullUnlockedCard(
           }
           Spacer(modifier = Modifier.height(4.dp))
           Text(
-            text = if (config.rewardCoins > 0L) "+${config.rewardCoins} कॉइन" else "${tier.requiredXp} XP",
+            text = if (config.rewardCoins > 0L) "+${SwarUserIdentity.formatIndianNumber(config.rewardCoins)} कॉइन" else "${SwarUserIdentity.formatIndianNumber(tier.requiredXp)} XP",
             style = MaterialTheme.typography.labelSmall,
             color = SwarGold,
             fontWeight = FontWeight.Bold,
@@ -1300,7 +1300,7 @@ private fun CpLevelCardTile(
             overflow = TextOverflow.Ellipsis,
           )
           Text(
-            text = if (tier.requiredXp == 0L) "शुरुआती स्तर" else "${tier.requiredXp} XP • ${visuals.rankTagHindi}",
+            text = if (tier.requiredXp == 0L) "शुरुआती स्तर" else "${SwarUserIdentity.formatIndianNumber(tier.requiredXp)} XP • ${visuals.rankTagHindi}",
             style = MaterialTheme.typography.labelSmall,
             color = if (visuals.stage >= 4) Color(0xFFFFE57F) else Color(0xFFCBB9EA),
             fontSize = 10.sp,
@@ -1736,7 +1736,7 @@ fun CpLevelTierDetailConfiguratorDialog(
               fontWeight = FontWeight.ExtraBold,
             )
             Text(
-              text = if (isUnlocked) "अनलॉक ✓ • आवश्यक XP: ${tier.requiredXp}" else "लॉक्ड • अनलॉक लक्ष्य: ${tier.requiredXp} XP",
+              text = if (isUnlocked) "अनलॉक ✓ • आवश्यक XP: ${SwarUserIdentity.formatIndianNumber(tier.requiredXp)}" else "लॉक्ड • अनलॉक लक्ष्य: ${SwarUserIdentity.formatIndianNumber(tier.requiredXp)} XP",
               style = MaterialTheme.typography.labelSmall,
               color = if (isUnlocked) SwarMint else Color(0xFFD5C4EC),
             )

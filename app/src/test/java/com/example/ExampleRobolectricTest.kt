@@ -937,10 +937,31 @@ class ExampleRobolectricTest {
       }
     }
     composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("lobby_rocket_preview_card").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("lobby_rocket_launch_button").assertIsDisplayed()
     composeTestRule.onNodeWithTag("room_lock_badge_room_pin_1", useUnmergedTree = true).assertIsDisplayed()
     composeTestRule.onNodeWithTag("room_card_room_pin_1").performClick()
     composeTestRule.waitForIdle()
     assertEquals("room_pin_1", clickedRoomId)
+
+    // Tapping rocket tier button 5 switches to LV.5 and launches the LV.5 rocket
+    composeTestRule.onNodeWithTag("lobby_rocket_tier_btn_5").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("lobby_rocket_level_chip", useUnmergedTree = true).assertIsDisplayed()
+
+    // Tapping the first-page Launch button opens the full-screen rocket animation and dismisses cleanly
+    composeTestRule.mainClock.autoAdvance = false
+    try {
+      composeTestRule.onNodeWithTag("lobby_rocket_launch_button").performClick()
+      composeTestRule.mainClock.advanceTimeBy(800L)
+      composeTestRule.onNodeWithTag("full_screen_rocket_launch_overlay").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("rocket_launch_rank1_dp").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("rocket_launch_skip_button").performClick()
+      composeTestRule.mainClock.advanceTimeBy(100L)
+      composeTestRule.onNodeWithTag("full_screen_rocket_launch_overlay").assertDoesNotExist()
+    } finally {
+      composeTestRule.mainClock.autoAdvance = true
+    }
   }
 
   @Test
@@ -1802,15 +1823,22 @@ class ExampleRobolectricTest {
     val giftBounds = composeTestRule.onNodeWithTag("open_gift_panel_button").fetchSemanticsNode().boundsInRoot
     assertTrue("Rocket should sit above Gift Box", rocketBounds.bottom <= giftBounds.top)
     assertTrue("Rocket should sit above Gift Box at right edge", rocketBounds.right >= giftBounds.left)
+    composeTestRule.onNodeWithTag("room_rocket_canvas", useUnmergedTree = true).assertIsDisplayed()
+    composeTestRule.onNodeWithTag("room_rocket_leader_dp", useUnmergedTree = true).assertIsDisplayed()
     composeTestRule.onNodeWithTag("room_rocket_level_text", useUnmergedTree = true).assertIsDisplayed()
-    composeTestRule.onNodeWithTag("room_rocket_top3_dps", useUnmergedTree = true).assertIsDisplayed()
-    composeTestRule.onNodeWithTag("rocket_top3_dp_slot_1", useUnmergedTree = true).assertIsDisplayed()
-    composeTestRule.onNodeWithTag("rocket_top3_dp_slot_2", useUnmergedTree = true).assertIsDisplayed()
-    composeTestRule.onNodeWithTag("rocket_top3_dp_slot_3", useUnmergedTree = true).assertIsDisplayed()
+    composeTestRule.onNodeWithText("50%", useUnmergedTree = true).assertDoesNotExist()
+    composeTestRule.onNodeWithTag("room_rocket_top3_dps", useUnmergedTree = true).assertDoesNotExist()
+    composeTestRule.onNodeWithTag("rocket_top3_dp_slot_2", useUnmergedTree = true).assertDoesNotExist()
+    composeTestRule.onNodeWithTag("rocket_top3_dp_slot_3", useUnmergedTree = true).assertDoesNotExist()
 
     composeTestRule.onNodeWithTag("room_rocket_widget").performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("rocket_details_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("rocket_details_percent_flag", useUnmergedTree = true).assertIsDisplayed()
+    composeTestRule.onNodeWithText("TOP1", useUnmergedTree = true).assertExists()
+    composeTestRule.onNodeWithText("TOP2", useUnmergedTree = true).assertExists()
+    composeTestRule.onNodeWithText("TOP3", useUnmergedTree = true).assertExists()
+    composeTestRule.onNodeWithText("इस राउंड के भागीदार (4)").assertExists()
     composeTestRule.onNodeWithText("टॉप 3 से बाहर").assertExists()
     composeTestRule.onNodeWithTag("rocket_tier_row_1").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("rocket_tier_row_5").performScrollTo().assertIsDisplayed()
@@ -2722,7 +2750,7 @@ class ExampleRobolectricTest {
       recipientUid = partnerUid,
       bondTitle = "सोलमेट",
       status = "accepted",
-      cpXp = 9_999_999L,
+      cpXp = SwarUserIdentity.requiredXpForCpLevel(20),
       acceptedAtMs = System.currentTimeMillis() - 10L * 86_400_000L,
     )
 
@@ -2821,7 +2849,7 @@ class ExampleRobolectricTest {
       recipientUid = "guest_b",
       bondTitle = "सोलमेट",
       status = "accepted",
-      cpXp = 9_999_999L,
+      cpXp = SwarUserIdentity.requiredXpForCpLevel(20),
       acceptedAtMs = System.currentTimeMillis() - 12L * 86_400_000L,
     )
     val cpConfigs = mapOf(

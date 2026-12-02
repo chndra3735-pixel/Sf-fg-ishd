@@ -103,6 +103,11 @@ data class RocketContributorUi(
   val projectedRewardHp: Long,
 )
 
+data class GiftProgressionDelta(
+  val cpXpDelta: Long,
+  val senderIdHpDelta: Long,
+)
+
 object SwarUserIdentity {
 
   const val MAX_LEVEL_120_HP: Long = 4_778_163L
@@ -140,6 +145,21 @@ object SwarUserIdentity {
 
   fun requiredHpForLevel(level: Int): Long {
     return levelThresholds[level.coerceIn(1, 120)]
+  }
+
+  /**
+   * Extends the main LV.1..120 progression seamlessly beyond LV.120 using the exact same
+   * linear per-level slope (+658/level) so 10-level CP tiers scale consistently through CP Lv.20.
+   */
+  fun extendedMainHpForLevel(level: Int): Long {
+    val safe = level.coerceAtLeast(1)
+    if (safe <= 120) return levelThresholds[safe]
+    var acc = levelThresholds[120]
+    for (lvl in 120 until safe) {
+      val stepCost = 20_240L + (lvl - 30).toLong() * 658L
+      acc += stepCost
+    }
+    return acc
   }
 
   fun formatIndianNumber(value: Long): String {
@@ -763,13 +783,18 @@ object SwarUserIdentity {
 
   const val MAX_CP_LEVEL = 20
 
-  fun requiredXpForCpLevel(level: Int): Long {
-    val safeLevel = level.coerceIn(1, MAX_CP_LEVEL)
-    var total = 0L
-    for (i in 1 until safeLevel) {
-      total += i.toLong() * 100L
+  val cpLevelThresholds: LongArray = LongArray(MAX_CP_LEVEL + 1).apply {
+    this[1] = 0L                         // CP Lv.1 -> 0 XP (प्रारंभिक स्तर)
+    for (cpLvl in 2..MAX_CP_LEVEL) {
+      // CP Lv.2 -> ID LV.20 (1,31,559), CP Lv.3 -> ID LV.30 (3,21,273), ...,
+      // CP Lv.10 -> ID LV.100 (33,27,143), ..., CP Lv.20 -> ID LV.200
+      val equivalentMainLevel = cpLvl * 10
+      this[cpLvl] = extendedMainHpForLevel(equivalentMainLevel)
     }
-    return total
+  }
+
+  fun requiredXpForCpLevel(level: Int): Long {
+    return cpLevelThresholds[level.coerceIn(1, MAX_CP_LEVEL)]
   }
 
   val cpLevelTiers: List<CpLevelTierSpec> by lazy {
@@ -906,19 +931,15 @@ object SwarUserIdentity {
   ): CpLevelInfo {
     val safeXp = cpXp.coerceAtLeast(0L)
     var level = 1
-    var thresholdStart = 0L
-    // Quadratic progression: Lv1->2 requires 100 XP, Lv2->3 requires 200 XP, ..., Lv19->20 requires 1900 XP.
-    while (level < MAX_CP_LEVEL) {
-      val stepCost = level.toLong() * 100L
-      val nextThreshold = thresholdStart + stepCost
-      if (safeXp < nextThreshold) break
-      thresholdStart = nextThreshold
+    while (level < MAX_CP_LEVEL && safeXp >= cpLevelThresholds[level + 1]) {
       level++
     }
-    val stepCost = if (level >= MAX_CP_LEVEL) 1L else level.toLong() * 100L
+    val thresholdStart = cpLevelThresholds[level]
+    val thresholdNext = if (level >= MAX_CP_LEVEL) thresholdStart else cpLevelThresholds[level + 1]
+    val stepCost = if (level >= MAX_CP_LEVEL) 1L else (thresholdNext - thresholdStart).coerceAtLeast(1L)
     val xpIntoLevel = (safeXp - thresholdStart).coerceAtLeast(0L)
     val progress = if (level >= MAX_CP_LEVEL) 1f else (xpIntoLevel.toFloat() / stepCost.toFloat()).coerceIn(0f, 1f)
-    val remainingXp = if (level >= MAX_CP_LEVEL) 0L else (stepCost - xpIntoLevel).coerceAtLeast(0L)
+    val remainingXp = if (level >= MAX_CP_LEVEL) 0L else (thresholdNext - safeXp).coerceAtLeast(0L)
 
     val ageDays = if (acceptedAtMs > 0L && nowMs >= acceptedAtMs) {
       ((nowMs - acceptedAtMs) / 86_400_000L).coerceAtLeast(0L)
@@ -985,6 +1006,32 @@ object SwarUserIdentity {
       primaryColor = primaryColor,
       secondaryColor = secondaryColor,
     )
+  }
+
+  /**
+   * Computes CP XP and Sender ID HP increments for a gift transaction:
+   * - Other/non-CP gifts: advance ONLY Sender ID HP (cpXpDelta = 0, senderIdHpDelta = gain).
+   * - CP gifts (`LUCKY_CP_CATEGORY`) sent to an accepted CP partner: advance BOTH CP XP and Sender ID HP.
+   */
+  fun computeGiftProgressionDelta(
+    giftCategory: String,
+    totalCost: Long,
+    hasAcceptedCpPair: Boolean,
+  ): GiftProgressionDelta {
+    if (totalCost <= 0L) {
+      return GiftProgressionDelta(cpXpDelta = 0L, senderIdHpDelta = 0L)
+    }
+    val gain = totalCost.coerceAtLeast(10L)
+    val isCpGift = SwarCatalogDefaults.isCpLuckyGiftCategory(giftCategory)
+    return if (isCpGift) {
+      if (hasAcceptedCpPair) {
+        GiftProgressionDelta(cpXpDelta = gain, senderIdHpDelta = gain)
+      } else {
+        GiftProgressionDelta(cpXpDelta = 0L, senderIdHpDelta = 0L)
+      }
+    } else {
+      GiftProgressionDelta(cpXpDelta = 0L, senderIdHpDelta = gain)
+    }
   }
 
   private data class QuadAura(

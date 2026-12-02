@@ -1688,7 +1688,6 @@ class SwarRoomRepository(
       null
     }
     val isLuckyCpGift = SwarCatalogDefaults.isCpLuckyGiftCategory(gift.category)
-    val xpGain = totalCost.coerceAtLeast(10L)
 
     try {
       db.runTransaction { tx ->
@@ -1753,10 +1752,15 @@ class SwarRoomRepository(
         } else {
           emptyList()
         }
+        val progression = SwarUserIdentity.computeGiftProgressionDelta(
+          giftCategory = gift.category,
+          totalCost = totalCost,
+          hasAcceptedCpPair = hasAcceptedCpPair,
+        )
         val senderWinnerShare = winners.firstOrNull { it.uid == uid }
         val finalUserCoins = (currentCoins - totalCost + (senderWinnerShare?.rewardCoins ?: 0L))
           .coerceIn(0L, 999_999_999_999L)
-        val finalUserHp = (currentHp + (senderWinnerShare?.rewardHp ?: 0L))
+        val finalUserHp = (currentHp + progression.senderIdHpDelta + (senderWinnerShare?.rewardHp ?: 0L))
           .coerceIn(0L, 999_999_999_999L)
 
         tx.update(
@@ -1769,13 +1773,13 @@ class SwarRoomRepository(
         )
         tx.set(eventRef, eventPayload)
         tx.set(msgRef, msgPayload)
-        if (isLuckyCpGift && hasAcceptedCpPair && cpPairRef != null && cpSnap != null) {
+        if (progression.cpXpDelta > 0L && hasAcceptedCpPair && cpPairRef != null && cpSnap != null) {
           val prevXp = cpSnap.getLong("cpXp") ?: 0L
           val prevGifts = cpSnap.getLong("totalGiftsCount") ?: 0L
           tx.update(
             cpPairRef,
             mapOf(
-              "cpXp" to (prevXp + xpGain).coerceAtMost(999_999_999L),
+              "cpXp" to (prevXp + progression.cpXpDelta).coerceAtMost(999_999_999L),
               "totalGiftsCount" to (prevGifts + safeQty.toLong()).coerceAtMost(99_999_999L),
               "updatedAt" to FieldValue.serverTimestamp(),
             ),

@@ -1045,7 +1045,7 @@ fun VoiceRoomScreen(
           state = listState,
           modifier = Modifier
             .fillMaxSize()
-            .padding(end = 114.dp),
+            .padding(end = 94.dp),
           verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
           item(key = "welcome_banner") {

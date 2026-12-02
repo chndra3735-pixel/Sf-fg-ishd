@@ -501,15 +501,19 @@ class ExampleUnitTest {
     assertEquals(0L, freshDayOne.ageDays)
     assertEquals(1, freshDayOne.auraTier)
 
-    // 100 + 200 = 300 XP unlocks Lv.3; +50 leaves 0.17ish into Lv.3
+    // Main LV.30 HP opens CP Lv.3; +500 XP past Lv.3 threshold stays in Lv.3 toward LV.40 (CP Lv.4)
+    val cpLv3Start = SwarUserIdentity.requiredHpForLevel(30)
     val giftedLv3 = SwarUserIdentity.cpLevelInfoFor(
-      cpXp = 350L,
+      cpXp = cpLv3Start + 500L,
       acceptedAtMs = now - 3_600_000L,
       nowMs = now,
     )
     assertEquals(3, giftedLv3.level)
-    assertEquals(50L, giftedLv3.xpIntoLevel)
-    assertEquals(300L, giftedLv3.xpForNextLevel)
+    assertEquals(500L, giftedLv3.xpIntoLevel)
+    assertEquals(
+      SwarUserIdentity.requiredHpForLevel(40) - SwarUserIdentity.requiredHpForLevel(30),
+      giftedLv3.xpForNextLevel,
+    )
 
     // Older bond (95 days) upgrades seat animation aura to Tier 5 even at starter XP
     val oldBond = SwarUserIdentity.cpLevelInfoFor(
@@ -799,12 +803,27 @@ class ExampleUnitTest {
     assertEquals("CP Lv.1", SwarUserIdentity.cpLevelTiers.first().badgeLabel)
     assertEquals("CP Lv.20", SwarUserIdentity.cpLevelTiers.last().badgeLabel)
 
+    // Verify exact CP XP thresholds aligned with ID 10, 20, 30, ..., 100 milestones:
+    // CP Lv.1 = 0, CP Lv.2 = ID LV.20 (1,31,559), ..., CP Lv.10 = ID LV.100 (33,27,143), CP Lv.12 = ID LV.120
+    assertEquals(0L, SwarUserIdentity.requiredXpForCpLevel(1))
+    assertEquals(SwarUserIdentity.requiredHpForLevel(20), SwarUserIdentity.requiredXpForCpLevel(2))
+    assertEquals(SwarUserIdentity.requiredHpForLevel(30), SwarUserIdentity.requiredXpForCpLevel(3))
+    assertEquals(SwarUserIdentity.requiredHpForLevel(40), SwarUserIdentity.requiredXpForCpLevel(4))
+    assertEquals(SwarUserIdentity.requiredHpForLevel(70), SwarUserIdentity.requiredXpForCpLevel(7))
+    assertEquals(SwarUserIdentity.requiredHpForLevel(100), SwarUserIdentity.requiredXpForCpLevel(10))
+    assertEquals(SwarUserIdentity.requiredHpForLevel(120), SwarUserIdentity.requiredXpForCpLevel(12))
+    assertEquals(SwarUserIdentity.extendedMainHpForLevel(200), SwarUserIdentity.requiredXpForCpLevel(20))
+
     val lv1 = SwarUserIdentity.cpLevelInfoFor(0L, System.currentTimeMillis())
     assertEquals(1, lv1.level)
-    val lv3 = SwarUserIdentity.cpLevelInfoFor(350L, System.currentTimeMillis())
+    val lv2 = SwarUserIdentity.cpLevelInfoFor(SwarUserIdentity.requiredHpForLevel(20), System.currentTimeMillis())
+    assertEquals(2, lv2.level)
+    val lv3 = SwarUserIdentity.cpLevelInfoFor(SwarUserIdentity.requiredHpForLevel(30), System.currentTimeMillis())
     assertEquals(3, lv3.level)
+    val lv10 = SwarUserIdentity.cpLevelInfoFor(SwarUserIdentity.requiredHpForLevel(100), System.currentTimeMillis())
+    assertEquals(10, lv10.level)
     // Massive XP caps strictly at CP Lv.20
-    val lvMax = SwarUserIdentity.cpLevelInfoFor(9_999_999L, System.currentTimeMillis())
+    val lvMax = SwarUserIdentity.cpLevelInfoFor(99_999_999L, System.currentTimeMillis())
     assertEquals(20, lvMax.level)
     assertEquals(1f, lvMax.progress, 0.0001f)
     assertEquals(0L, lvMax.remainingXp)
@@ -840,6 +859,71 @@ class ExampleUnitTest {
     assertEquals("", SwarUserIdentity.resolvedCpFrameUrl(16, cpConfigs, 0L))
     assertNull(SwarUserIdentity.resolvedCpCollisionConfig(16, cpConfigs, 0L))
   }
+
+  @Test
+  fun computeGiftProgressionDelta_onlyAdvancesCpAndIdHpForCpGifts() {
+    // Non-CP / other gift categories MUST NOT advance CP level (cpXpDelta = 0),
+    // while ALWAYS advancing Sender ID HP (senderIdHpDelta = gain)
+    val otherCategories = listOf("हॉट", "लग्ज़री", "वीडियो VIP", "अन्य", "")
+    otherCategories.forEach { cat ->
+      val unpaired = SwarUserIdentity.computeGiftProgressionDelta(cat, 5_000L, hasAcceptedCpPair = false)
+      assertEquals("Category $cat unpaired cpXp must stay 0", 0L, unpaired.cpXpDelta)
+      assertEquals("Category $cat unpaired hp must advance ID level", 5_000L, unpaired.senderIdHpDelta)
+
+      val paired = SwarUserIdentity.computeGiftProgressionDelta(cat, 5_000L, hasAcceptedCpPair = true)
+      assertEquals("Category $cat paired cpXp must stay 0", 0L, paired.cpXpDelta)
+      assertEquals("Category $cat paired hp must advance ID level", 5_000L, paired.senderIdHpDelta)
+    }
+
+    // Zero/negative cost non-CP gift yields 0 progression
+    val nonCpZeroCost = SwarUserIdentity.computeGiftProgressionDelta("हॉट", totalCost = 0L, hasAcceptedCpPair = true)
+    assertEquals(0L, nonCpZeroCost.cpXpDelta)
+    assertEquals(0L, nonCpZeroCost.senderIdHpDelta)
+
+    // CP gift without an accepted CP partner yields 0 progression
+    val cpUnpaired = SwarUserIdentity.computeGiftProgressionDelta(
+      SwarCatalogDefaults.LUCKY_CP_CATEGORY,
+      totalCost = 5_000L,
+      hasAcceptedCpPair = false,
+    )
+    assertEquals(0L, cpUnpaired.cpXpDelta)
+    assertEquals(0L, cpUnpaired.senderIdHpDelta)
+
+    // Zero/negative cost CP gift yields 0 progression
+    val cpZeroCost = SwarUserIdentity.computeGiftProgressionDelta(
+      SwarCatalogDefaults.LUCKY_CP_CATEGORY,
+      totalCost = 0L,
+      hasAcceptedCpPair = true,
+    )
+    assertEquals(0L, cpZeroCost.cpXpDelta)
+    assertEquals(0L, cpZeroCost.senderIdHpDelta)
+
+    // ONLY CP gifts sent to an accepted CP partner advance BOTH CP XP and Sender ID HP in 1:10 alignment
+    val cpAccepted = SwarUserIdentity.computeGiftProgressionDelta(
+      SwarCatalogDefaults.LUCKY_CP_CATEGORY,
+      totalCost = 131_559L,
+      hasAcceptedCpPair = true,
+    )
+    assertEquals(131_559L, cpAccepted.cpXpDelta)
+    assertEquals(131_559L, cpAccepted.senderIdHpDelta)
+    assertEquals(2, SwarUserIdentity.cpLevelInfoFor(cpAccepted.cpXpDelta, System.currentTimeMillis()).level)
+    assertEquals(20, SwarUserIdentity.levelForCoins(cpAccepted.senderIdHpDelta).level)
+
+    val cpAcceptedLv10 = SwarUserIdentity.computeGiftProgressionDelta(
+      SwarCatalogDefaults.LUCKY_CP_CATEGORY,
+      totalCost = 3_327_143L,
+      hasAcceptedCpPair = true,
+    )
+    assertEquals(10, SwarUserIdentity.cpLevelInfoFor(cpAcceptedLv10.cpXpDelta, System.currentTimeMillis()).level)
+    assertEquals(100, SwarUserIdentity.levelForCoins(cpAcceptedLv10.senderIdHpDelta).level)
+
+    // Alias CP category strings also advance both
+    val cpAlias = SwarUserIdentity.computeGiftProgressionDelta(
+      "लकी गिफ्ट",
+      totalCost = 5L,
+      hasAcceptedCpPair = true,
+    )
+    assertEquals(10L, cpAlias.cpXpDelta)
+    assertEquals(10L, cpAlias.senderIdHpDelta)
+  }
 }
-
-

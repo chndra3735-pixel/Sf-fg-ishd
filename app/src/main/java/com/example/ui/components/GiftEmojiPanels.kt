@@ -747,9 +747,9 @@ fun GiftPanelSheet(
             )
             Text(
               text = when {
-                activeOwnCp == null -> "केवल CP जोड़ी के लिए: पहले प्रोफ़ाइल → CP में जोड़ी बनाएं। इसी गिफ्ट से CP लेवल बढ़ेगा!"
-                !partnerSelected -> "ऊपर अपने CP पार्टनर ($myCpPartnerName) को चुनने के लिए टैप करें — तभी यह लकी गिफ्ट जाएगा!"
-                else -> "केवल CP जोड़ी • $myCpPartnerName को भेजते ही आपका CP लेवल बढ़ेगा!"
+                activeOwnCp == null -> "CP गिफ्ट के लिए पहले प्रोफ़ाइल → CP में जोड़ी बनाएं। CP गिफ्ट से CP + ID दोनों और अन्य गिफ्ट से सिर्फ ID लेवल बढ़ेगा!"
+                !partnerSelected -> "ऊपर अपने CP पार्टनर ($myCpPartnerName) को चुनने के लिए टैप करें — CP गिफ्ट से CP लेवल + ID लेवल दोनों बढ़ेंगे!"
+                else -> "CP गिफ्ट: $myCpPartnerName को भेजते ही CP लेवल व ID लेवल दोनों बढ़ेंगे (अन्य गिफ्ट से सिर्फ ID लेवल)!"
               },
               style = MaterialTheme.typography.labelSmall,
               color = Color.White,
@@ -1564,7 +1564,7 @@ private fun AddGiftAdminDialog(
         ) {
           Text("श्रेणी:", style = MaterialTheme.typography.labelMedium)
           SwarCatalogDefaults.giftCategories.forEach { cat ->
-            val labelText = if (SwarCatalogDefaults.isCpLuckyGiftCategory(cat)) "$cat (CP लेवल)" else cat
+            val labelText = if (SwarCatalogDefaults.isCpLuckyGiftCategory(cat)) "$cat (CP + ID लेवल)" else cat
             FilterChip(
               selected = category == cat,
               onClick = { category = cat },
@@ -2082,7 +2082,7 @@ private fun EditGiftAdminDialog(
           horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
           SwarCatalogDefaults.giftCategories.forEach { cat ->
-            val labelText = if (SwarCatalogDefaults.isCpLuckyGiftCategory(cat)) "$cat (CP लेवल)" else cat
+            val labelText = if (SwarCatalogDefaults.isCpLuckyGiftCategory(cat)) "$cat (CP + ID लेवल)" else cat
             FilterChip(
               selected = category == cat,
               onClick = { category = cat },

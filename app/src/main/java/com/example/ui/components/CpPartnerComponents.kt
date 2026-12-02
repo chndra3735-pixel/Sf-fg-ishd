@@ -372,7 +372,7 @@ fun JointCpProfileCard(
           verticalAlignment = Alignment.CenterVertically,
         ) {
           Text(
-            text = "🎁 ${cp.totalGiftsCount} गिफ्ट • XP ${cp.cpXp}",
+            text = "🎁 ${cp.totalGiftsCount} गिफ्ट • XP ${SwarUserIdentity.formatIndianNumber(cp.cpXp)}",
             style = MaterialTheme.typography.labelSmall,
             color = subColor,
             fontWeight = FontWeight.SemiBold,
