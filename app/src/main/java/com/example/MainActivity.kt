@@ -436,6 +436,7 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
   val lastAdminCoinGrant by viewModel.lastAdminCoinGrant.collectAsStateWithLifecycle()
   val isUpdatingAdminLevel by viewModel.isUpdatingAdminLevel.collectAsStateWithLifecycle()
   val lastAdminLevelUpdate by viewModel.lastAdminLevelUpdate.collectAsStateWithLifecycle()
+  val isResettingTestData by viewModel.isResettingTestData.collectAsStateWithLifecycle()
   val isEntryVideoMuted by viewModel.isEntryVideoMuted.collectAsStateWithLifecycle()
   val isServerSaverEnabled by viewModel.isServerSaverEnabled.collectAsStateWithLifecycle()
   val localCacheStats by viewModel.localCacheStats.collectAsStateWithLifecycle()
@@ -1019,6 +1020,13 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
           },
           onEquipRocketFrame = { rocketLvl ->
             viewModel.equipRocketFrame(rocketLvl)
+          },
+          isResettingTestData = isResettingTestData,
+          onResetAllTestData = {
+            viewModel.resetAllTestUsersAndRoomsAsAdmin()
+          },
+          onDeleteSingleUser = { targetUid, targetName ->
+            viewModel.deleteSingleTestUserAsAdmin(targetUid, targetName)
           },
         )
       }

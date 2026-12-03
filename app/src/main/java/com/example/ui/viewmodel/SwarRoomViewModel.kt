@@ -21,6 +21,7 @@ import com.example.audio.RoomMusicState
 import com.example.audio.VoiceAudioEngine
 import com.example.data.model.AdminCoinGrantSummary
 import com.example.data.model.AdminLevelUpdateSummary
+import com.example.data.model.AdminTestResetSummary
 import com.example.data.model.Conversation
 import com.example.data.model.CpLevelTierConfig
 import com.example.data.model.CpRelationship
@@ -168,6 +169,12 @@ class SwarRoomViewModel(
 
   private val _lastAdminLevelUpdate = MutableStateFlow<AdminLevelUpdateSummary?>(null)
   val lastAdminLevelUpdate: StateFlow<AdminLevelUpdateSummary?> = _lastAdminLevelUpdate.asStateFlow()
+
+  private val _isResettingTestData = MutableStateFlow(false)
+  val isResettingTestData: StateFlow<Boolean> = _isResettingTestData.asStateFlow()
+
+  private val _lastAdminResetSummary = MutableStateFlow<AdminTestResetSummary?>(null)
+  val lastAdminResetSummary: StateFlow<AdminTestResetSummary?> = _lastAdminResetSummary.asStateFlow()
 
   private val _isEntryVideoMuted = MutableStateFlow(
     appContext?.let { LocalMediaCacheManager.isEntryVideoMuted(it) } ?: false
@@ -2363,6 +2370,100 @@ class SwarRoomViewModel(
           }
       } finally {
         _isPurgingExpiredLogs.value = false
+      }
+    }
+  }
+
+  fun resetAllTestUsersAndRoomsAsAdmin(onComplete: () -> Unit = {}) {
+    if (!isAdminUser) {
+      _events.tryEmit("केवल एडमिन ही टेस्ट डेटा रीसेट कर सकते हैं।")
+      return
+    }
+    if (_isResettingTestData.value) return
+
+    viewModelScope.launch {
+      _isResettingTestData.value = true
+      try {
+        // Leave any active room cleanly BEFORE deleting rooms/users to avoid stale presence/music races
+        val currentRoomId = _activeRoomId.value
+        val seatHint = activeRoomSeats.value.firstOrNull { it.occupantUid == currentUserId }?.seatIndex?.toInt()
+        _activeFullScreenGift.value = null
+        _activeRocketLaunchEvent.value = null
+        pendingGiftQueue.clear()
+        latestRoomRemoteEventIds.clear()
+        activeRoomVisitToken++
+        _roomJoinedAtMs.value = 0L
+        _isRoomMinimized.value = false
+        _activeRoomId.value = null
+        _activeConversationId.value = null
+        stopMicEngine()
+        roomMusicPlayer.stop()
+        audioEngine.leaveRoomVoice()
+        appContext?.let { ctx ->
+          runCatching { ctx.stopService(Intent(ctx, SeatCleanupService::class.java)) }
+          SeatPresenceTracker.clearSession(ctx)
+        }
+        if (currentRoomId != null) {
+          runCatching { flushActiveRoomVisitDuration() }
+          runCatching { vacateRoomPresence(currentRoomId, seatHint) }
+        }
+
+        repository.resetAllTestUsersAndRoomsAsAdmin()
+          .onSuccess { summary ->
+            _lastAdminResetSummary.value = summary
+            _lastAdminCoinGrant.value = null
+            _lastAdminLevelUpdate.value = null
+            _memberProfiles.value = emptyMap()
+            _claimedLevelTiers.value = emptySet()
+            seenGiftEventIds.clear()
+            seenMarqueeEventIds.clear()
+            seenRocketLaunchIds.clear()
+            seenKickLogIds.clear()
+            _events.tryEmit(
+              "ताज़ा शुरुआत तैयार! ${summary.deletedUsersCount} यूज़र प्रोफ़ाइल व ${summary.deletedRoomsCount} रूम डिलीट हुए। सभी अपलोड किए गए फ़्रेम, गिफ्ट, इमोजी और वीडियो सुरक्षित हैं।"
+            )
+            onComplete()
+          }
+          .onFailure { err ->
+            _events.tryEmit(err.message ?: "टेस्ट डेटा रीसेट करने में त्रुटि हुई।")
+          }
+      } finally {
+        _isResettingTestData.value = false
+      }
+    }
+  }
+
+  fun deleteSingleTestUserAsAdmin(
+    targetUid: String,
+    targetName: String,
+    onDeleted: () -> Unit = {},
+  ) {
+    if (!isAdminUser) {
+      _events.tryEmit("केवल एडमिन ही यूज़र खाता डिलीट कर सकते हैं।")
+      return
+    }
+    if (targetUid.isBlank()) return
+    if (targetUid == currentUserId) {
+      _events.tryEmit("अपना एडमिन खाता हटाने के लिए 'सभी टेस्ट यूज़र्स व रूम रीसेट करें' का उपयोग करें।")
+      return
+    }
+    if (_isResettingTestData.value) return
+
+    viewModelScope.launch {
+      _isResettingTestData.value = true
+      try {
+        repository.deleteSingleTestUserAsAdmin(targetUid)
+          .onSuccess {
+            val safeName = targetName.ifBlank { "यूज़र" }
+            _memberProfiles.update { it - targetUid }
+            _events.tryEmit("$safeName का खाता, बायोडाटा और बनाए गए रूम डिलीट कर दिए गए।")
+            onDeleted()
+          }
+          .onFailure { err ->
+            _events.tryEmit(err.message ?: "यूज़र डिलीट करने में त्रुटि हुई।")
+          }
+      } finally {
+        _isResettingTestData.value = false
       }
     }
   }

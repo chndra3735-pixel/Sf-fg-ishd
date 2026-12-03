@@ -1033,4 +1033,49 @@ class ExampleUnitTest {
       ),
     )
   }
+
+  @Test
+  fun freshStartResetWhitelist_wipesOnlyUsersAndRoomsAndPreservesAllUploadedCatalogs() {
+    val resetCollections = com.example.data.repository.SwarRoomRepository.RESETTABLE_TOP_LEVEL_COLLECTIONS.toSet()
+    val preservedCatalogs = com.example.data.repository.SwarRoomRepository.PRESERVED_CATALOG_COLLECTIONS.toSet()
+    val roomSubs = com.example.data.repository.SwarRoomRepository.RESETTABLE_ROOM_SUBCOLLECTIONS.toSet()
+
+    // Every test user/biodata/room/chat collection must be targeted
+    assertTrue(
+      resetCollections.containsAll(
+        listOf(
+          "users",
+          "user_audit_profiles",
+          "numeric_id_lookup",
+          "rooms",
+          "conversations",
+          "room_rockets",
+          "rocket_launches",
+          "cp_links",
+          "moments",
+          "gift_events",
+          "level_claims",
+          "user_activity_logs",
+        )
+      )
+    )
+    assertEquals(setOf("seats", "messages", "presence", "kick_logs"), roomSubs)
+
+    // Zero overlap with admin-uploaded frames, gifts, emojis, videos, and app configs
+    assertTrue(
+      preservedCatalogs.containsAll(
+        listOf(
+          "emoji_catalog",
+          "gift_catalog",
+          "level_configs",
+          "cp_level_configs",
+          "rocket_tier_configs",
+          "app_config",
+          "admins",
+        )
+      )
+    )
+    assertTrue(resetCollections.intersect(preservedCatalogs).isEmpty())
+  }
 }
+

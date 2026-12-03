@@ -335,7 +335,7 @@ service cloud.firestore {
     // 1. User Profiles (Public display metadata only, zero PII)
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId);
-      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
 
       allow create: if isSignedIn() &&
                        isValidId(userId) &&
@@ -357,15 +357,15 @@ service cloud.firestore {
                           (!('coins' in incoming().diff(existing()).affectedKeys()) || incoming().coins >= existing().coins))
                        );
 
-      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow delete: if isAdmin() || (isSignedIn() && isValidId(userId) && request.auth.uid == userId);
     }
 
     // 2. Voice Chat Rooms
     match /rooms/{roomId} {
       allow get: if isSignedIn() && isValidId(roomId) &&
-                    (resource == null || resource.data.isPublic == true || resource.data.ownerId == request.auth.uid);
+                    (isAdmin() || resource == null || resource.data.isPublic == true || resource.data.ownerId == request.auth.uid);
       allow list: if isSignedIn() &&
-                     (resource.data.isPublic == true || resource.data.ownerId == request.auth.uid);
+                     (isAdmin() || resource.data.isPublic == true || resource.data.ownerId == request.auth.uid);
 
       allow create: if isSignedIn() &&
                        isValidId(roomId) &&
@@ -387,14 +387,14 @@ service cloud.firestore {
                           incoming().diff(existing()).affectedKeys().hasOnly(['listenerCount', 'updatedAt']))
                        );
 
-      allow delete: if isSignedIn() && isValidId(roomId) && existing().ownerId == request.auth.uid;
+      allow delete: if isSignedIn() && isValidId(roomId) && (isAdmin() || existing().ownerId == request.auth.uid);
 
       // 2a. Room Voice Seats
       match /seats/{seatId} {
         allow get: if isSignedIn() && isValidId(roomId) && isValidId(seatId) &&
-                      (resource == null || resource.data.isRoomPublic == true || resource.data.roomOwnerId == request.auth.uid);
+                      (isAdmin() || resource == null || resource.data.isRoomPublic == true || resource.data.roomOwnerId == request.auth.uid);
         allow list: if isSignedIn() &&
-                       (resource.data.isRoomPublic == true || resource.data.roomOwnerId == request.auth.uid);
+                       (isAdmin() || resource.data.isRoomPublic == true || resource.data.roomOwnerId == request.auth.uid);
 
         allow create: if isSignedIn() &&
                          isValidId(roomId) &&
@@ -433,16 +433,17 @@ service cloud.firestore {
         allow delete: if isSignedIn() &&
                          isValidId(roomId) &&
                          isValidId(seatId) &&
-                         (existing().roomOwnerId == request.auth.uid ||
+                         (isAdmin() ||
+                          existing().roomOwnerId == request.auth.uid ||
                           roomDocData(roomId).ownerId == request.auth.uid);
       }
 
       // 2b. Real-time Room Messages (create + sender/host/manager cleanup of stale entry/room messages)
       match /messages/{messageId} {
         allow get: if isSignedIn() && isValidId(roomId) && isValidId(messageId) &&
-                      (resource.data.isRoomPublic == true || resource.data.roomOwnerId == request.auth.uid);
+                      (isAdmin() || resource == null || resource.data.isRoomPublic == true || resource.data.roomOwnerId == request.auth.uid);
         allow list: if isSignedIn() &&
-                       (resource.data.isRoomPublic == true || resource.data.roomOwnerId == request.auth.uid);
+                       (isAdmin() || resource.data.isRoomPublic == true || resource.data.roomOwnerId == request.auth.uid);
 
         allow create: if isSignedIn() &&
                          isValidId(roomId) &&
@@ -458,7 +459,8 @@ service cloud.firestore {
         allow delete: if isSignedIn() &&
                          isValidId(roomId) &&
                          isValidId(messageId) &&
-                         (existing().senderUid == request.auth.uid ||
+                         (isAdmin() ||
+                          existing().senderUid == request.auth.uid ||
                           existing().roomOwnerId == request.auth.uid ||
                           (isRoomManager(roomId) && existing().senderUid != existing().roomOwnerId));
       }
@@ -466,9 +468,9 @@ service cloud.firestore {
       // 2c. Live Room Presence Heartbeats
       match /presence/{presenceUserId} {
         allow get: if isSignedIn() && isValidId(roomId) && isValidId(presenceUserId) &&
-                      (resource == null || resource.data.isRoomPublic == true || resource.data.roomOwnerId == request.auth.uid || request.auth.uid == presenceUserId);
+                      (isAdmin() || resource == null || resource.data.isRoomPublic == true || resource.data.roomOwnerId == request.auth.uid || request.auth.uid == presenceUserId);
         allow list: if isSignedIn() &&
-                       (resource.data.isRoomPublic == true || resource.data.roomOwnerId == request.auth.uid);
+                       (isAdmin() || resource.data.isRoomPublic == true || resource.data.roomOwnerId == request.auth.uid);
 
         allow create: if isSignedIn() &&
                          isValidId(roomId) &&
@@ -496,7 +498,8 @@ service cloud.firestore {
         allow delete: if isSignedIn() &&
                          isValidId(roomId) &&
                          isValidId(presenceUserId) &&
-                         (request.auth.uid == presenceUserId ||
+                         (isAdmin() ||
+                          request.auth.uid == presenceUserId ||
                           existing().roomOwnerId == request.auth.uid ||
                           get(/databases/$(database)/documents/rooms/$(roomId)).data.ownerId == request.auth.uid ||
                           (isRoomManager(roomId) && presenceUserId != existing().roomOwnerId));
@@ -505,9 +508,9 @@ service cloud.firestore {
       // 2d. Immutable Room Kick Audit Logs (Owner/Manager writes; room members & managers observe kicks)
       match /kick_logs/{logId} {
         allow get: if isSignedIn() && isValidId(roomId) && isValidId(logId) &&
-                      (resource == null || resource.data.isRoomPublic == true || isRoomOwnerOrManager(roomId) || resource.data.targetUid == request.auth.uid);
+                      (isAdmin() || resource == null || resource.data.isRoomPublic == true || isRoomOwnerOrManager(roomId) || resource.data.targetUid == request.auth.uid);
         allow list: if isSignedIn() && isValidId(roomId) &&
-                       (resource.data.isRoomPublic == true || isRoomOwnerOrManager(roomId) || resource.data.targetUid == request.auth.uid);
+                       (isAdmin() || resource.data.isRoomPublic == true || isRoomOwnerOrManager(roomId) || resource.data.targetUid == request.auth.uid);
 
         allow create: if isSignedIn() &&
                          isValidId(roomId) &&
@@ -522,16 +525,17 @@ service cloud.firestore {
                          ((roomDocData(roomId).ownerId == request.auth.uid && incoming().actorRole == 'owner') ||
                           (isRoomManager(roomId) && incoming().actorRole == 'manager'));
 
-        allow update, delete: if false;
+        allow update: if false;
+        allow delete: if isAdmin() && isValidId(roomId) && isValidId(logId);
       }
     }
 
     // 3. Direct 1-on-1 Conversations
     match /conversations/{conversationId} {
       allow get: if isSignedIn() && isValidId(conversationId) &&
-                    (resource == null || request.auth.uid in resource.data.participantUids);
+                    (isAdmin() || resource == null || request.auth.uid in resource.data.participantUids);
       allow list: if isSignedIn() &&
-                     request.auth.uid in resource.data.participantUids;
+                     (isAdmin() || request.auth.uid in resource.data.participantUids);
 
       allow create: if isSignedIn() &&
                        isValidId(conversationId) &&
@@ -548,13 +552,13 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['participantNames', 'participantAvatars', 'lastMessage', 'lastSenderUid', 'updatedAt']);
 
-      allow delete: if false;
+      allow delete: if isAdmin() && isValidId(conversationId);
 
       match /messages/{messageId} {
         allow get: if isSignedIn() && isValidId(conversationId) && isValidId(messageId) &&
-                      request.auth.uid in resource.data.participantUids;
+                      (isAdmin() || resource == null || request.auth.uid in resource.data.participantUids);
         allow list: if isSignedIn() &&
-                       request.auth.uid in resource.data.participantUids;
+                       (isAdmin() || request.auth.uid in resource.data.participantUids);
 
         allow create: if isSignedIn() &&
                          isValidId(conversationId) &&
@@ -567,16 +571,17 @@ service cloud.firestore {
                          isValidDirectMessage(incoming()) &&
                          request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantUids;
 
-        allow update, delete: if false;
+        allow update: if false;
+        allow delete: if isAdmin() && isValidId(conversationId) && isValidId(messageId);
       }
     }
 
     // 4. Community Video & DP Moments (media hosted on Supabase Storage)
     match /moments/{momentId} {
       allow get: if isSignedIn() && isValidId(momentId) &&
-                    (resource == null || resource.data.isPublic == true || resource.data.authorUid == request.auth.uid);
+                    (isAdmin() || resource == null || resource.data.isPublic == true || resource.data.authorUid == request.auth.uid);
       allow list: if isSignedIn() &&
-                     (resource.data.isPublic == true || resource.data.authorUid == request.auth.uid);
+                     (isAdmin() || resource.data.isPublic == true || resource.data.authorUid == request.auth.uid);
 
       allow create: if isSignedIn() &&
                        isValidId(momentId) &&
@@ -598,7 +603,7 @@ service cloud.firestore {
                           incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt']))
                        );
 
-      allow delete: if isSignedIn() && isValidId(momentId) && existing().authorUid == request.auth.uid;
+      allow delete: if isSignedIn() && isValidId(momentId) && (isAdmin() || existing().authorUid == request.auth.uid);
     }
 
     // 5. Admin-managed Emoji Catalog (only chndra3735@gmail.com verified or admin doc can write; all signed-in users can view active emojis)
@@ -648,9 +653,9 @@ service cloud.firestore {
     // 7. Global Gift Broadcast Events (Full-screen room video playback & cross-room right-to-left marquee strip)
     match /gift_events/{eventId} {
       allow get: if isSignedIn() && isValidId(eventId) &&
-                    (resource == null || resource.data.isPublic == true || resource.data.senderUid == request.auth.uid);
+                    (isAdmin() || resource == null || resource.data.isPublic == true || resource.data.senderUid == request.auth.uid);
       allow list: if isSignedIn() &&
-                     (resource.data.isPublic == true || resource.data.senderUid == request.auth.uid);
+                     (isAdmin() || resource.data.isPublic == true || resource.data.senderUid == request.auth.uid);
 
       allow create: if isSignedIn() &&
                        isValidId(eventId) &&
@@ -700,8 +705,8 @@ service cloud.firestore {
     // 9. User-scoped One-Time Level Reward Claims
     match /level_claims/{claimId} {
       allow get: if isSignedIn() && isValidId(claimId) &&
-                    (resource == null || resource.data.userId == request.auth.uid);
-      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+                    (isAdmin() || resource == null || resource.data.userId == request.auth.uid);
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
 
       allow create: if isSignedIn() &&
                        isValidId(claimId) &&
@@ -710,7 +715,8 @@ service cloud.firestore {
                        incoming().keys().hasOnly(['userId', 'badgeLevel', 'coinsGranted', 'claimedAt']) &&
                        isValidLevelClaim(incoming());
 
-      allow update, delete: if false;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(claimId);
     }
 
     // 10. Global App Update Configuration (Admin writes GitHub repo URL, signed-in users read)
@@ -786,7 +792,7 @@ service cloud.firestore {
     // 13. Direct 10-Digit Numeric ID Lookup (get-only, zero list enumeration)
     match /numeric_id_lookup/{numericId} {
       allow get: if isSignedIn() && numericId.matches('^[0-9]{10}$');
-      allow list: if false;
+      allow list: if isAdmin();
 
       allow create, update: if isSignedIn() &&
                                numericId.matches('^[0-9]{10}$') &&
@@ -798,7 +804,7 @@ service cloud.firestore {
                                incoming().avatarUrl is string && incoming().avatarUrl.size() <= 600 &&
                                isValidTimestamp(incoming().updatedAt);
 
-      allow delete: if false;
+      allow delete: if isAdmin() && numericId.matches('^[0-9]{10}$');
     }
 
     // 14. CP / Best-Friend Partner Pairs (Private pending requests, public accepted bonds & gift XP progression)
@@ -825,9 +831,9 @@ service cloud.firestore {
 
     match /cp_links/{pairId} {
       allow get: if isSignedIn() && isValidId(pairId) &&
-                    (resource == null || resource.data.status == 'accepted' || request.auth.uid in resource.data.memberUids);
+                    (isAdmin() || resource == null || resource.data.status == 'accepted' || request.auth.uid in resource.data.memberUids);
       allow list: if isSignedIn() &&
-                     (resource.data.status == 'accepted' || request.auth.uid in resource.data.memberUids);
+                     (isAdmin() || resource.data.status == 'accepted' || request.auth.uid in resource.data.memberUids);
 
       allow create: if isSignedIn() &&
                        isValidId(pairId) &&
@@ -867,7 +873,7 @@ service cloud.firestore {
 
       allow delete: if isSignedIn() &&
                        isValidId(pairId) &&
-                       request.auth.uid in existing().memberUids;
+                       (isAdmin() || request.auth.uid in existing().memberUids);
     }
 
     // 15. Room 5-Tier Rocket Charge & Top-3 Contributors State
@@ -887,9 +893,9 @@ service cloud.firestore {
 
     match /room_rockets/{roomId} {
       allow get: if isSignedIn() && isValidId(roomId) &&
-                    (resource == null || resource.data.isRoomPublic == true || resource.data.roomOwnerId == request.auth.uid);
+                    (isAdmin() || resource == null || resource.data.isRoomPublic == true || resource.data.roomOwnerId == request.auth.uid);
       allow list: if isSignedIn() &&
-                     (resource.data.isRoomPublic == true || resource.data.roomOwnerId == request.auth.uid);
+                     (isAdmin() || resource.data.isRoomPublic == true || resource.data.roomOwnerId == request.auth.uid);
 
       allow create: if isSignedIn() &&
                        isValidId(roomId) &&

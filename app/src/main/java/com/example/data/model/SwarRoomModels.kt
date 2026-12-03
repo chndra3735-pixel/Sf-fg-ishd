@@ -347,6 +347,15 @@ data class AdminLevelUpdateSummary(
 )
 
 @androidx.annotation.Keep
+data class AdminTestResetSummary(
+  val deletedUsersCount: Int = 0,
+  val deletedAuditProfilesCount: Int = 0,
+  val deletedRoomsCount: Int = 0,
+  val deletedSubDocsAndChatsCount: Int = 0,
+  val preservedCatalogsIntact: Boolean = true,
+)
+
+@androidx.annotation.Keep
 @IgnoreExtraProperties
 data class CpRelationship(
   @DocumentId val id: String = "",

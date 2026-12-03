@@ -3154,6 +3154,76 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
     assertEquals(2L, equippedCollisionLevel)
   }
+
+  @Test
+  fun `admin audit dialog shows fresh start reset confirmation and single user delete controls`() {
+    val adminUid = "admin_uid_1"
+    val testUid = "test_user_uid_1"
+    val testNumericId = "9876543210"
+    var resetAllCalls = 0
+    var deletedUid = ""
+    var deletedName = ""
+
+    val testAuditProfile = com.example.data.model.UserAuditProfile(
+      userId = testUid,
+      numericId = testNumericId,
+      userEmail = "tester@gmail.com",
+      displayName = "टेस्टर राहुल",
+      dobIso = "2000-01-01",
+      ageYears = 26L,
+      locationLabel = "लखनऊ, भारत",
+      locationStatus = "captured",
+      termsAccepted = true,
+      onboardingCompleted = true,
+    )
+
+    composeTestRule.setContent {
+      SwarRoomTheme {
+        com.example.ui.components.AdminUserAuditDialog(
+          auditProfiles = listOf(testAuditProfile),
+          activityLogs = emptyList(),
+          isPurgingExpired = false,
+          onPurgeExpiredLogs = {},
+          onToggleUserBlock = { _, _, _ -> },
+          onDismiss = {},
+          currentAdminUid = adminUid,
+          onResetAllTestData = { resetAllCalls++ },
+          onDeleteSingleUser = { uid, name ->
+            deletedUid = uid
+            deletedName = name
+          },
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("audit_fresh_start_header_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("audit_users_lazy_list")
+      .performScrollToNode(hasTestTag("admin_reset_all_test_data_card"))
+    composeTestRule.onNodeWithTag("admin_reset_all_test_data_card").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("admin_reset_all_test_data_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("admin_reset_confirm_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("admin_reset_confirm_button").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(1, resetAllCalls)
+
+    // Also verify per-user delete confirmation inside user detail view
+    composeTestRule.onNodeWithTag("audit_search_input").performTextInput(testNumericId)
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("audit_user_card_$testNumericId").assertIsDisplayed().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("audit_delete_single_user_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("audit_delete_single_user_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("audit_delete_single_user_confirm").performClick()
+    composeTestRule.waitForIdle()
+
+    assertEquals(testUid, deletedUid)
+    assertEquals("टेस्टर राहुल", deletedName)
+  }
 }
+
 
 

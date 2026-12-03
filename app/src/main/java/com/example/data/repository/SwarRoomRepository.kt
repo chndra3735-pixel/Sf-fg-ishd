@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.R
 import com.example.data.model.AdminCoinGrantSummary
 import com.example.data.model.AdminLevelUpdateSummary
+import com.example.data.model.AdminTestResetSummary
 import com.example.data.model.Conversation
 import com.example.data.model.CpLevelTierConfig
 import com.example.data.model.CpRelationship
@@ -34,10 +35,13 @@ import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.CollectionReference
+import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot.ServerTimestampBehavior
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -3014,10 +3018,206 @@ class SwarRoomRepository(
     }
   }
 
-  private companion object {
-    val VALID_TIER_LEVELS = setOf(1, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120)
-    val VALID_CP_TIER_LEVELS = (1..20).toSet()
-    val VALID_COLLISION_STYLES = setOf("heart_clash", "royal_hearts", "flame_hearts", "starlight_hearts")
+  // --- Admin Fresh-Start Reset (Wipes Test Accounts, Biodata & Rooms; NEVER touches Uploaded Frames/Gifts/Emojis/Videos) ---
+
+  suspend fun resetAllTestUsersAndRoomsAsAdmin(): Result<AdminTestResetSummary> = runCatching {
+    requireUserId()
+    var deletedRooms = 0
+    var deletedAuditProfiles = 0
+    var deletedUsers = 0
+    var deletedOtherDocs = 0
+
+    // 1. Delete all rooms and their subcollections (seats, messages, presence, kick_logs) FIRST
+    while (true) {
+      val roomBatchSnap = try {
+        db.collection("rooms").limit(100).get().await()
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.LIST, "rooms")
+        throw e
+      }
+      if (roomBatchSnap.isEmpty) break
+
+      for (roomDoc in roomBatchSnap.documents) {
+        for (subName in RESETTABLE_ROOM_SUBCOLLECTIONS) {
+          deletedOtherDocs += deleteCollectionInBatches(roomDoc.reference.collection(subName))
+        }
+      }
+      deletedRooms += deleteRefsInBatches(roomBatchSnap.documents.map { it.reference }, "rooms")
+    }
+
+    // 2. Delete all conversations and their direct messages
+    while (true) {
+      val convoBatchSnap = try {
+        db.collection("conversations").limit(100).get().await()
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.LIST, "conversations")
+        throw e
+      }
+      if (convoBatchSnap.isEmpty) break
+
+      for (convoDoc in convoBatchSnap.documents) {
+        for (subName in RESETTABLE_CONVERSATION_SUBCOLLECTIONS) {
+          deletedOtherDocs += deleteCollectionInBatches(convoDoc.reference.collection(subName))
+        }
+      }
+      deletedOtherDocs += deleteRefsInBatches(convoBatchSnap.documents.map { it.reference }, "conversations")
+    }
+
+    // 3. Delete remaining user-activity & room-auxiliary collections (preserving ALL catalog/config/admin collections)
+    val auxCollections = listOf(
+      "room_rockets",
+      "rocket_launches",
+      "cp_links",
+      "moments",
+      "gift_events",
+      "level_claims",
+      "user_activity_logs",
+      "numeric_id_lookup",
+    )
+    for (colName in auxCollections) {
+      deletedOtherDocs += deleteCollectionInBatches(db.collection(colName))
+    }
+
+    // 4. Delete all user onboarding/biodata profiles & user account documents
+    deletedAuditProfiles = deleteCollectionInBatches(db.collection("user_audit_profiles"))
+    deletedUsers = deleteCollectionInBatches(db.collection("users"))
+
+    AdminTestResetSummary(
+      deletedUsersCount = deletedUsers,
+      deletedAuditProfilesCount = deletedAuditProfiles,
+      deletedRoomsCount = deletedRooms,
+      deletedSubDocsAndChatsCount = deletedOtherDocs,
+      preservedCatalogsIntact = true,
+    )
+  }
+
+  suspend fun deleteSingleTestUserAsAdmin(targetUid: String): Result<Unit> = runCatching {
+    requireUserId()
+    val cleanUid = targetUid.trim()
+    require(cleanUid.isNotBlank()) { "अमान्य यूज़र ID है।" }
+
+    // 1. Delete rooms owned by this user + subcollections + room_rockets
+    val ownedRoomsSnap = try {
+      db.collection("rooms").whereEqualTo("ownerId", cleanUid).get().await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.LIST, "rooms")
+      throw e
+    }
+    for (roomDoc in ownedRoomsSnap.documents) {
+      for (subName in RESETTABLE_ROOM_SUBCOLLECTIONS) {
+        deleteCollectionInBatches(roomDoc.reference.collection(subName))
+      }
+      deleteSingleDocIfPresent(db.collection("room_rockets").document(roomDoc.id))
+    }
+    deleteRefsInBatches(ownedRoomsSnap.documents.map { it.reference }, "rooms")
+
+    // 2. Delete user's CP links, moments, level claims, activity logs, and numeric lookup entries
+    deleteQueryInBatches(db.collection("cp_links").whereArrayContains("memberUids", cleanUid), "cp_links")
+    deleteQueryInBatches(db.collection("moments").whereEqualTo("authorUid", cleanUid), "moments")
+    deleteQueryInBatches(db.collection("level_claims").whereEqualTo("userId", cleanUid), "level_claims")
+    deleteQueryInBatches(db.collection("user_activity_logs").whereEqualTo("userId", cleanUid), "user_activity_logs")
+
+    val derivedNumericId = SwarUserIdentity.numericIdForUid(cleanUid)
+    deleteSingleDocIfPresent(db.collection("numeric_id_lookup").document(derivedNumericId))
+    deleteQueryInBatches(db.collection("numeric_id_lookup").whereEqualTo("userId", cleanUid), "numeric_id_lookup")
+
+    // 3. Delete user's audit biodata profile and public user profile
+    deleteSingleDocIfPresent(db.collection("user_audit_profiles").document(cleanUid))
+    deleteSingleDocIfPresent(db.collection("users").document(cleanUid))
+  }
+
+  private suspend fun deleteSingleDocIfPresent(docRef: DocumentReference) {
+    try {
+      val snap = docRef.get().await()
+      if (snap.exists()) {
+        docRef.delete().await()
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.DELETE, docRef.path)
+      throw e
+    }
+  }
+
+  private suspend fun deleteCollectionInBatches(colRef: CollectionReference): Int {
+    return deleteQueryInBatches(colRef, colRef.path)
+  }
+
+  private suspend fun deleteQueryInBatches(query: Query, pathLabel: String): Int {
+    var deletedTotal = 0
+    while (true) {
+      val snap = try {
+        query.limit(400).get().await()
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.LIST, pathLabel)
+        throw e
+      }
+      if (snap.isEmpty) break
+      val refs = snap.documents.map { it.reference }
+      deletedTotal += deleteRefsInBatches(refs, pathLabel)
+      if (snap.size() < 400) break
+    }
+    return deletedTotal
+  }
+
+  private suspend fun deleteRefsInBatches(refs: List<DocumentReference>, pathLabel: String): Int {
+    if (refs.isEmpty()) return 0
+    var count = 0
+    for (chunk in refs.chunked(400)) {
+      try {
+        val batch = db.batch()
+        chunk.forEach { batch.delete(it) }
+        batch.commit().await()
+        count += chunk.size
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.DELETE, pathLabel)
+        throw e
+      }
+    }
+    return count
+  }
+
+  companion object {
+    private val VALID_TIER_LEVELS = setOf(1, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120)
+    private val VALID_CP_TIER_LEVELS = (1..20).toSet()
+    private val VALID_COLLISION_STYLES = setOf("heart_clash", "royal_hearts", "flame_hearts", "starlight_hearts")
+
+    val RESETTABLE_ROOM_SUBCOLLECTIONS = listOf("seats", "messages", "presence", "kick_logs")
+    val RESETTABLE_CONVERSATION_SUBCOLLECTIONS = listOf("messages")
+    val RESETTABLE_TOP_LEVEL_COLLECTIONS = listOf(
+      "rooms",
+      "conversations",
+      "room_rockets",
+      "rocket_launches",
+      "cp_links",
+      "moments",
+      "gift_events",
+      "level_claims",
+      "user_activity_logs",
+      "numeric_id_lookup",
+      "user_audit_profiles",
+      "users",
+    )
+    val PRESERVED_CATALOG_COLLECTIONS = listOf(
+      "emoji_catalog",
+      "gift_catalog",
+      "level_configs",
+      "cp_level_configs",
+      "rocket_tier_configs",
+      "app_config",
+      "admins",
+    )
   }
 
   private fun handleFlowError(

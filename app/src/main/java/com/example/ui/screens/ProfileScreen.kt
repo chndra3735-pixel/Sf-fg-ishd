@@ -213,6 +213,9 @@ fun ProfileScreen(
     cpCollisionLevel: Long?,
   ) -> Unit = { _, _, _, _ -> },
   onEquipRocketFrame: (Long) -> Unit = {},
+  isResettingTestData: Boolean = false,
+  onResetAllTestData: () -> Unit = {},
+  onDeleteSingleUser: (targetUid: String, targetName: String) -> Unit = { _, _ -> },
 ) {
   var showEditDialog by remember { mutableStateOf(false) }
   var showWalletDialog by remember { mutableStateOf(false) }
@@ -1066,6 +1069,13 @@ fun ProfileScreen(
       isUpdatingLevel = isUpdatingAdminLevel,
       lastLevelUpdateSummary = lastAdminLevelUpdate,
       onSetLevelById = onSetAdminUserLevelById,
+      currentAdminUid = profile?.userId.orEmpty(),
+      isResettingTestData = isResettingTestData,
+      onResetAllTestData = {
+        onResetAllTestData()
+        showAdminAuditDialog = false
+      },
+      onDeleteSingleUser = onDeleteSingleUser,
     )
   }
 

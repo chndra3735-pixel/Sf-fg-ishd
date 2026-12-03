@@ -1174,3 +1174,239 @@ test("Verified admin manages rocket_tier_configs (1..5), launches deliver reward
   );
 });
 
+// 14. Admin Fresh-Start Reset Permissions (wipe test users, rooms, chats, logs while preserving non-admin isolation)
+test("Verified admin can list & wipe test user/room/chat/activity collections while non-admin & unverified admin remain blocked", async () => {
+  const verifiedAdmin = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const unverifiedAdmin = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: false,
+  }).firestore();
+  const alice = testEnv.authenticatedContext(ALICE_UID, {
+    email: "alice@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const bob = testEnv.authenticatedContext(BOB_UID, {
+    email: "bob@gmail.com",
+    email_verified: true,
+  }).firestore();
+
+  // Seed test user data & catalog data
+  await assertSucceeds(alice.collection("users").doc(ALICE_UID).set(validUserPayload(ALICE_UID)));
+  await assertSucceeds(
+    alice.collection("numeric_id_lookup").doc("1234567890").set({
+      userId: ALICE_UID,
+      numericId: "1234567890",
+      displayName: "Alice",
+      avatarUrl: "",
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertSucceeds(
+    alice.collection("user_audit_profiles").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      numericId: "1234567890",
+      userEmail: "alice@gmail.com",
+      displayName: "Alice",
+      avatarUrl: "",
+      dobIso: "2001-08-15",
+      ageYears: 25,
+      locationLabel: "Lucknow",
+      locationLat: 26.85,
+      locationLng: 80.95,
+      locationStatus: "captured",
+      termsAccepted: true,
+      onboardingCompleted: true,
+      isBlockedByAdmin: false,
+      firstLoginAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertSucceeds(
+    alice.collection("level_claims").doc(`${ALICE_UID}_1`).set({
+      userId: ALICE_UID,
+      badgeLevel: 1,
+      coinsGranted: 500,
+      claimedAt: serverTimestamp(),
+    })
+  );
+
+  // Seed private room with seat, message, presence, kick_log, rocket
+  const roomRef = alice.collection("rooms").doc("room_priv_reset");
+  await assertSucceeds(roomRef.set(validRoomPayload(ALICE_UID, false)));
+  await assertSucceeds(
+    roomRef.collection("seats").doc("seat_0").set({
+      roomId: "room_priv_reset",
+      roomOwnerId: ALICE_UID,
+      isRoomPublic: false,
+      seatIndex: 0,
+      occupantUid: ALICE_UID,
+      occupantName: "Alice",
+      occupantAvatarUrl: "",
+      isLocked: false,
+      isMuted: false,
+      isSpeaking: false,
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertSucceeds(
+    roomRef.collection("messages").doc("msg_1").set({
+      roomId: "room_priv_reset",
+      roomOwnerId: ALICE_UID,
+      isRoomPublic: false,
+      senderUid: ALICE_UID,
+      senderName: "Alice",
+      senderAvatarUrl: "",
+      text: "Hello test",
+      messageType: "text",
+      badgeTag: "",
+      createdAt: serverTimestamp(),
+    })
+  );
+  await assertSucceeds(
+    roomRef.collection("presence").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      roomId: "room_priv_reset",
+      roomOwnerId: ALICE_UID,
+      isRoomPublic: false,
+      displayName: "Alice",
+      avatarUrl: "",
+      clubTag: "UP55",
+      joinedAt: serverTimestamp(),
+      lastSeenAt: serverTimestamp(),
+    })
+  );
+  await assertSucceeds(
+    roomRef.collection("kick_logs").doc("kick_1").set({
+      roomId: "room_priv_reset",
+      roomOwnerId: ALICE_UID,
+      isRoomPublic: false,
+      actorUid: ALICE_UID,
+      actorNumericId: "1234567890",
+      actorName: "Alice",
+      actorAvatarUrl: "",
+      actorRole: "owner",
+      targetUid: BOB_UID,
+      targetNumericId: "2222222222",
+      targetName: "Bob",
+      targetAvatarUrl: "",
+      reason: "Test",
+      kickedAtMs: Date.now(),
+      createdAt: serverTimestamp(),
+    })
+  );
+  await assertSucceeds(
+    alice.collection("room_rockets").doc("room_priv_reset").set({
+      roomId: "room_priv_reset",
+      roomOwnerId: ALICE_UID,
+      isRoomPublic: false,
+      rocketLevel: 1,
+      currentCoins: 1000,
+      targetCoins: 1063040,
+      contributors: { [ALICE_UID]: 1000 },
+      contributorNames: { [ALICE_UID]: "Alice" },
+      contributorAvatars: { [ALICE_UID]: "" },
+      lastLaunchId: "",
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Seed private moment, private gift event, and CP link
+  await assertSucceeds(
+    alice.collection("moments").doc("moment_priv_1").set({
+      authorUid: ALICE_UID,
+      authorName: "Alice",
+      authorAvatarUrl: "",
+      caption: "Test moment",
+      mediaUrl: "https://example.supabase.co/storage/v1/object/public/swarroom-media/moments/1.jpg",
+      mediaType: "image",
+      isPublic: false,
+      likesCount: 0,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+  const cpPairId = `cp_${ALICE_UID}_${BOB_UID}`;
+  await assertSucceeds(
+    alice.collection("cp_links").doc(cpPairId).set({
+      memberUids: [ALICE_UID, BOB_UID],
+      memberNumericIds: { [ALICE_UID]: "1234567890", [BOB_UID]: "2222222222" },
+      memberNames: { [ALICE_UID]: "Alice", [BOB_UID]: "Bob" },
+      memberAvatars: { [ALICE_UID]: "", [BOB_UID]: "" },
+      requesterUid: ALICE_UID,
+      recipientUid: BOB_UID,
+      status: "pending",
+      cpXp: 0,
+      totalGiftsCount: 0,
+      bondTitle: "कपल / जोड़ी 💖",
+      acceptedAtMs: 0,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Seed conversation + DM
+  const convoId = `${ALICE_UID}_${BOB_UID}`;
+  await assertSucceeds(
+    alice.collection("conversations").doc(convoId).set({
+      participantUids: [ALICE_UID, BOB_UID],
+      participantNames: { [ALICE_UID]: "Alice", [BOB_UID]: "Bob" },
+      participantAvatars: { [ALICE_UID]: "", [BOB_UID]: "" },
+      lastMessage: "Hi",
+      lastSenderUid: ALICE_UID,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertSucceeds(
+    alice.collection("conversations").doc(convoId).collection("messages").doc("dm_1").set({
+      conversationId: convoId,
+      participantUids: [ALICE_UID, BOB_UID],
+      senderUid: ALICE_UID,
+      senderName: "Alice",
+      text: "Test DM",
+      createdAt: serverTimestamp(),
+    })
+  );
+
+  // Non-admin Bob & unverified admin MUST FAIL to list or wipe Alice's data
+  await assertFails(bob.collection("users").get());
+  await assertFails(bob.collection("users").doc(ALICE_UID).delete());
+  await assertFails(bob.collection("numeric_id_lookup").get());
+  await assertFails(bob.collection("numeric_id_lookup").doc("1234567890").delete());
+  await assertFails(bob.collection("level_claims").doc(`${ALICE_UID}_1`).delete());
+  await assertFails(bob.collection("conversations").doc(convoId).delete());
+  await assertFails(bob.collection("rooms").doc("room_priv_reset").delete());
+  await assertFails(unverifiedAdmin.collection("users").doc(ALICE_UID).delete());
+  await assertFails(unverifiedAdmin.collection("rooms").doc("room_priv_reset").delete());
+
+  // Verified admin CAN list and delete room subcollections + rooms + conversations + user records
+  await assertSucceeds(verifiedAdmin.collection("users").get());
+  await assertSucceeds(verifiedAdmin.collection("rooms").get());
+  await assertSucceeds(verifiedAdmin.collection("numeric_id_lookup").get());
+  await assertSucceeds(verifiedAdmin.collection("conversations").get());
+  await assertSucceeds(verifiedAdmin.collection("moments").get());
+  await assertSucceeds(verifiedAdmin.collection("cp_links").get());
+  await assertSucceeds(verifiedAdmin.collection("level_claims").get());
+
+  const adminRoomRef = verifiedAdmin.collection("rooms").doc("room_priv_reset");
+  await assertSucceeds(adminRoomRef.collection("seats").doc("seat_0").delete());
+  await assertSucceeds(adminRoomRef.collection("messages").doc("msg_1").delete());
+  await assertSucceeds(adminRoomRef.collection("presence").doc(ALICE_UID).delete());
+  await assertSucceeds(adminRoomRef.collection("kick_logs").doc("kick_1").delete());
+  await assertSucceeds(adminRoomRef.delete());
+
+  await assertSucceeds(verifiedAdmin.collection("room_rockets").doc("room_priv_reset").delete());
+  await assertSucceeds(verifiedAdmin.collection("moments").doc("moment_priv_1").delete());
+  await assertSucceeds(verifiedAdmin.collection("cp_links").doc(cpPairId).delete());
+  await assertSucceeds(verifiedAdmin.collection("conversations").doc(convoId).collection("messages").doc("dm_1").delete());
+  await assertSucceeds(verifiedAdmin.collection("conversations").doc(convoId).delete());
+  await assertSucceeds(verifiedAdmin.collection("level_claims").doc(`${ALICE_UID}_1`).delete());
+  await assertSucceeds(verifiedAdmin.collection("numeric_id_lookup").doc("1234567890").delete());
+  await assertSucceeds(verifiedAdmin.collection("user_audit_profiles").doc(ALICE_UID).delete());
+  await assertSucceeds(verifiedAdmin.collection("users").doc(ALICE_UID).delete());
+});
+
+

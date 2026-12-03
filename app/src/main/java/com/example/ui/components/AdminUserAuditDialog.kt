@@ -31,14 +31,18 @@ import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MeetingRoom
 import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Photo
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -141,6 +145,10 @@ fun AdminUserAuditDialog(
   isUpdatingLevel: Boolean = false,
   lastLevelUpdateSummary: AdminLevelUpdateSummary? = null,
   onSetLevelById: (numericId: String, targetLevel: Int) -> Unit = { _, _ -> },
+  currentAdminUid: String = "",
+  isResettingTestData: Boolean = false,
+  onResetAllTestData: () -> Unit = {},
+  onDeleteSingleUser: (targetUid: String, targetName: String) -> Unit = { _, _ -> },
 ) {
   var searchQuery by remember { mutableStateOf("") }
   var selectedDateKey by remember { mutableStateOf<String?>(null) }
@@ -150,6 +158,8 @@ fun AdminUserAuditDialog(
   var previewImageUrl by remember { mutableStateOf<String?>(null) }
   var coinIdInput by remember { mutableStateOf("") }
   var coinAmountInput by remember { mutableStateOf("1000") }
+  var showResetAllConfirmDialog by remember { mutableStateOf(false) }
+  var pendingDeleteUser by remember { mutableStateOf<AuditUserSummary?>(null) }
 
   val todayKey = remember { AuditDateLocationHelper.dateKeyFromMillis() }
 
@@ -297,6 +307,21 @@ fun AdminUserAuditDialog(
               )
             }
             IconButton(
+              onClick = { showResetAllConfirmDialog = true },
+              enabled = !isResettingTestData,
+              modifier = Modifier.testTag("audit_fresh_start_header_button"),
+            ) {
+              if (isResettingTestData) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = SwarCoral)
+              } else {
+                Icon(
+                  imageVector = Icons.Filled.RestartAlt,
+                  contentDescription = "सभी टेस्ट यूज़र्स व रूम रीसेट करें",
+                  tint = Color(0xFFFF8A9D),
+                )
+              }
+            }
+            IconButton(
               onClick = onPurgeExpiredLogs,
               enabled = !isPurgingExpired,
               modifier = Modifier.testTag("audit_purge_expired_button"),
@@ -402,7 +427,9 @@ fun AdminUserAuditDialog(
           LazyColumn(
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+              .fillMaxSize()
+              .testTag("audit_users_lazy_list"),
           ) {
             if (searchQuery.isBlank() || displayedUsers.isEmpty()) {
               item(key = "admin_coin_topup_card_top") {
@@ -419,6 +446,12 @@ fun AdminUserAuditDialog(
                   isUpdatingLevel = isUpdatingLevel,
                   lastLevelUpdateSummary = lastLevelUpdateSummary,
                   onSetLevel = { targetLvl -> onSetLevelById(coinIdInput, targetLvl) },
+                )
+              }
+              item(key = "admin_fresh_start_reset_card") {
+                AdminFreshStartResetCard(
+                  isResettingTestData = isResettingTestData,
+                  onRequestReset = { showResetAllConfirmDialog = true },
                 )
               }
             }
@@ -492,6 +525,9 @@ fun AdminUserAuditDialog(
             isUpdatingLevel = isUpdatingLevel,
             lastLevelUpdateSummary = lastLevelUpdateSummary,
             onSetLevelById = onSetLevelById,
+            canDeleteUser = selectedUser.userId != currentAdminUid,
+            isResettingTestData = isResettingTestData,
+            onRequestDeleteUser = { pendingDeleteUser = selectedUser },
           )
         }
       }
@@ -549,6 +585,208 @@ fun AdminUserAuditDialog(
           TextButton(onClick = { previewImageUrl = null }) {
             Text("बंद करें", color = Color.White, fontWeight = FontWeight.Bold)
           }
+        }
+      }
+    }
+  }
+
+  if (showResetAllConfirmDialog) {
+    AlertDialog(
+      onDismissRequest = { if (!isResettingTestData) showResetAllConfirmDialog = false },
+      modifier = Modifier.testTag("admin_reset_confirm_dialog"),
+      title = {
+        Text(
+          text = "नई शुरुआत (सभी टेस्ट डेटा रीसेट करें)?",
+          fontWeight = FontWeight.ExtraBold,
+        )
+      },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text(
+            text = "डिलीट होने वाला डेटा:\n• सभी यूज़र अकाउंट, प्रोफ़ाइल और बायोडाटा/लोकेशन\n• सभी वॉइस रूम, सीटें, रूम चैट व इनबॉक्स मैसेज\n• सभी मोमेंट्स, CP लिंक, लेवल क्लेम और एक्टिविटी लॉग्स",
+            style = MaterialTheme.typography.bodySmall,
+            color = Color(0xFF9C1B30),
+          )
+          Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = Color(0xFFEAF9EF),
+          ) {
+            Text(
+              text = "100% सुरक्षित रहेगा (डिलीट नहीं होगा):\n• आपके अपलोड किए सभी फ़्रेम, गिफ्ट्स, इमोजी\n• लेवल वीडियो, बैज, टाइपिंग पट्टी और रॉकेट फ़्रेम",
+              style = MaterialTheme.typography.bodySmall,
+              fontWeight = FontWeight.Bold,
+              color = Color(0xFF145E2C),
+              modifier = Modifier.padding(10.dp),
+            )
+          }
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            showResetAllConfirmDialog = false
+            selectedUserId = null
+            onResetAllTestData()
+          },
+          enabled = !isResettingTestData,
+          colors = ButtonDefaults.buttonColors(
+            containerColor = SwarCoral,
+            contentColor = Color.White,
+          ),
+          modifier = Modifier.testTag("admin_reset_confirm_button"),
+        ) {
+          Text("हाँ, सब रीसेट करें", fontWeight = FontWeight.ExtraBold)
+        }
+      },
+      dismissButton = {
+        TextButton(
+          onClick = { showResetAllConfirmDialog = false },
+          enabled = !isResettingTestData,
+          modifier = Modifier.testTag("admin_reset_cancel_button"),
+        ) {
+          Text("रद्द करें")
+        }
+      },
+    )
+  }
+
+  val targetDelete = pendingDeleteUser
+  if (targetDelete != null) {
+    AlertDialog(
+      onDismissRequest = { if (!isResettingTestData) pendingDeleteUser = null },
+      modifier = Modifier.testTag("audit_delete_single_user_dialog"),
+      title = {
+        Text(
+          text = "${targetDelete.displayName} का डेटा डिलीट करें?",
+          fontWeight = FontWeight.ExtraBold,
+        )
+      },
+      text = {
+        Text(
+          text = "ID ${targetDelete.numericId} का प्रोफ़ाइल, बायोडाटा, बनाए गए रूम और चैट लॉग डिलीट हो जाएंगे। अपलोड किए गए फ़्रेम, गिफ्ट्स और वीडियो सुरक्षित रहेंगे।",
+          style = MaterialTheme.typography.bodySmall,
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            val uidToDelete = targetDelete.userId
+            val nameToDelete = targetDelete.displayName
+            pendingDeleteUser = null
+            selectedUserId = null
+            onDeleteSingleUser(uidToDelete, nameToDelete)
+          },
+          enabled = !isResettingTestData,
+          colors = ButtonDefaults.buttonColors(
+            containerColor = SwarCoral,
+            contentColor = Color.White,
+          ),
+          modifier = Modifier.testTag("audit_delete_single_user_confirm"),
+        ) {
+          Text("डिलीट करें", fontWeight = FontWeight.Bold)
+        }
+      },
+      dismissButton = {
+        TextButton(
+          onClick = { pendingDeleteUser = null },
+          enabled = !isResettingTestData,
+        ) {
+          Text("रद्द करें")
+        }
+      },
+    )
+  }
+}
+
+@Composable
+private fun AdminFreshStartResetCard(
+  isResettingTestData: Boolean,
+  onRequestReset: () -> Unit,
+) {
+  Card(
+    shape = RoundedCornerShape(16.dp),
+    colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF3F5)),
+    modifier = Modifier
+      .fillMaxWidth()
+      .border(1.dp, SwarCoral.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+      .testTag("admin_reset_all_test_data_card"),
+  ) {
+    Column(
+      modifier = Modifier.padding(14.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Icon(
+          imageVector = Icons.Filled.RestartAlt,
+          contentDescription = null,
+          tint = SwarCoral,
+        )
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = "रियल टेस्टिंग के लिए नई शुरुआत (Fresh Start)",
+            style = MaterialTheme.typography.titleSmall,
+            color = Color(0xFF8C142B),
+            fontWeight = FontWeight.ExtraBold,
+          )
+          Text(
+            text = "सभी टेस्ट यूज़र्स के प्रोफ़ाइल, बायोडाटा व रूम हटाएं। अपलोड फ़्रेम, गिफ्ट्स, इमोजी और वीडियो डिलीट नहीं होंगे।",
+            style = MaterialTheme.typography.labelSmall,
+            color = Color(0xFF5D3A42),
+          )
+        }
+      }
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        Icon(
+          imageVector = Icons.Filled.Shield,
+          contentDescription = null,
+          tint = Color(0xFF145E2C),
+          modifier = Modifier.size(16.dp),
+        )
+        Text(
+          text = "फ़्रेम • गिफ्ट • इमोजी • लेवल वीडियो व रॉकेट फ़्रेम सुरक्षित रहेंगे",
+          style = MaterialTheme.typography.labelSmall,
+          fontWeight = FontWeight.Bold,
+          color = Color(0xFF145E2C),
+        )
+      }
+      Button(
+        onClick = onRequestReset,
+        enabled = !isResettingTestData,
+        colors = ButtonDefaults.buttonColors(
+          containerColor = SwarCoral,
+          contentColor = Color.White,
+        ),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("admin_reset_all_test_data_button"),
+      ) {
+        if (isResettingTestData) {
+          CircularProgressIndicator(
+            modifier = Modifier.size(16.dp),
+            strokeWidth = 2.dp,
+            color = Color.White,
+          )
+          Spacer(modifier = Modifier.width(8.dp))
+          Text("डिलीट हो रहा है...", fontWeight = FontWeight.ExtraBold)
+        } else {
+          Icon(
+            imageVector = Icons.Filled.DeleteForever,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+          )
+          Spacer(modifier = Modifier.width(6.dp))
+          Text(
+            text = "सभी टेस्ट यूज़र्स व रूम रीसेट करें (फ़्रेम/गिफ्ट सुरक्षित)",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.ExtraBold,
+          )
         }
       }
     }
@@ -1027,6 +1265,9 @@ private fun AdminAuditUserDetailView(
   isUpdatingLevel: Boolean = false,
   lastLevelUpdateSummary: AdminLevelUpdateSummary? = null,
   onSetLevelById: (numericId: String, targetLevel: Int) -> Unit = { _, _ -> },
+  canDeleteUser: Boolean = false,
+  isResettingTestData: Boolean = false,
+  onRequestDeleteUser: () -> Unit = {},
 ) {
   var showCoinBox by remember(user.userId) { mutableStateOf(false) }
   var detailCoinAmount by remember(user.userId) { mutableStateOf("1000") }
@@ -1128,6 +1369,29 @@ private fun AdminAuditUserDetailView(
                 fontWeight = FontWeight.Bold,
                 color = Color(0xFF946200),
               )
+            }
+            if (canDeleteUser) {
+              OutlinedButton(
+                onClick = onRequestDeleteUser,
+                enabled = !isResettingTestData,
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier.testTag("audit_delete_single_user_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.DeleteForever,
+                  contentDescription = null,
+                  tint = SwarCoral,
+                  modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                  text = "खाता डिलीट करें",
+                  style = MaterialTheme.typography.labelSmall,
+                  fontWeight = FontWeight.Bold,
+                  color = SwarCoral,
+                )
+              }
             }
           }
         }
