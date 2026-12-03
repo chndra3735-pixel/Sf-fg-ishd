@@ -5,6 +5,10 @@ import android.app.Application
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -22,12 +26,16 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.model.RoomMessage
+import com.example.data.model.RoomSeat
 import com.example.data.model.SwarUserIdentity
 import com.example.data.model.UserActivityLog
 import com.example.data.model.UserAuditProfile
+import com.example.data.model.VoiceRoom
 import com.example.data.repository.AuditDateLocationHelper
 import com.example.data.repository.MediaCompressor
 import com.example.ui.theme.SwarRoomTheme
+import com.example.ui.viewmodel.SwarRoomViewModel
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -3222,6 +3230,165 @@ class ExampleRobolectricTest {
 
     assertEquals(testUid, deletedUid)
     assertEquals("टेस्टर राहुल", deletedName)
+  }
+
+  @Test
+  fun `room live typing hides prior chat after exiting and shows only fresh typing after reentry`() {
+    val myUid = "viewer_1"
+    val partnerUid = "partner_2"
+    val room = VoiceRoom(
+      id = "room_live_session",
+      title = "लाइव चैट टेस्ट",
+      roomCode = "112233",
+      ownerId = partnerUid,
+      ownerName = "होस्ट अमित",
+      welcomeNotice = "स्वागत है",
+      seatCount = 10L,
+    )
+    val seats = listOf(
+      RoomSeat(
+        id = "seat_0",
+        roomId = room.id,
+        roomOwnerId = room.ownerId,
+        seatIndex = 0L,
+        occupantUid = myUid,
+        occupantName = "दर्शक",
+      ),
+      RoomSeat(
+        id = "seat_1",
+        roomId = room.id,
+        roomOwnerId = room.ownerId,
+        seatIndex = 1L,
+        occupantUid = partnerUid,
+        occupantName = "अमित",
+      ),
+    )
+
+    val visit1JoinedAt = 1_000_000L
+    val revisitJoinedAt = 2_000_000L
+    var sessionJoinedAtMs by androidx.compose.runtime.mutableStateOf(visit1JoinedAt)
+    var roomMessagesRaw by androidx.compose.runtime.mutableStateOf(
+      listOf(
+        RoomMessage(
+          id = "msg_partner_v1",
+          roomId = room.id,
+          senderUid = partnerUid,
+          senderName = "अमित",
+          text = "पार्टनर का पहला संदेश",
+          messageType = "text",
+          createdAt = com.google.firebase.Timestamp(java.util.Date(visit1JoinedAt + 2_000L)),
+        ),
+      ),
+    )
+    var pendingIds by androidx.compose.runtime.mutableStateOf<Set<String>>(emptySet())
+
+    composeTestRule.setContent {
+      val filteredMessages = SwarRoomViewModel.filterLiveRoomMessages(
+        messages = roomMessagesRaw,
+        blockedUids = emptySet(),
+        liveMemberUids = setOf(myUid, partnerUid),
+        roomJoinedAtMs = sessionJoinedAtMs,
+        pendingWriteIds = pendingIds,
+        localJoinedAtMs = sessionJoinedAtMs,
+        isInitialCacheUnverified = false,
+      )
+      SwarRoomTheme {
+        com.example.ui.screens.VoiceRoomScreen(
+          room = room,
+          seats = seats,
+          messages = filteredMessages,
+          currentUserId = myUid,
+          currentUserName = "दर्शक",
+          isAdminUser = false,
+          isUploadingMedia = false,
+          userCoins = 1000L,
+          emojiCatalog = emptyList(),
+          giftCatalog = emptyList(),
+          latestMarqueeGift = null,
+          activeFullScreenGift = null,
+          isMicMuted = true,
+          isSpeakerOn = true,
+          isMonitorLoopbackOn = false,
+          micAudioLevel = 0f,
+          onLeaveRoom = {},
+          onSeatTapped = { _, _, _ -> },
+          onLeaveSeat = {},
+          onToggleSeatLock = {},
+          onToggleMic = { _, _ -> },
+          onAudioPermissionGranted = {},
+          onToggleSpeaker = {},
+          onToggleMonitorLoopback = {},
+          onSendMessage = { txt, type ->
+            val newId = "local_${roomMessagesRaw.size}"
+            pendingIds = pendingIds + newId
+            roomMessagesRaw = roomMessagesRaw + RoomMessage(
+              id = newId,
+              roomId = room.id,
+              senderUid = myUid,
+              senderName = "दर्शक",
+              text = txt,
+              messageType = type,
+              createdAt = com.google.firebase.Timestamp(java.util.Date(sessionJoinedAtMs + 5_000L)),
+            )
+          },
+          onSendEmoji = {},
+          onAddCustomEmoji = { _, _, _, _, _, _ -> },
+          onUpdateCustomEmoji = { _, _, _, _, _, _, _, _ -> },
+          onDeleteCustomEmoji = { _, _ -> },
+          onSendGift = { _, _, _, _ -> },
+          onAddCustomGift = { _, _, _, _, _, _, _, _ -> },
+          onUpdateCustomGift = { _, _, _, _, _, _, _, _, _, _, _ -> },
+          onDeleteCustomGift = { _, _ -> },
+          onDismissFullScreenGift = {},
+          onClaimBonusCoins = {},
+          onUpdateRoomSettings = { _, _, _ -> },
+          onStartDirectChat = { _, _, _ -> },
+          onShowToast = {},
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    // Visit #1: User sees partner's live message & sends own live typed message
+    composeTestRule.onNodeWithText("पार्टनर का पहला संदेश", substring = true).assertIsDisplayed()
+    composeTestRule.onNodeWithTag("say_hello_bar").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("room_chat_input").performTextInput("मेरा विजिट 1 मैसेज")
+    composeTestRule.onNodeWithTag("room_chat_send_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText("मेरा विजिट 1 मैसेज", substring = true).assertIsDisplayed()
+
+    // While user was out in another room, partner kept typing; user then re-enters at revisitJoinedAt
+    pendingIds = emptySet()
+    roomMessagesRaw = roomMessagesRaw + RoomMessage(
+      id = "msg_while_away",
+      roomId = room.id,
+      senderUid = partnerUid,
+      senderName = "अमित",
+      text = "बाहर रहते समय टाइप हुआ",
+      messageType = "text",
+      createdAt = com.google.firebase.Timestamp(java.util.Date(revisitJoinedAt - 3_000L)),
+    )
+    sessionJoinedAtMs = revisitJoinedAt
+    composeTestRule.waitForIdle()
+
+    // Prior Visit #1 & away-period messages must NOT be visible after re-entry
+    composeTestRule.onAllNodesWithText("पार्टनर का पहला संदेश", substring = true).assertCountEquals(0)
+    composeTestRule.onAllNodesWithText("मेरा विजिट 1 मैसेज", substring = true).assertCountEquals(0)
+    composeTestRule.onAllNodesWithText("बाहर रहते समय टाइप हुआ", substring = true).assertCountEquals(0)
+
+    // Fresh message typed AFTER re-entry appears live
+    roomMessagesRaw = roomMessagesRaw + RoomMessage(
+      id = "msg_after_reentry",
+      roomId = room.id,
+      senderUid = partnerUid,
+      senderName = "अमित",
+      text = "दोबारा आने के बाद लाइव मैसेज",
+      messageType = "text",
+      createdAt = com.google.firebase.Timestamp(java.util.Date(revisitJoinedAt + 2_000L)),
+    )
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText("दोबारा आने के बाद लाइव मैसेज", substring = true).assertIsDisplayed()
   }
 }
 

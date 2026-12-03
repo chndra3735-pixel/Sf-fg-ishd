@@ -611,6 +611,7 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
       val userProfile = (profileState as? UiState.Success)?.data
       val coins = userProfile?.coins ?: 1500L
       val effectiveHp = SwarUserIdentity.effectiveHpForProfile(userProfile)
+      key(currentRoom.id) {
       VoiceRoomScreen(
         room = currentRoom,
         seats = activeRoomSeats,
@@ -797,6 +798,7 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
           viewModel.saveRocketTierConfig(lvl, frameLink, frameUri, onDone)
         },
       )
+      }
       SnackbarHost(
         hostState = snackbarHostState,
         modifier = Modifier

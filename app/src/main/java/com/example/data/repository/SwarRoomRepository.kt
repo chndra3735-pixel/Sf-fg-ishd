@@ -57,6 +57,20 @@ data class RoomGiftEventsSnapshot(
   val isFromCache: Boolean,
 )
 
+data class RoomMessagesSnapshot(
+  val roomId: String = "",
+  val messages: List<RoomMessage> = emptyList(),
+  val pendingWriteIds: Set<String> = emptySet(),
+  val isFromCache: Boolean = false,
+)
+
+data class RoomPresenceSnapshot(
+  val roomId: String = "",
+  val members: List<RoomPresenceMember> = emptyList(),
+  val pendingWriteUserIds: Set<String> = emptySet(),
+  val isFromCache: Boolean = false,
+)
+
 class SwarRoomRepository(
   private val db: FirebaseFirestore,
   private val auth: FirebaseAuth = Firebase.auth,
@@ -965,15 +979,29 @@ class SwarRoomRepository(
 
   // --- Real-Time Room Text Messages ---
 
-  fun observeRoomMessages(roomId: String): Flow<List<RoomMessage>> = flow {
+  fun observeRoomMessages(roomId: String): Flow<List<RoomMessage>> =
+    observeRoomMessagesSnapshot(roomId).map { it.messages }
+
+  fun observeRoomMessagesSnapshot(roomId: String): Flow<RoomMessagesSnapshot> = flow {
     val uid = requireUserId()
     val query = db.collection("rooms").document(roomId).collection("messages")
       .whereEqualTo("isRoomPublic", true)
     emitAll(
       query.snapshots()
         .map { snapshot ->
-          snapshot.toObjects(RoomMessage::class.java, ServerTimestampBehavior.ESTIMATE)
+          val pendingIds = snapshot.documents
+            .asSequence()
+            .filter { it.metadata.hasPendingWrites() }
+            .map { it.id }
+            .toSet()
+          val list = snapshot.toObjects(RoomMessage::class.java, ServerTimestampBehavior.ESTIMATE)
             .sortedBy { it.createdAt ?: Timestamp(0, 0) }
+          RoomMessagesSnapshot(
+            roomId = roomId,
+            messages = list,
+            pendingWriteIds = pendingIds,
+            isFromCache = snapshot.metadata.isFromCache,
+          )
         }
         .catch { error -> handleFlowError(error, OperationType.LIST, "rooms/$roomId/messages", uid); throw error }
     )
@@ -1067,15 +1095,29 @@ class SwarRoomRepository(
 
   // --- Live Room Presence & Seat Heartbeats ---
 
-  fun observeRoomPresence(roomId: String): Flow<List<RoomPresenceMember>> = flow {
+  fun observeRoomPresence(roomId: String): Flow<List<RoomPresenceMember>> =
+    observeRoomPresenceSnapshot(roomId).map { it.members }
+
+  fun observeRoomPresenceSnapshot(roomId: String): Flow<RoomPresenceSnapshot> = flow {
     val uid = requireUserId()
     val query = db.collection("rooms").document(roomId).collection("presence")
       .whereEqualTo("isRoomPublic", true)
     emitAll(
       query.snapshots()
         .map { snapshot ->
-          snapshot.toObjects(RoomPresenceMember::class.java, ServerTimestampBehavior.ESTIMATE)
+          val pendingUids = snapshot.documents
+            .asSequence()
+            .filter { it.metadata.hasPendingWrites() }
+            .map { it.id }
+            .toSet()
+          val list = snapshot.toObjects(RoomPresenceMember::class.java, ServerTimestampBehavior.ESTIMATE)
             .sortedBy { it.joinedAt ?: Timestamp(0, 0) }
+          RoomPresenceSnapshot(
+            roomId = roomId,
+            members = list,
+            pendingWriteUserIds = pendingUids,
+            isFromCache = snapshot.metadata.isFromCache,
+          )
         }
         .catch { error -> handleFlowError(error, OperationType.LIST, "rooms/$roomId/presence", uid); throw error }
     )

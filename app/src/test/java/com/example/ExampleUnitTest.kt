@@ -274,6 +274,139 @@ class ExampleUnitTest {
   }
 
   @Test
+  fun filterLiveRoomMessages_hidesAllPreEntryAndWhileAwayTypingAfterRoomReentry() {
+    val firstJoinAt = 100_000L
+    val rejoinedAt = 200_000L
+    val myUid = "u_me"
+    val partnerUid = "u_partner"
+
+    val visit1PartnerText = RoomMessage(
+      id = "m_v1_partner_text",
+      senderUid = partnerUid,
+      senderName = "Seated Partner",
+      text = "Visit 1 typing before leave",
+      messageType = "text",
+      createdAt = Timestamp(Date(firstJoinAt + 5_000L)),
+    )
+    val visit1OwnText = RoomMessage(
+      id = "m_v1_own_text",
+      senderUid = myUid,
+      senderName = "Me",
+      text = "My own message from before leaving",
+      messageType = "text",
+      createdAt = Timestamp(Date(firstJoinAt + 8_000L)),
+    )
+    val whileAwayPartnerEmoji = RoomMessage(
+      id = "m_away_emoji",
+      senderUid = partnerUid,
+      senderName = "Seated Partner",
+      text = "❤️ दिल",
+      messageType = "emoji",
+      createdAt = Timestamp(Date(rejoinedAt - 10_000L)),
+    )
+    val whileAwayPartnerGift = RoomMessage(
+      id = "m_away_gift",
+      senderUid = partnerUid,
+      senderName = "Seated Partner",
+      text = "Sent Rose",
+      messageType = "gift",
+      createdAt = Timestamp(Date(rejoinedAt - 5_000L)),
+    )
+    val oneMsBeforeReentryText = RoomMessage(
+      id = "m_away_1ms",
+      senderUid = partnerUid,
+      senderName = "Seated Partner",
+      text = "Typed 1ms before reentry",
+      messageType = "text",
+      createdAt = Timestamp(Date(rejoinedAt - 1L)),
+    )
+    val unconfirmedTimestampText = RoomMessage(
+      id = "m_null_ts",
+      senderUid = partnerUid,
+      senderName = "Seated Partner",
+      text = "Server timestamp pending from old message",
+      messageType = "text",
+      createdAt = null,
+    )
+    val freshLiveTextAfterReentry = RoomMessage(
+      id = "m_v2_live_text",
+      senderUid = partnerUid,
+      senderName = "Seated Partner",
+      text = "Fresh live typing after reentry",
+      messageType = "text",
+      createdAt = Timestamp(Date(rejoinedAt + 2_000L)),
+    )
+    val ownPendingLocalWrite = RoomMessage(
+      id = "m_v2_pending_local",
+      senderUid = myUid,
+      senderName = "Me",
+      text = "Instant own typing",
+      messageType = "text",
+      createdAt = null,
+    )
+
+    val allMessages = listOf(
+      visit1PartnerText,
+      visit1OwnText,
+      whileAwayPartnerEmoji,
+      whileAwayPartnerGift,
+      oneMsBeforeReentryText,
+      unconfirmedTimestampText,
+      freshLiveTextAfterReentry,
+      ownPendingLocalWrite,
+    )
+
+    // Before calibration finishes: stale cache must NOT flash, only current-session pending write is shown
+    val beforeCalibration = SwarRoomViewModel.filterLiveRoomMessages(
+      messages = allMessages,
+      blockedUids = emptySet(),
+      liveMemberUids = setOf(myUid, partnerUid),
+      roomJoinedAtMs = rejoinedAt,
+      pendingWriteIds = setOf("m_v2_pending_local"),
+      localJoinedAtMs = rejoinedAt,
+      isInitialCacheUnverified = true,
+    )
+    assertEquals(listOf("m_v2_pending_local"), beforeCalibration.map { it.id })
+
+    // After calibration: all pre-entry & away messages stay hidden; only live post-reentry typing shows
+    val afterReentry = SwarRoomViewModel.filterLiveRoomMessages(
+      messages = allMessages,
+      blockedUids = emptySet(),
+      liveMemberUids = setOf(myUid, partnerUid),
+      roomJoinedAtMs = rejoinedAt,
+      pendingWriteIds = setOf("m_v2_pending_local"),
+      localJoinedAtMs = rejoinedAt,
+      isInitialCacheUnverified = false,
+    )
+    assertEquals(
+      listOf("m_v2_live_text", "m_v2_pending_local"),
+      afterReentry.map { it.id },
+    )
+
+    // Meanwhile a partner who NEVER left (joinedAt = firstJoinAt) still sees everything sent since firstJoinAt
+    val seatedPartnerView = SwarRoomViewModel.filterLiveRoomMessages(
+      messages = allMessages,
+      blockedUids = emptySet(),
+      liveMemberUids = setOf(myUid, partnerUid),
+      roomJoinedAtMs = firstJoinAt,
+      pendingWriteIds = emptySet(),
+      localJoinedAtMs = firstJoinAt,
+      isInitialCacheUnverified = false,
+    )
+    assertEquals(
+      listOf(
+        "m_v1_partner_text",
+        "m_v1_own_text",
+        "m_away_emoji",
+        "m_away_gift",
+        "m_away_1ms",
+        "m_v2_live_text",
+      ),
+      seatedPartnerView.map { it.id },
+    )
+  }
+
+  @Test
   fun isTimestampFresh_marksStaleHeartbeatsOfflineAfterThreshold() {
     val now = 1_000_000L
     assertTrue(SwarRoomViewModel.isTimestampFresh(now - 7_000L, now, 25_000L))

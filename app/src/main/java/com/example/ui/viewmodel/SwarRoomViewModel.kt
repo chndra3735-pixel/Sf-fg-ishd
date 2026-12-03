@@ -51,6 +51,8 @@ import com.example.data.repository.GitHubUpdateChecker
 import com.example.data.repository.LocalCacheStats
 import com.example.data.repository.LocalMediaCacheManager
 import com.example.data.repository.MediaCompressor
+import com.example.data.repository.RoomMessagesSnapshot
+import com.example.data.repository.RoomPresenceSnapshot
 import com.example.data.repository.SupabaseNetworkClient
 import com.example.data.repository.SupabaseStorageRepository
 import com.example.data.repository.SwarRoomRepository
@@ -86,6 +88,13 @@ sealed interface UiState<out T> {
   data class Success<T>(val data: T) : UiState<T>
   data class Error(val message: String) : UiState<Nothing>
 }
+
+private data class RoomSessionClockState(
+  val activeRoomId: String?,
+  val joinedAtMs: Long,
+  val offsetMs: Long,
+  val hasCalibration: Boolean,
+)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SwarRoomViewModel(
@@ -386,6 +395,9 @@ class SwarRoomViewModel(
 
   private val _roomJoinedAtMs = MutableStateFlow(0L)
   private val _presenceClockMs = MutableStateFlow(System.currentTimeMillis())
+  private val _serverClockOffsetMs = MutableStateFlow(0L)
+  private val _hasServerClockCalibration = MutableStateFlow(false)
+  private val _presenceReadyForVisitToken = MutableStateFlow(-1L)
 
   @Volatile
   private var serverClockOffsetMs: Long = 0L
@@ -414,29 +426,38 @@ class SwarRoomViewModel(
       else repository.observeRoomSeats(roomId).catch { emit(emptyList()) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-  private val rawRoomPresence: StateFlow<List<RoomPresenceMember>> =
+  private val rawRoomPresenceSnapshot: StateFlow<RoomPresenceSnapshot> =
     _activeRoomId.flatMapLatest { roomId ->
-      if (roomId == null) flowOf(emptyList())
-      else repository.observeRoomPresence(roomId).catch { emit(emptyList()) }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+      if (roomId == null) flowOf(RoomPresenceSnapshot())
+      else repository.observeRoomPresenceSnapshot(roomId).catch { emit(RoomPresenceSnapshot(roomId = roomId)) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), RoomPresenceSnapshot())
 
   val activeRoomPresence: StateFlow<List<RoomPresenceMember>> =
     combine(
-      rawRoomPresence,
+      rawRoomPresenceSnapshot,
       _presenceClockMs,
       _blockedUserIds,
       _activeRoomId,
-    ) { members, clockNow, blocked, activeId ->
-      if (activeId == null) {
+      _presenceReadyForVisitToken,
+    ) { presSnap, clockNow, blocked, activeId, readyToken ->
+      if (activeId == null || presSnap.roomId != activeId) {
         emptyList()
       } else {
-        val ownDoc = members.firstOrNull { it.userId == currentUserId }
-        ownDoc?.lastSeenAt?.toDate()?.time?.let { ownServerMs ->
-          serverClockOffsetMs = ownServerMs - System.currentTimeMillis()
-          hasServerClockCalibration = true
+        val ownDoc = presSnap.members.firstOrNull { it.userId == currentUserId }
+        val canCalibrateFromOwnDoc = readyToken == activeRoomVisitToken &&
+          !presSnap.isFromCache &&
+          currentUserId !in presSnap.pendingWriteUserIds
+        if (canCalibrateFromOwnDoc) {
+          ownDoc?.lastSeenAt?.toDate()?.time?.let { ownServerMs ->
+            val offset = ownServerMs - System.currentTimeMillis()
+            serverClockOffsetMs = offset
+            hasServerClockCalibration = true
+            _serverClockOffsetMs.value = offset
+            _hasServerClockCalibration.value = true
+          }
         }
-        val estimatedServerNow = clockNow + serverClockOffsetMs
-        members.filter { member ->
+        val estimatedServerNow = clockNow + _serverClockOffsetMs.value
+        presSnap.members.filter { member ->
           member.userId.isNotBlank() &&
             member.userId !in blocked &&
             (member.userId == currentUserId ||
@@ -445,28 +466,55 @@ class SwarRoomViewModel(
       }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
+  private val roomSessionClockState = combine(
+    _activeRoomId,
+    _roomJoinedAtMs,
+    _serverClockOffsetMs,
+    _hasServerClockCalibration,
+  ) { activeId, joinedAtMs, offsetMs, calibrated ->
+    RoomSessionClockState(
+      activeRoomId = activeId,
+      joinedAtMs = joinedAtMs,
+      offsetMs = offsetMs,
+      hasCalibration = calibrated,
+    )
+  }
+
   val activeRoomMessages: StateFlow<List<RoomMessage>> =
     combine(
       _activeRoomId.flatMapLatest { roomId ->
-        if (roomId == null) flowOf(emptyList())
-        else repository.observeRoomMessages(roomId).catch { emit(emptyList()) }
+        if (roomId == null) flowOf(RoomMessagesSnapshot())
+        else repository.observeRoomMessagesSnapshot(roomId).catch { emit(RoomMessagesSnapshot(roomId = roomId)) }
       },
       _blockedUserIds,
       activeRoomPresence,
       activeRoomSeats,
-      _roomJoinedAtMs,
-    ) { msgs, blocked, livePresence, seats, joinedAtMs ->
-      val liveUids = buildSet {
-        if (_activeRoomId.value != null) add(currentUserId)
-        livePresence.forEach { if (it.userId.isNotBlank()) add(it.userId) }
-        seats.forEach { if (it.occupantUid.isNotBlank()) add(it.occupantUid) }
+      roomSessionClockState,
+    ) { msgSnap, blocked, livePresence, seats, clockState ->
+      val activeId = clockState.activeRoomId
+      if (activeId.isNullOrBlank() || msgSnap.roomId != activeId) {
+        emptyList()
+      } else {
+        val liveUids = buildSet {
+          add(currentUserId)
+          livePresence.forEach { if (it.userId.isNotBlank()) add(it.userId) }
+          seats.forEach { if (it.occupantUid.isNotBlank()) add(it.occupantUid) }
+        }
+        val effectiveJoinedAtMs = if (clockState.joinedAtMs > 0L && clockState.hasCalibration) {
+          clockState.joinedAtMs + clockState.offsetMs
+        } else {
+          clockState.joinedAtMs
+        }
+        filterLiveRoomMessages(
+          messages = msgSnap.messages,
+          blockedUids = blocked,
+          liveMemberUids = liveUids,
+          roomJoinedAtMs = effectiveJoinedAtMs,
+          pendingWriteIds = msgSnap.pendingWriteIds,
+          localJoinedAtMs = clockState.joinedAtMs,
+          isInitialCacheUnverified = !clockState.hasCalibration,
+        )
       }
-      filterLiveRoomMessages(
-        messages = msgs,
-        blockedUids = blocked,
-        liveMemberUids = liveUids,
-        roomJoinedAtMs = joinedAtMs,
-      )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
   // --- Active Direct Conversation ---
@@ -1238,6 +1286,12 @@ class SwarRoomViewModel(
     pendingGiftQueue.clear()
     latestRoomRemoteEventIds.clear()
     activeRoomVisitToken++
+    val visitToken = activeRoomVisitToken
+    _presenceReadyForVisitToken.value = -1L
+    _hasServerClockCalibration.value = false
+    _serverClockOffsetMs.value = 0L
+    hasServerClockCalibration = false
+    serverClockOffsetMs = 0L
     _isRoomMinimized.value = false
     val prevSeatHint = if (prevRoomId != null) {
       activeRoomSeats.value.firstOrNull { it.occupantUid == currentUserId }?.seatIndex?.toInt()
@@ -1290,10 +1344,24 @@ class SwarRoomViewModel(
       }
       val profile = currentProfileOrDefault()
       if (room != null) {
-        runCatching { repository.upsertRoomPresence(room, profile) }
+        runCatching { repository.upsertRoomPresence(room, profile).getOrThrow() }
+          .onSuccess {
+            if (_activeRoomId.value == roomId && activeRoomVisitToken == visitToken) {
+              _presenceReadyForVisitToken.value = visitToken
+            }
+          }
+          .onFailure {
+            if (_activeRoomId.value == roomId && activeRoomVisitToken == visitToken) {
+              _hasServerClockCalibration.value = true
+              hasServerClockCalibration = true
+            }
+          }
         if (_activeRoomId.value == roomId) {
           startRoomVisitAuditLog(room = room, enteredAtMs = nowMs)
         }
+      } else if (_activeRoomId.value == roomId && activeRoomVisitToken == visitToken) {
+        _hasServerClockCalibration.value = true
+        hasServerClockCalibration = true
       }
       if (room != null && room.ownerId == currentUserId) {
         val configuredSeats = room.seatCount.toInt().coerceIn(1, 22)
@@ -1353,6 +1421,11 @@ class SwarRoomViewModel(
     pendingGiftQueue.clear()
     latestRoomRemoteEventIds.clear()
     activeRoomVisitToken++
+    _presenceReadyForVisitToken.value = -1L
+    _hasServerClockCalibration.value = false
+    _serverClockOffsetMs.value = 0L
+    hasServerClockCalibration = false
+    serverClockOffsetMs = 0L
     _roomJoinedAtMs.value = 0L
     if (roomId == null) {
       _isRoomMinimized.value = false
@@ -1432,6 +1505,11 @@ class SwarRoomViewModel(
     pendingGiftQueue.clear()
     latestRoomRemoteEventIds.clear()
     activeRoomVisitToken++
+    _presenceReadyForVisitToken.value = -1L
+    _hasServerClockCalibration.value = false
+    _serverClockOffsetMs.value = 0L
+    hasServerClockCalibration = false
+    serverClockOffsetMs = 0L
     _roomJoinedAtMs.value = 0L
     _isRoomMinimized.value = false
     _activeRoomId.value = null
@@ -1506,7 +1584,8 @@ class SwarRoomViewModel(
 
   private suspend fun pruneStaleOccupantsAsHost(room: VoiceRoom, seats: List<RoomSeat>) {
     val estimatedServerNow = System.currentTimeMillis() + serverClockOffsetMs
-    val allPresence = rawRoomPresence.value
+    val presenceSnap = rawRoomPresenceSnapshot.value
+    val allPresence = if (presenceSnap.roomId == room.id) presenceSnap.members else emptyList()
     val stalePresence = allPresence.filter { member ->
       member.userId.isNotBlank() &&
         member.userId != currentUserId &&
@@ -2392,6 +2471,11 @@ class SwarRoomViewModel(
         pendingGiftQueue.clear()
         latestRoomRemoteEventIds.clear()
         activeRoomVisitToken++
+        _presenceReadyForVisitToken.value = -1L
+        _hasServerClockCalibration.value = false
+        _serverClockOffsetMs.value = 0L
+        hasServerClockCalibration = false
+        serverClockOffsetMs = 0L
         _roomJoinedAtMs.value = 0L
         _isRoomMinimized.value = false
         _activeRoomId.value = null
@@ -4129,10 +4213,20 @@ class SwarRoomViewModel(
       blockedUids: Set<String>,
       liveMemberUids: Set<String>,
       roomJoinedAtMs: Long,
-      sessionJoinWindowMs: Long = 5_000L,
+      sessionJoinWindowMs: Long = 1_500L,
+      pendingWriteIds: Set<String> = emptySet(),
+      localJoinedAtMs: Long = roomJoinedAtMs,
+      isInitialCacheUnverified: Boolean = false,
     ): List<RoomMessage> {
       return messages.filter { msg ->
         if (msg.senderUid in blockedUids) return@filter false
+        if (msg.id.isNotBlank() && msg.id in pendingWriteIds) {
+          val pendingCreatedMs = msg.createdAt?.toDate()?.time
+          return@filter pendingCreatedMs == null ||
+            localJoinedAtMs <= 0L ||
+            pendingCreatedMs >= localJoinedAtMs - sessionJoinWindowMs
+        }
+        if (isInitialCacheUnverified) return@filter false
         if (msg.messageType == "join") {
           if (msg.senderUid !in liveMemberUids) return@filter false
           if (roomJoinedAtMs > 0L) {
@@ -4140,6 +4234,13 @@ class SwarRoomViewModel(
             if (createdMs != null && createdMs < roomJoinedAtMs - sessionJoinWindowMs) {
               return@filter false
             }
+          }
+          return@filter true
+        }
+        if (roomJoinedAtMs > 0L) {
+          val createdMs = msg.createdAt?.toDate()?.time ?: return@filter false
+          if (createdMs < roomJoinedAtMs) {
+            return@filter false
           }
         }
         true
