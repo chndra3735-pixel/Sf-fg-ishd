@@ -667,6 +667,59 @@ class ExampleRobolectricTest {
   }
 
   @Test
+  fun `first time onboarding accepts space separated dob like 1 1 1996 and gates underage dob`() {
+    var submittedDob = ""
+    composeTestRule.setContent {
+      SwarRoomTheme {
+        com.example.ui.components.FirstTimeOnboardingScreen(
+          userId = "u_dob_manual",
+          userEmail = "dobmanual@gmail.com",
+          displayName = "अमन",
+          avatarUrl = "",
+          isSubmitting = false,
+          onSubmitOnboarding = { dobIso, _, _ ->
+            submittedDob = dobIso
+          },
+          onSignOut = {},
+          initialDobIso = "",
+          autoCaptureLocation = false,
+          initialLocationResult = com.example.data.repository.CapturedLocationResult(
+            label = "पटना, बिहार, भारत",
+            lat = 25.5941,
+            lng = 85.1376,
+            status = "captured",
+          ),
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    val expectedPolicyText =
+      "मैं प्रमाणित करता/करती हूँ कि मेरी उम्र 18+ वर्ष है और दी गई जानकारी सही है। मैं सहमत हूँ कि रूम में अभद्र भाषा, गाली-गलौज, उत्पीड़न, स्पैम या अवैध सामग्री साझा करने पर, अथवा अनुमति के बिना बातचीत/चैट रिकॉर्ड या लीक करने पर एडमिन/मॉडरेशन टीम द्वारा मेरा अकाउंट बिना पूर्व सूचना के म्यूट, सस्पेंड या ब्लॉक किया जा सकता है। मैं ऐप के नियमों और गोपनीयता नीति को स्वीकार करता/करती हूँ।"
+    composeTestRule.onNodeWithTag("onboarding_conduct_text", useUnmergedTree = true)
+      .performScrollTo()
+      .assertIsDisplayed()
+    composeTestRule.onNodeWithText(expectedPolicyText, useUnmergedTree = true)
+      .performScrollTo()
+      .assertIsDisplayed()
+    // Underage DOB (1 1 2015) keeps Accept locked
+    composeTestRule.onNodeWithTag("onboarding_dob_input").performScrollTo().performTextInput("1 1 2015")
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("onboarding_accept_button").performScrollTo().assertIsNotEnabled()
+
+    // Adult DOB entered directly as "1 1 1996" unlocks Accept and submits 1996-01-01
+    composeTestRule.onNodeWithTag("onboarding_dob_input").performScrollTo().performTextReplacement("1 1 1996")
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("onboarding_dob_value", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("onboarding_accept_button").performScrollTo().assertIsEnabled().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("onboarding_submit_button").performScrollTo().assertIsEnabled().performClick()
+    composeTestRule.waitForIdle()
+
+    assertEquals("1996-01-01", submittedDob)
+  }
+
+  @Test
   fun `admin user audit dialog searches by ID filters by date displays chats DPs and toggles block`() {
     val todayKey = AuditDateLocationHelper.dateKeyFromMillis()
     val numA = SwarUserIdentity.numericIdForUid("u_alpha")

@@ -69,14 +69,17 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.R
 import com.example.data.model.SwarUserIdentity
 import com.example.data.repository.AuditDateLocationHelper
 import com.example.data.repository.CapturedLocationResult
@@ -107,6 +110,11 @@ fun FirstTimeOnboardingScreen(
   val numericId = remember(userId) { SwarUserIdentity.numericIdForUid(userId) }
 
   var selectedDobIso by remember(initialDobIso) { mutableStateOf(initialDobIso) }
+  var dobInputText by remember(initialDobIso) {
+    mutableStateOf(
+      if (initialDobIso.isNotBlank()) AuditDateLocationHelper.formatDobSpaceDisplay(initialDobIso) else ""
+    )
+  }
   val initialAge = remember(initialDobIso) {
     AuditDateLocationHelper.calculateAgeYears(initialDobIso).takeIf { it > 0 }?.toString().orEmpty()
   }
@@ -470,13 +478,64 @@ fun FirstTimeOnboardingScreen(
                 )
               } else {
                 Text(
-                  text = "कम से कम 18 वर्ष उम्र लिखें या नीचे कैलेंडर से जन्मतिथि चुनें",
+                  text = "सीधे जन्मतिथि लिखें (जैसे 1 1 1996), उम्र डालें या कैलेंडर से चुनें",
                   style = MaterialTheme.typography.bodySmall,
                   color = Color(0xFF5F667A),
                 )
               }
             }
           }
+
+          val parsedManualDob = remember(dobInputText) {
+            AuditDateLocationHelper.parseFlexibleDobToIso(dobInputText)
+          }
+          val isDobFormatIncompleteOrInvalid =
+            dobInputText.isNotBlank() && parsedManualDob == null && dobInputText.count { it.isDigit() } >= 6
+
+          OutlinedTextField(
+            value = dobInputText,
+            onValueChange = { raw ->
+              val cleaned = raw.filter { it.isDigit() || it == ' ' || it == '/' || it == '-' || it == '.' }.take(16)
+              dobInputText = cleaned
+              val parsedDob = AuditDateLocationHelper.parseFlexibleDobToIso(cleaned)
+              if (parsedDob != null) {
+                selectedDobIso = parsedDob
+                val computedAge = AuditDateLocationHelper.calculateAgeYears(parsedDob)
+                ageInputText = if (computedAge > 0) computedAge.toString() else ""
+              } else {
+                selectedDobIso = ""
+                if (cleaned.isBlank()) {
+                  ageInputText = ""
+                }
+              }
+            },
+            label = { Text("जन्मतिथि लिखें (जैसे: 1 1 1996)") },
+            placeholder = { Text("दिन महीना साल — जैसे 1 1 1996") },
+            supportingText = {
+              Text(
+                text = if (isDobFormatIncompleteOrInvalid) {
+                  "सही जन्मतिथि लिखें, जैसे: 1 1 1996 या 1-1-1996"
+                } else {
+                  "उदाहरण: 1 1 1996 (स्पेस, / या - से भी डाल सकते हैं)"
+                },
+                style = MaterialTheme.typography.labelSmall,
+              )
+            },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            isError = isDobFormatIncompleteOrInvalid,
+            colors = OutlinedTextFieldDefaults.colors(
+              focusedTextColor = Color(0xFF171A23),
+              unfocusedTextColor = Color(0xFF171A23),
+              focusedBorderColor = SwarStageIndigo,
+              unfocusedBorderColor = Color(0xFFCDD3E2),
+              focusedLabelColor = SwarStageIndigo,
+              unfocusedLabelColor = Color(0xFF5F667A),
+            ),
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("onboarding_dob_input"),
+          )
 
           OutlinedTextField(
             value = ageInputText,
@@ -485,16 +544,23 @@ fun FirstTimeOnboardingScreen(
               ageInputText = digits
               val parsedAge = digits.toIntOrNull()
               if (parsedAge != null && parsedAge in 18..120) {
-                if (selectedDobIso.isBlank() ||
-                  AuditDateLocationHelper.calculateAgeYears(selectedDobIso) != parsedAge
+                val nextDob = if (selectedDobIso.isNotBlank() &&
+                  AuditDateLocationHelper.calculateAgeYears(selectedDobIso) == parsedAge
                 ) {
-                  selectedDobIso = AuditDateLocationHelper.dobIsoFromAgeYears(parsedAge)
+                  selectedDobIso
+                } else {
+                  AuditDateLocationHelper.dobIsoFromAgeYears(parsedAge)
                 }
+                selectedDobIso = nextDob
+                dobInputText = AuditDateLocationHelper.formatDobSpaceDisplay(nextDob)
               } else if (digits.isBlank() || (parsedAge != null && parsedAge !in 18..120)) {
                 selectedDobIso = ""
+                if (digits.isBlank()) {
+                  dobInputText = ""
+                }
               }
             },
-            label = { Text("उम्र डालें (18+ वर्ष, जैसे 25)") },
+            label = { Text("या सीधे उम्र डालें (18+ वर्ष, जैसे 25)") },
             placeholder = { Text("न्यूनतम 18 वर्ष (18+)") },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -557,10 +623,11 @@ fun FirstTimeOnboardingScreen(
           .testTag("onboarding_conduct_row"),
       ) {
         Column(
-          modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
+          modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
           verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
           Row(
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
@@ -574,20 +641,23 @@ fun FirstTimeOnboardingScreen(
               ),
               modifier = Modifier.testTag("onboarding_conduct_checkbox"),
             )
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-              Text(
-                text = "3. रूम नियम व प्रवेश अनुमति (18+ होने पर Accept करें)",
-                style = MaterialTheme.typography.titleSmall,
-                color = Color(0xFF171A23),
-                fontWeight = FontWeight.Bold,
-              )
-              Text(
-                text = "मैं प्रमाणित करता/करती हूँ कि मेरी उम्र 18+ वर्ष है और रूम में किसी भी प्रकार की अभद्र भाषा, गाली-गलौज या दुर्व्यवहार करने पर एडमिन द्वारा मेरा अकाउंट ब्लॉक कर दिया जाएगा।",
-                style = MaterialTheme.typography.bodySmall,
-                color = Color(0xFF424A5E),
-              )
-            }
+            Text(
+              text = "3. रूम नियम व प्रवेश अनुमति (18+ होने पर Accept करें)",
+              style = MaterialTheme.typography.titleSmall,
+              color = Color(0xFF171A23),
+              fontWeight = FontWeight.Bold,
+              modifier = Modifier.weight(1f),
+            )
           }
+          Text(
+            text = stringResource(id = R.string.onboarding_conduct_policy_text),
+            style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
+            color = Color(0xFF424A5E),
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 4.dp)
+              .testTag("onboarding_conduct_text"),
+          )
           if (!isDobAndAgeValid) {
             Text(
               text = "पहले ऊपर 18+ उम्र और जन्मतिथि दर्ज करें, तभी Accept बटन काम करेगा।",
@@ -682,7 +752,11 @@ fun FirstTimeOnboardingScreen(
 
   if (showDatePicker) {
     val todayMs = remember { System.currentTimeMillis() }
+    val initialPickerMillis = remember(selectedDobIso) {
+      AuditDateLocationHelper.dobIsoToUtcMillis(selectedDobIso)
+    }
     val datePickerState = rememberDatePickerState(
+      initialSelectedDateMillis = initialPickerMillis,
       selectableDates = object : SelectableDates {
         override fun isSelectableDate(utcTimeMillis: Long): Boolean {
           return utcTimeMillis <= todayMs
@@ -697,6 +771,7 @@ fun FirstTimeOnboardingScreen(
             datePickerState.selectedDateMillis?.let { millis ->
               val pickedDob = AuditDateLocationHelper.dobIsoFromMillis(millis)
               selectedDobIso = pickedDob
+              dobInputText = AuditDateLocationHelper.formatDobSpaceDisplay(pickedDob)
               val computed = AuditDateLocationHelper.calculateAgeYears(pickedDob)
               ageInputText = if (computed > 0) computed.toString() else ""
             }

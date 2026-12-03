@@ -578,6 +578,28 @@ class ExampleUnitTest {
   }
 
   @Test
+  fun auditDateLocationHelper_parsesSpaceSlashDashAndCompactDobInputs() {
+    val refCal = Calendar.getInstance().apply {
+      clear()
+      set(2026, Calendar.DECEMBER, 2, 12, 0, 0)
+    }
+    val nowMs = refCal.timeInMillis
+
+    assertEquals("1996-01-01", AuditDateLocationHelper.parseFlexibleDobToIso("1 1 1996", nowMs))
+    assertEquals("1996-01-01", AuditDateLocationHelper.parseFlexibleDobToIso("01/01/1996", nowMs))
+    assertEquals("1996-01-01", AuditDateLocationHelper.parseFlexibleDobToIso("1-1-1996", nowMs))
+    assertEquals("1996-01-01", AuditDateLocationHelper.parseFlexibleDobToIso("1.1.1996", nowMs))
+    assertEquals("1996-01-01", AuditDateLocationHelper.parseFlexibleDobToIso("01011996", nowMs))
+    assertEquals("1 1 1996", AuditDateLocationHelper.formatDobSpaceDisplay("1996-01-01"))
+
+    // Reject impossible calendar dates, incomplete years, and future dates
+    assertNull(AuditDateLocationHelper.parseFlexibleDobToIso("31 2 1996", nowMs))
+    assertNull(AuditDateLocationHelper.parseFlexibleDobToIso("1 13 1996", nowMs))
+    assertNull(AuditDateLocationHelper.parseFlexibleDobToIso("1 1 96", nowMs))
+    assertNull(AuditDateLocationHelper.parseFlexibleDobToIso("1 1 2030", nowMs))
+  }
+
+  @Test
   fun cpPairId_isDeterministicRegardlessOfUidOrder() {
     val ab = SwarUserIdentity.cpPairId("uid_alpha", "uid_zeta")
     val ba = SwarUserIdentity.cpPairId("uid_zeta", "uid_alpha")

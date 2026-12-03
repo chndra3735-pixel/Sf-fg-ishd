@@ -98,6 +98,76 @@ object AuditDateLocationHelper {
     return "$day/$month/$year"
   }
 
+  fun formatDobSpaceDisplay(dobIso: String): String {
+    val match = DOB_REGEX.matchEntire(dobIso.trim()) ?: return dobIso.trim()
+    val year = match.groupValues[1].toIntOrNull() ?: return dobIso.trim()
+    val month = match.groupValues[2].toIntOrNull() ?: return dobIso.trim()
+    val day = match.groupValues[3].toIntOrNull() ?: return dobIso.trim()
+    return "$day $month $year"
+  }
+
+  fun parseFlexibleDobToIso(
+    rawInput: String,
+    nowMs: Long = System.currentTimeMillis(),
+  ): String? {
+    val trimmed = rawInput.trim()
+    if (trimmed.isBlank()) return null
+
+    val parts = trimmed.split(Regex("""[\s/.\-]+""")).filter { it.isNotBlank() }
+    val (day, month, year) = when (parts.size) {
+      3 -> {
+        val p0 = parts[0].toIntOrNull() ?: return null
+        val p1 = parts[1].toIntOrNull() ?: return null
+        val p2 = parts[2].toIntOrNull() ?: return null
+        if (parts[0].length == 4 && parts[2].length <= 2) {
+          Triple(p2, p1, p0)
+        } else {
+          if (parts[2].length != 4) return null
+          Triple(p0, p1, p2)
+        }
+      }
+      1 -> {
+        val digits = parts[0]
+        if (digits.length != 8 || !digits.all { it.isDigit() }) return null
+        val d = digits.substring(0, 2).toIntOrNull() ?: return null
+        val m = digits.substring(2, 4).toIntOrNull() ?: return null
+        val y = digits.substring(4, 8).toIntOrNull() ?: return null
+        Triple(d, m, y)
+      }
+      else -> return null
+    }
+
+    if (year !in 1900..2100 || month !in 1..12 || day !in 1..31) return null
+
+    val birthCal = Calendar.getInstance().apply {
+      isLenient = false
+      clear()
+      set(Calendar.YEAR, year)
+      set(Calendar.MONTH, month - 1)
+      set(Calendar.DAY_OF_MONTH, day)
+    }
+    val birthTime = runCatching { birthCal.timeInMillis }.getOrNull() ?: return null
+    if (birthTime > nowMs) return null
+
+    return String.format(Locale.US, "%04d-%02d-%02d", year, month, day)
+  }
+
+  fun dobIsoToUtcMillis(dobIso: String): Long? {
+    val match = DOB_REGEX.matchEntire(dobIso.trim()) ?: return null
+    val year = match.groupValues[1].toIntOrNull() ?: return null
+    val month = match.groupValues[2].toIntOrNull() ?: return null
+    val day = match.groupValues[3].toIntOrNull() ?: return null
+    if (month !in 1..12 || day !in 1..31) return null
+    val utcCal = Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+      isLenient = false
+      clear()
+      set(Calendar.YEAR, year)
+      set(Calendar.MONTH, month - 1)
+      set(Calendar.DAY_OF_MONTH, day)
+    }
+    return runCatching { utcCal.timeInMillis }.getOrNull()
+  }
+
   fun dobIsoFromMillis(utcPickerMillis: Long): String {
     val utcCal = Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
       timeInMillis = utcPickerMillis

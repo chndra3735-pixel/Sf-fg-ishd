@@ -14,4 +14,5 @@
     <string name="create_room_title">नया वॉइस रूम बनाएं</string>
     <string name="supabase_not_configured">मीडिया अपलोड (DP/वीडियो) के लिए AI Studio या GitHub Secrets में SUPABASE_URL और SUPABASE_ANON_KEY सेट करें।</string>
     <string name="mic_permission_needed">लाइव वॉइस बातचीत के लिए माइक्रोफ़ोन अनुमति आवश्यक है।</string>
+    <string name="onboarding_conduct_policy_text">मैं प्रमाणित करता/करती हूँ कि मेरी उम्र 18+ वर्ष है और दी गई जानकारी सही है। मैं सहमत हूँ कि रूम में अभद्र भाषा, गाली-गलौज, उत्पीड़न, स्पैम या अवैध सामग्री साझा करने पर, अथवा अनुमति के बिना बातचीत/चैट रिकॉर्ड या लीक करने पर एडमिन/मॉडरेशन टीम द्वारा मेरा अकाउंट बिना पूर्व सूचना के म्यूट, सस्पेंड या ब्लॉक किया जा सकता है। मैं ऐप के नियमों और गोपनीयता नीति को स्वीकार करता/करती हूँ।</string>
 </resources>
