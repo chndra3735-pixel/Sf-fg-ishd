@@ -89,6 +89,9 @@ fun ProfileBackpackDialog(
   isEntryVideoMuted: Boolean,
   onToggleEntryVideoMuted: () -> Unit,
   onOpenLevelCards: () -> Unit = {},
+  awardedRocketFrames: Map<String, String> = emptyMap(),
+  equippedRocketFrameLevel: Long = 0L,
+  onEquipRocketFrame: (Long) -> Unit = {},
   onDismiss: () -> Unit,
 ) {
   val unlockedTiers = remember(levelInfo.level) {
@@ -98,6 +101,12 @@ fun ProfileBackpackDialog(
   // Bag strictly displays ONLY unlocked cosmetics (never locked items and never level numbers/status)
   val unlockedFrameTiers = remember(unlockedTiers, levelConfigs) {
     unlockedTiers.filter { levelConfigs[it.badgeLevel]?.avatarFrameUrl?.isNotBlank() == true }.asReversed()
+  }
+  val unlockedRocketFrameEntries = remember(awardedRocketFrames) {
+    (5 downTo 1).mapNotNull { lvl ->
+      val url = awardedRocketFrames[lvl.toString()]?.trim().orEmpty()
+      if (url.isNotBlank()) lvl to url else null
+    }
   }
   val unlockedEntryTiers = remember(unlockedTiers, levelConfigs) {
     unlockedTiers.filter { levelConfigs[it.badgeLevel]?.entryVideoUrl?.isNotBlank() == true }.asReversed()
@@ -109,10 +118,19 @@ fun ProfileBackpackDialog(
     unlockedTiers.filter { levelConfigs[it.badgeLevel]?.profileBadgeUrl?.isNotBlank() == true }.asReversed()
   }
 
-  val totalUnlockedCount = unlockedFrameTiers.size + unlockedEntryTiers.size + unlockedTypingTiers.size + unlockedBadgeTiers.size
+  val totalUnlockedCount = unlockedFrameTiers.size +
+    unlockedRocketFrameEntries.size +
+    unlockedEntryTiers.size +
+    unlockedTypingTiers.size +
+    unlockedBadgeTiers.size
 
-  val activeFrameUrl = remember(levelInfo.level, levelConfigs, equippedFrameLevel) {
-    SwarUserIdentity.resolvedFrameUrl(levelInfo.level, levelConfigs, equippedFrameLevel)
+  val activeRocketFrameUrl = remember(awardedRocketFrames, equippedRocketFrameLevel) {
+    SwarUserIdentity.resolvedRocketFrameUrl(awardedRocketFrames, equippedRocketFrameLevel)
+  }
+  val activeFrameUrl = remember(levelInfo.level, levelConfigs, equippedFrameLevel, activeRocketFrameUrl) {
+    activeRocketFrameUrl.ifBlank {
+      SwarUserIdentity.resolvedFrameUrl(levelInfo.level, levelConfigs, equippedFrameLevel)
+    }
   }
   val activeTypingUrl = remember(levelInfo.level, levelConfigs, equippedTypingLevel) {
     SwarUserIdentity.resolvedTypingBannerUrl(levelInfo.level, levelConfigs, equippedTypingLevel)
@@ -248,9 +266,11 @@ fun ProfileBackpackDialog(
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis,
                 )
+                val hasActiveFrame = activeFrameUrl.isNotBlank() &&
+                  (activeRocketFrameUrl.isNotBlank() || equippedFrameLevel != 0L)
                 Text(
                   text = buildString {
-                    append(if (equippedFrameLevel == 0L || activeFrameUrl.isBlank()) "फ्रेम: सादा" else "फ्रेम: सक्रिय ✓")
+                    append(if (!hasActiveFrame) "फ्रेम: सादा" else "फ्रेम: सक्रिय ✓")
                     append("  •  ")
                     append(if (equippedEntryVideoLevel == 0L || activeEntryMatch == null) "एंट्री: सादा" else "एंट्री: सक्रिय ✓")
                     append("  •  ")
@@ -282,6 +302,7 @@ fun ProfileBackpackDialog(
                   previewEntryTierLevel = null
                   showVideoStage = false
                   onEquipCosmetic(0L, 0L, 0L)
+                  if (equippedRocketFrameLevel > 0L) onEquipRocketFrame(0L)
                 },
                 shape = RoundedCornerShape(10.dp),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
@@ -358,7 +379,7 @@ fun ProfileBackpackDialog(
           horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
           BagCategoryTabPill(
-            title = "👑 फ्रेम (${unlockedFrameTiers.size})",
+            title = "👑 फ्रेम (${unlockedFrameTiers.size + unlockedRocketFrameEntries.size})",
             selected = selectedBagTab == 0,
             accentColor = SwarGold,
             onClick = { selectedBagTab = 0 },
@@ -411,16 +432,22 @@ fun ProfileBackpackDialog(
               item(key = "frame_quick_mode", span = { GridItemSpan(3) }) {
                 BagQuickModeRow(
                   plainLabel = "सादा (कोई फ्रेम नहीं)",
-                  isPlainSelected = equippedFrameLevel == 0L,
-                  onPlainClick = { onEquipCosmetic(0L, null, null) },
+                  isPlainSelected = equippedFrameLevel == 0L && equippedRocketFrameLevel == 0L,
+                  onPlainClick = {
+                    if (equippedRocketFrameLevel > 0L) onEquipRocketFrame(0L)
+                    onEquipCosmetic(0L, null, null)
+                  },
                   plainTag = "bag_frame_plain_btn",
                   autoLabel = "ऑटो (सर्वोच्च)",
-                  isAutoSelected = equippedFrameLevel < 0L,
-                  onAutoClick = { onEquipCosmetic(-1L, null, null) },
+                  isAutoSelected = equippedFrameLevel < 0L && equippedRocketFrameLevel == 0L,
+                  onAutoClick = {
+                    if (equippedRocketFrameLevel > 0L) onEquipRocketFrame(0L)
+                    onEquipCosmetic(-1L, null, null)
+                  },
                   autoTag = "bag_frame_auto_btn",
                 )
               }
-              if (unlockedFrameTiers.isEmpty()) {
+              if (unlockedFrameTiers.isEmpty() && unlockedRocketFrameEntries.isEmpty()) {
                 item(key = "frame_empty", span = { GridItemSpan(3) }) {
                   BagEmptyCategoryCard(
                     icon = Icons.Filled.Style,
@@ -429,10 +456,28 @@ fun ProfileBackpackDialog(
                   )
                 }
               } else {
+                if (unlockedRocketFrameEntries.isNotEmpty()) {
+                  item(key = "rocket_frames_hdr", span = { GridItemSpan(3) }) {
+                    BagSectionLabel("🚀 रॉकेट विजेता फ्रेम (${unlockedRocketFrameEntries.size})")
+                  }
+                  items(unlockedRocketFrameEntries, key = { "rocket_frame_${it.first}" }) { (rocketLvl, frameUrl) ->
+                    val isWorn = equippedRocketFrameLevel == rocketLvl.toLong()
+                    BagRocketFrameGridTile(
+                      rocketLevel = rocketLvl,
+                      frameUrl = frameUrl,
+                      sampleAvatarUrl = sampleAvatarUrl,
+                      sampleDisplayName = sampleDisplayName,
+                      isExplicitlyWorn = isWorn,
+                      onWearOrRemove = {
+                        if (isWorn) onEquipRocketFrame(0L) else onEquipRocketFrame(rocketLvl.toLong())
+                      },
+                    )
+                  }
+                }
                 items(unlockedFrameTiers, key = { "frame_${it.badgeLevel}" }) { tier ->
                   val frameUrl = levelConfigs[tier.badgeLevel]?.avatarFrameUrl.orEmpty()
-                  val isExplicitlyWorn = equippedFrameLevel == tier.badgeLevel.toLong()
-                  val isCurrentlyActive = activeFrameUrl == frameUrl && equippedFrameLevel != 0L
+                  val isExplicitlyWorn = activeRocketFrameUrl.isBlank() && equippedFrameLevel == tier.badgeLevel.toLong()
+                  val isCurrentlyActive = activeRocketFrameUrl.isBlank() && activeFrameUrl == frameUrl && equippedFrameLevel != 0L
                   BagFrameGridTile(
                     tier = tier,
                     frameUrl = frameUrl,
@@ -574,14 +619,32 @@ fun ProfileBackpackDialog(
                   )
                 }
               } else {
+                if (unlockedRocketFrameEntries.isNotEmpty()) {
+                  item(key = "all_rocket_frames_hdr", span = { GridItemSpan(3) }) {
+                    BagSectionLabel("🚀 रॉकेट विजेता फ्रेम (${unlockedRocketFrameEntries.size})")
+                  }
+                  items(unlockedRocketFrameEntries, key = { "all_rocket_frame_${it.first}" }) { (rocketLvl, frameUrl) ->
+                    val isWorn = equippedRocketFrameLevel == rocketLvl.toLong()
+                    BagRocketFrameGridTile(
+                      rocketLevel = rocketLvl,
+                      frameUrl = frameUrl,
+                      sampleAvatarUrl = sampleAvatarUrl,
+                      sampleDisplayName = sampleDisplayName,
+                      isExplicitlyWorn = isWorn,
+                      onWearOrRemove = {
+                        if (isWorn) onEquipRocketFrame(0L) else onEquipRocketFrame(rocketLvl.toLong())
+                      },
+                    )
+                  }
+                }
                 if (unlockedFrameTiers.isNotEmpty()) {
                   item(key = "all_frames_hdr", span = { GridItemSpan(3) }) {
                     BagSectionLabel("👑 एनीमेशन फ्रेम (${unlockedFrameTiers.size})")
                   }
                   items(unlockedFrameTiers, key = { "all_frame_${it.badgeLevel}" }) { tier ->
                     val frameUrl = levelConfigs[tier.badgeLevel]?.avatarFrameUrl.orEmpty()
-                    val isExplicitlyWorn = equippedFrameLevel == tier.badgeLevel.toLong()
-                    val isCurrentlyActive = activeFrameUrl == frameUrl && equippedFrameLevel != 0L
+                    val isExplicitlyWorn = activeRocketFrameUrl.isBlank() && equippedFrameLevel == tier.badgeLevel.toLong()
+                    val isCurrentlyActive = activeRocketFrameUrl.isBlank() && activeFrameUrl == frameUrl && equippedFrameLevel != 0L
                     BagFrameGridTile(
                       tier = tier,
                       frameUrl = frameUrl,
@@ -859,6 +922,92 @@ private fun BagFrameGridTile(
           .fillMaxWidth()
           .height(36.dp)
           .testTag("bag_wear_frame_${tier.badgeLevel}"),
+      ) {
+        if (isExplicitlyWorn) {
+          Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(13.dp))
+          Spacer(modifier = Modifier.width(3.dp))
+          Text("पहना ✓", fontWeight = FontWeight.ExtraBold, fontSize = 11.sp, maxLines = 1)
+        } else {
+          Text("पहनें", fontWeight = FontWeight.ExtraBold, fontSize = 11.sp, maxLines = 1)
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun BagRocketFrameGridTile(
+  rocketLevel: Int,
+  frameUrl: String,
+  sampleAvatarUrl: String,
+  sampleDisplayName: String,
+  isExplicitlyWorn: Boolean,
+  onWearOrRemove: () -> Unit,
+) {
+  val spec = remember(rocketLevel) { SwarUserIdentity.rocketTierSpec(rocketLevel) }
+  Surface(
+    onClick = onWearOrRemove,
+    shape = RoundedCornerShape(16.dp),
+    color = Color(0xFF1D173A),
+    modifier = Modifier
+      .fillMaxWidth()
+      .border(
+        width = if (isExplicitlyWorn) 1.6.dp else 1.dp,
+        color = if (isExplicitlyWorn) SwarMint else spec.primaryColor.copy(alpha = 0.65f),
+        shape = RoundedCornerShape(16.dp),
+      )
+      .testTag("bag_rocket_frame_card_$rocketLevel"),
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 6.dp, vertical = 10.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      Box(
+        modifier = Modifier.size(84.dp),
+        contentAlignment = Alignment.Center,
+      ) {
+        UserAvatar(
+          url = sampleAvatarUrl,
+          name = sampleDisplayName,
+          size = 52.dp,
+          borderColor = spec.primaryColor,
+          borderWidth = 1.5.dp,
+        )
+        if (frameUrl.isNotBlank()) {
+          AsyncImage(
+            model = frameUrl,
+            contentDescription = "रॉकेट ${spec.titleHindi} फ्रेम",
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Fit,
+          )
+        }
+      }
+
+      Text(
+        text = "🚀 ${spec.titleHindi}",
+        style = MaterialTheme.typography.labelSmall,
+        color = Color.White,
+        fontWeight = FontWeight.Bold,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        textAlign = TextAlign.Center,
+      )
+
+      Button(
+        onClick = onWearOrRemove,
+        colors = ButtonDefaults.buttonColors(
+          containerColor = if (isExplicitlyWorn) SwarMint.copy(alpha = 0.22f) else SwarGold,
+          contentColor = if (isExplicitlyWorn) SwarMint else Color(0xFF2B1800),
+        ),
+        shape = RoundedCornerShape(10.dp),
+        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+        modifier = Modifier
+          .fillMaxWidth()
+          .height(36.dp)
+          .testTag("bag_wear_rocket_frame_$rocketLevel"),
       ) {
         if (isExplicitlyWorn) {
           Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(13.dp))

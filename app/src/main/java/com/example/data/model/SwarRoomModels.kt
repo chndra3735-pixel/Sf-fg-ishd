@@ -25,6 +25,8 @@ data class UserProfile(
   val equippedCpTypingLevel: Long = -1L,
   val equippedCpEntryVideoLevel: Long = -1L,
   val equippedCpCollisionLevel: Long = -1L,
+  val awardedRocketFrames: Map<String, String> = emptyMap(),
+  val equippedRocketFrameLevel: Long = 0L,
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,
 )
@@ -425,7 +427,18 @@ data class RocketLaunchEvent(
   val winnerRewardCoins: Map<String, Long> = emptyMap(),
   val winnerRewardHp: Map<String, Long> = emptyMap(),
   val claimedUids: List<String> = emptyList(),
+  val rewardFrameUrl: String = "",
   @ServerTimestamp val createdAt: Timestamp? = null,
+)
+
+@androidx.annotation.Keep
+@IgnoreExtraProperties
+data class RocketTierConfig(
+  @DocumentId val id: String = "",
+  val rocketLevel: Long = 1L,
+  val avatarFrameUrl: String = "",
+  val updatedByUid: String = "",
+  @ServerTimestamp val updatedAt: Timestamp? = null,
 )
 
 object SwarCatalogDefaults {

@@ -926,4 +926,111 @@ class ExampleUnitTest {
     assertEquals(10L, cpAlias.cpXpDelta)
     assertEquals(10L, cpAlias.senderIdHpDelta)
   }
+
+  @Test
+  fun podiumShareForRank_returnsExactTop3SharesForAllFiveRocketTiers() {
+    // LV.1 -> Total 2,000 HP & 28,000 coins -> TOP1: 668 HP / 9,334; TOP2&3: 666 HP / 9,333
+    val lv1Top1 = SwarUserIdentity.podiumShareForRank(1, 1)
+    val lv1Top2 = SwarUserIdentity.podiumShareForRank(1, 2)
+    val lv1Top3 = SwarUserIdentity.podiumShareForRank(1, 3)
+    assertEquals(668L, lv1Top1.rewardHp)
+    assertEquals(9_334L, lv1Top1.rewardCoins)
+    assertEquals(666L, lv1Top2.rewardHp)
+    assertEquals(9_333L, lv1Top2.rewardCoins)
+    assertEquals(2_000L, lv1Top1.rewardHp + lv1Top2.rewardHp + lv1Top3.rewardHp)
+    assertEquals(28_000L, lv1Top1.rewardCoins + lv1Top2.rewardCoins + lv1Top3.rewardCoins)
+
+    // LV.2 -> 6,000 HP & 52,500 coins -> 2,000 HP & 17,500 coins each
+    val lv2Top1 = SwarUserIdentity.podiumShareForRank(2, 1)
+    assertEquals(2_000L, lv2Top1.rewardHp)
+    assertEquals(17_500L, lv2Top1.rewardCoins)
+
+    // LV.3 -> 9,000 HP & 175,000 coins -> 3,000 HP each; TOP1: 58,334; TOP2/3: 58,333
+    val lv3Top1 = SwarUserIdentity.podiumShareForRank(3, 1)
+    val lv3Top2 = SwarUserIdentity.podiumShareForRank(3, 2)
+    assertEquals(3_000L, lv3Top1.rewardHp)
+    assertEquals(58_334L, lv3Top1.rewardCoins)
+    assertEquals(58_333L, lv3Top2.rewardCoins)
+
+    // LV.4 -> 15,000 HP & 700,000 coins -> 5,000 HP each; TOP1: 233,334; TOP2/3: 233,333
+    val lv4Top1 = SwarUserIdentity.podiumShareForRank(4, 1)
+    val lv4Top3 = SwarUserIdentity.podiumShareForRank(4, 3)
+    assertEquals(5_000L, lv4Top1.rewardHp)
+    assertEquals(233_334L, lv4Top1.rewardCoins)
+    assertEquals(233_333L, lv4Top3.rewardCoins)
+
+    // LV.5 -> 24,000 HP & 2,450,000 coins -> 8,000 HP each; TOP1: 816,668; TOP2/3: 816,666
+    val lv5Top1 = SwarUserIdentity.podiumShareForRank(5, 1)
+    val lv5Top2 = SwarUserIdentity.podiumShareForRank(5, 2)
+    assertEquals(8_000L, lv5Top1.rewardHp)
+    assertEquals(816_668L, lv5Top1.rewardCoins)
+    assertEquals(816_666L, lv5Top2.rewardCoins)
+  }
+
+  @Test
+  fun resolvedRocketFrameAndCombinedFrame_prioritizeEquippedRocketFrameAndClearPlain() {
+    val levelConfigs = mapOf(
+      20 to com.example.data.model.LevelTierConfig(
+        badgeLevel = 20,
+        avatarFrameUrl = "https://cdn.example.com/regular_lv20.png",
+      )
+    )
+    val cpConfigs = mapOf(
+      2 to com.example.data.model.CpLevelTierConfig(
+        cpLevel = 2,
+        avatarFrameUrl = "https://cdn.example.com/cp_lv2.png",
+      )
+    )
+    val rocketFrames = mapOf(
+      "2" to "https://cdn.example.com/rocket_lv2.png",
+      "5" to "https://cdn.example.com/rocket_lv5.png",
+    )
+
+    assertEquals("", SwarUserIdentity.resolvedRocketFrameUrl(rocketFrames, 0L))
+    assertEquals("", SwarUserIdentity.resolvedRocketFrameUrl(rocketFrames, 3L))
+    assertEquals("https://cdn.example.com/rocket_lv5.png", SwarUserIdentity.resolvedRocketFrameUrl(rocketFrames, 5L))
+
+    // Equipped rocket frame overrides regular/CP frames even when regular frame is set
+    assertEquals(
+      "https://cdn.example.com/rocket_lv2.png",
+      SwarUserIdentity.resolvedCombinedFrameUrl(
+        baseLevel = 20,
+        levelConfigs = levelConfigs,
+        equippedFrameLevel = 20L,
+        cpLevel = 2,
+        cpLevelConfigs = cpConfigs,
+        equippedCpFrameLevel = 2L,
+        awardedRocketFrames = rocketFrames,
+        equippedRocketFrameLevel = 2L,
+      ),
+    )
+
+    // Clearing rocket frame to 0L cleanly falls back to regular/CP/plain
+    assertEquals(
+      "https://cdn.example.com/regular_lv20.png",
+      SwarUserIdentity.resolvedCombinedFrameUrl(
+        baseLevel = 20,
+        levelConfigs = levelConfigs,
+        equippedFrameLevel = 20L,
+        cpLevel = 2,
+        cpLevelConfigs = cpConfigs,
+        equippedCpFrameLevel = -1L,
+        awardedRocketFrames = rocketFrames,
+        equippedRocketFrameLevel = 0L,
+      ),
+    )
+    assertEquals(
+      "",
+      SwarUserIdentity.resolvedCombinedFrameUrl(
+        baseLevel = 20,
+        levelConfigs = levelConfigs,
+        equippedFrameLevel = 0L,
+        cpLevel = 2,
+        cpLevelConfigs = cpConfigs,
+        equippedCpFrameLevel = 0L,
+        awardedRocketFrames = rocketFrames,
+        equippedRocketFrameLevel = 0L,
+      ),
+    )
+  }
 }

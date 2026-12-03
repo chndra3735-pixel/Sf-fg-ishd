@@ -103,6 +103,12 @@ data class RocketContributorUi(
   val projectedRewardHp: Long,
 )
 
+data class RocketPodiumTierShare(
+  val rank: Int,
+  val rewardHp: Long,
+  val rewardCoins: Long,
+)
+
 data class GiftProgressionDelta(
   val cpXpDelta: Long,
   val senderIdHpDelta: Long,
@@ -521,6 +527,25 @@ object SwarUserIdentity {
     return if (safeLevel >= 5) 1 else safeLevel + 1
   }
 
+  /**
+   * Standard 3-partner Top-3 split per rank (1..3) for a given Rocket Tier (LV.1..LV.5).
+   * Rank #1 receives any indivisible remainder (+1/+2), matching computeRocketTop3Distribution.
+   */
+  fun podiumShareForRank(rocketLevel: Int, rank: Int): RocketPodiumTierShare {
+    val spec = rocketTierSpec(rocketLevel)
+    val safeRank = rank.coerceIn(1, 3)
+    val partnerCount = 3L
+    val baseCoins = spec.rewardCoins / partnerCount
+    val remCoins = spec.rewardCoins % partnerCount
+    val baseHp = spec.rewardHp / partnerCount
+    val remHp = spec.rewardHp % partnerCount
+    return RocketPodiumTierShare(
+      rank = safeRank,
+      rewardHp = baseHp + if (safeRank == 1) remHp else 0L,
+      rewardCoins = baseCoins + if (safeRank == 1) remCoins else 0L,
+    )
+  }
+
   fun computeRocketTop3Distribution(
     contributors: Map<String, Long>,
     names: Map<String, String>,
@@ -692,6 +717,60 @@ object SwarUserIdentity {
   ): String {
     val lvl = levelForProfile(profile).level
     return resolvedFrameUrl(lvl, configs, profile?.equippedFrameLevel ?: -1L)
+  }
+
+  fun resolvedRocketFrameUrl(
+    awardedRocketFrames: Map<String, String>,
+    equippedRocketFrameLevel: Long,
+  ): String {
+    if (equippedRocketFrameLevel !in 1L..5L) return ""
+    return awardedRocketFrames[equippedRocketFrameLevel.toString()]?.trim().orEmpty()
+  }
+
+  fun resolvedRocketFrameUrl(profile: UserProfile?): String {
+    if (profile == null) return ""
+    return resolvedRocketFrameUrl(profile.awardedRocketFrames, profile.equippedRocketFrameLevel)
+  }
+
+  fun resolvedCombinedFrameUrl(
+    baseLevel: Int,
+    levelConfigs: Map<Int, LevelTierConfig>,
+    equippedFrameLevel: Long,
+    cpLevel: Int = 0,
+    cpLevelConfigs: Map<Int, CpLevelTierConfig> = emptyMap(),
+    equippedCpFrameLevel: Long = -1L,
+    awardedRocketFrames: Map<String, String> = emptyMap(),
+    equippedRocketFrameLevel: Long = 0L,
+  ): String {
+    val rocketFrame = resolvedRocketFrameUrl(awardedRocketFrames, equippedRocketFrameLevel)
+    if (rocketFrame.isNotBlank()) return rocketFrame
+    val cpExplicit = if (cpLevel > 0 && equippedCpFrameLevel > 0L) {
+      resolvedCpFrameUrl(cpLevel, cpLevelConfigs, equippedCpFrameLevel)
+    } else ""
+    val regular = resolvedFrameUrl(baseLevel, levelConfigs, equippedFrameLevel)
+    val cpAuto = if (cpLevel > 0 && equippedFrameLevel != 0L && equippedCpFrameLevel != 0L) {
+      resolvedCpFrameUrl(cpLevel, cpLevelConfigs, -1L)
+    } else ""
+    return cpExplicit.ifBlank { regular }.ifBlank { cpAuto }
+  }
+
+  fun resolvedCombinedFrameUrl(
+    profile: UserProfile?,
+    levelConfigs: Map<Int, LevelTierConfig>,
+    cpLevelConfigs: Map<Int, CpLevelTierConfig> = emptyMap(),
+    cpLevel: Int = 0,
+  ): String {
+    val baseLevel = levelForProfile(profile).level
+    return resolvedCombinedFrameUrl(
+      baseLevel = baseLevel,
+      levelConfigs = levelConfigs,
+      equippedFrameLevel = profile?.equippedFrameLevel ?: -1L,
+      cpLevel = cpLevel,
+      cpLevelConfigs = cpLevelConfigs,
+      equippedCpFrameLevel = profile?.equippedCpFrameLevel ?: -1L,
+      awardedRocketFrames = profile?.awardedRocketFrames ?: emptyMap(),
+      equippedRocketFrameLevel = profile?.equippedRocketFrameLevel ?: 0L,
+    )
   }
 
   /**

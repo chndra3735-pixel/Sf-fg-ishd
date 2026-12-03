@@ -16,6 +16,7 @@ import com.example.data.model.LevelTierConfig
 import com.example.data.model.MomentPost
 import com.example.data.model.NumericIdLookup
 import com.example.data.model.RocketLaunchEvent
+import com.example.data.model.RocketTierConfig
 import com.example.data.model.RoomKickLog
 import com.example.data.model.RoomMessage
 import com.example.data.model.RoomPresenceMember
@@ -166,6 +167,7 @@ class SwarRoomRepository(
     )
     if (frameLevel != null) {
       updates["equippedFrameLevel"] = frameLevel.coerceIn(-1L, 120L)
+      updates["equippedRocketFrameLevel"] = 0L
     }
     if (typingLevel != null) {
       updates["equippedTypingLevel"] = typingLevel.coerceIn(-1L, 120L)
@@ -1752,6 +1754,14 @@ class SwarRoomRepository(
         } else {
           emptyList()
         }
+        val tierFrameUrl = if (triggeredLaunch && winners.isNotEmpty()) {
+          val rocketTierCfgSnap = tx.get(
+            db.collection("rocket_tier_configs").document(activeRocketLevel.toString())
+          )
+          rocketTierCfgSnap.getString("avatarFrameUrl")?.trim().orEmpty().take(800)
+        } else {
+          ""
+        }
         val progression = SwarUserIdentity.computeGiftProgressionDelta(
           giftCategory = gift.category,
           totalCost = totalCost,
@@ -1763,14 +1773,28 @@ class SwarRoomRepository(
         val finalUserHp = (currentHp + progression.senderIdHpDelta + (senderWinnerShare?.rewardHp ?: 0L))
           .coerceIn(0L, 999_999_999_999L)
 
-        tx.update(
-          userRef,
-          mapOf(
-            "coins" to finalUserCoins,
-            "hp" to finalUserHp,
-            "updatedAt" to FieldValue.serverTimestamp(),
-          ),
+        val userUpdates = mutableMapOf<String, Any>(
+          "coins" to finalUserCoins,
+          "hp" to finalUserHp,
+          "updatedAt" to FieldValue.serverTimestamp(),
         )
+        if (triggeredLaunch && senderWinnerShare != null && tierFrameUrl.isNotBlank()) {
+          val existingAwardedFrames = (userSnap.get("awardedRocketFrames") as? Map<*, *>)
+            ?.entries
+            ?.mapNotNull { (k, v) ->
+              val key = k?.toString()
+              val value = v?.toString()?.trim()
+              if (!key.isNullOrBlank() && !value.isNullOrBlank()) key to value.take(800) else null
+            }
+            ?.toMap()
+            ?.toMutableMap()
+            ?: mutableMapOf()
+          existingAwardedFrames[activeRocketLevel.toString()] = tierFrameUrl
+          userUpdates["awardedRocketFrames"] = existingAwardedFrames
+          userUpdates["equippedRocketFrameLevel"] = activeRocketLevel.toLong()
+        }
+
+        tx.update(userRef, userUpdates)
         tx.set(eventRef, eventPayload)
         tx.set(msgRef, msgPayload)
         if (progression.cpXpDelta > 0L && hasAcceptedCpPair && cpPairRef != null && cpSnap != null) {
@@ -1810,6 +1834,7 @@ class SwarRoomRepository(
             "winnerRewardCoins" to winners.associate { it.uid to it.rewardCoins },
             "winnerRewardHp" to winners.associate { it.uid to it.rewardHp },
             "claimedUids" to if (senderWinnerShare != null) listOf(uid) else emptyList<String>(),
+            "rewardFrameUrl" to tierFrameUrl,
             "createdAt" to FieldValue.serverTimestamp(),
           )
           tx.set(launchRef, launchPayload)
@@ -2018,16 +2043,20 @@ class SwarRoomRepository(
     cpTypingLevel: Long,
     cpEntryVideoLevel: Long,
     cpCollisionLevel: Long,
+    clearRocketFrame: Boolean = false,
   ): Result<Unit> = runCatching {
     val uid = requireUserId()
     val docRef = db.collection("users").document(uid)
-    val updates = mapOf(
+    val updates = mutableMapOf<String, Any>(
       "equippedCpFrameLevel" to cpFrameLevel.coerceIn(-1L, 20L),
       "equippedCpTypingLevel" to cpTypingLevel.coerceIn(-1L, 20L),
       "equippedCpEntryVideoLevel" to cpEntryVideoLevel.coerceIn(-1L, 20L),
       "equippedCpCollisionLevel" to cpCollisionLevel.coerceIn(-1L, 20L),
       "updatedAt" to FieldValue.serverTimestamp(),
     )
+    if (clearRocketFrame) {
+      updates["equippedRocketFrameLevel"] = 0L
+    }
     try {
       docRef.update(updates).await()
     } catch (e: CancellationException) {
@@ -2887,6 +2916,7 @@ class SwarRoomRepository(
         }
         val rewardCoins = (launch.winnerRewardCoins[uid] ?: 0L).coerceAtLeast(0L)
         val rewardHp = (launch.winnerRewardHp[uid] ?: 0L).coerceAtLeast(0L)
+        val rewardFrameUrl = launch.rewardFrameUrl.trim().take(800)
         val currentCoins = (userSnap.getLong("coins") ?: 0L).coerceAtLeast(0L)
         val currentHp = (userSnap.getLong("hp") ?: 0L).coerceAtLeast(0L)
         val nextCoins = (currentCoins + rewardCoins).coerceIn(0L, 999_999_999_999L)
@@ -2895,20 +2925,91 @@ class SwarRoomRepository(
           launchRef,
           mapOf("claimedUids" to (launch.claimedUids + uid)),
         )
-        tx.update(
-          userRef,
-          mapOf(
-            "coins" to nextCoins,
-            "hp" to nextHp,
-            "updatedAt" to FieldValue.serverTimestamp(),
-          ),
+        val userUpdates = mutableMapOf<String, Any>(
+          "coins" to nextCoins,
+          "hp" to nextHp,
+          "updatedAt" to FieldValue.serverTimestamp(),
         )
+        if (rewardFrameUrl.isNotBlank()) {
+          val existingAwardedFrames = (userSnap.get("awardedRocketFrames") as? Map<*, *>)
+            ?.entries
+            ?.mapNotNull { (k, v) ->
+              val key = k?.toString()
+              val value = v?.toString()?.trim()
+              if (!key.isNullOrBlank() && !value.isNullOrBlank()) key to value.take(800) else null
+            }
+            ?.toMap()
+            ?.toMutableMap()
+            ?: mutableMapOf()
+          val tierKey = launch.rocketLevel.coerceIn(1, 5).toString()
+          existingAwardedFrames[tierKey] = rewardFrameUrl
+          userUpdates["awardedRocketFrames"] = existingAwardedFrames
+          userUpdates["equippedRocketFrameLevel"] = launch.rocketLevel.coerceIn(1, 5).toLong()
+        }
+        tx.update(userRef, userUpdates)
         rewardCoins to rewardHp
       }.await()
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
       handleFirestoreError(e, OperationType.WRITE, launchRef.path)
+      throw e
+    }
+  }
+
+  // --- Admin-Managed 5-Tier Rocket Reward Frames ---
+
+  fun observeRocketTierConfigs(): Flow<Map<Int, RocketTierConfig>> = flow {
+    val uid = requireUserId()
+    val colRef = db.collection("rocket_tier_configs")
+    emitAll(
+      colRef.snapshots()
+        .map { snapshot ->
+          snapshot.toObjects(RocketTierConfig::class.java, ServerTimestampBehavior.ESTIMATE)
+            .associateBy { it.rocketLevel.toInt() }
+        }
+        .catch { error -> handleFlowError(error, OperationType.LIST, "rocket_tier_configs", uid); throw error }
+    )
+  }
+
+  suspend fun upsertRocketTierConfig(
+    rocketLevel: Int,
+    avatarFrameUrl: String,
+  ): Result<Unit> = runCatching {
+    val uid = requireUserId()
+    require(rocketLevel in 1..5) { "अमान्य रॉकेट स्तर चयनित है (1-5)।" }
+    val docRef = db.collection("rocket_tier_configs").document(rocketLevel.toString())
+    val payload = mapOf(
+      "rocketLevel" to rocketLevel.toLong(),
+      "avatarFrameUrl" to avatarFrameUrl.trim().take(800),
+      "updatedByUid" to uid,
+      "updatedAt" to FieldValue.serverTimestamp(),
+    )
+    try {
+      docRef.set(payload).await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, docRef.path)
+      throw e
+    }
+  }
+
+  suspend fun updateEquippedRocketFrame(rocketLevel: Long): Result<Unit> = runCatching {
+    val uid = requireUserId()
+    val docRef = db.collection("users").document(uid)
+    val safeLevel = rocketLevel.coerceIn(0L, 5L)
+    try {
+      docRef.update(
+        mapOf(
+          "equippedRocketFrameLevel" to safeLevel,
+          "updatedAt" to FieldValue.serverTimestamp(),
+        ),
+      ).await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docRef.path)
       throw e
     }
   }

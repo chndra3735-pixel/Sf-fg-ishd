@@ -1892,6 +1892,141 @@ class ExampleRobolectricTest {
   }
 
   @Test
+  fun `rocket details shows per DP HP and prize dynamically across 5 tiers and saves admin frame link`() {
+    val rocket = com.example.data.model.RoomRocketState(
+      id = "room_rkt_tier",
+      roomId = "room_rkt_tier",
+      roomOwnerId = "host_1",
+      rocketLevel = 3,
+      currentCoins = 1_500_000L,
+      targetCoins = 5_725_640L,
+      contributors = mapOf("u1" to 900_000L, "u2" to 400_000L, "u3" to 200_000L),
+      contributorNames = mapOf("u1" to "राज #1", "u2" to "सोनिया #2", "u3" to "आर्यन #3"),
+    )
+    var savedLevel = -1
+    var savedUrl = ""
+
+    composeTestRule.setContent {
+      SwarRoomTheme {
+        com.example.ui.components.RocketDetailsDialog(
+          rocketState = rocket,
+          rocketTierConfigs = mapOf(
+            3 to com.example.data.model.RocketTierConfig(
+              rocketLevel = 3L,
+              avatarFrameUrl = "https://cdn.example.com/existing_lv3_frame.png",
+            ),
+          ),
+          isAdminUser = true,
+          isUploadingMedia = false,
+          onSaveRocketTierConfig = { lvl, link, _, onDone ->
+            savedLevel = lvl
+            savedUrl = link.trim()
+            onDone()
+          },
+          onDismiss = {},
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("rocket_details_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("rocket_tier_reward_summary").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("rocket_podium_hp_1", useUnmergedTree = true).assertIsDisplayed()
+    composeTestRule.onAllNodesWithText("⚡ +3,000 HP", useUnmergedTree = true).onFirst().assertExists()
+    composeTestRule.onAllNodesWithText("🪙 +58,334", useUnmergedTree = true).onFirst().assertExists()
+    composeTestRule.onAllNodesWithText("🪙 +58,333", useUnmergedTree = true).onFirst().assertExists()
+
+    // Switch to LV.1 rocket and verify per-DP HP & Prize updates immediately
+    composeTestRule.onNodeWithTag("rocket_tier_row_1").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onAllNodesWithText("⚡ +668 HP", useUnmergedTree = true).onFirst().assertExists()
+    composeTestRule.onAllNodesWithText("🪙 +9,334", useUnmergedTree = true).onFirst().assertExists()
+    composeTestRule.onAllNodesWithText("⚡ +666 HP", useUnmergedTree = true).onFirst().assertExists()
+    composeTestRule.onAllNodesWithText("🪙 +9,333", useUnmergedTree = true).onFirst().assertExists()
+
+    // Switch to LV.5 rocket and save a custom frame link as Admin
+    composeTestRule.onNodeWithTag("rocket_tier_row_5").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onAllNodesWithText("⚡ +8,000 HP", useUnmergedTree = true).onFirst().assertExists()
+    composeTestRule.onAllNodesWithText("🪙 +8,16,668", useUnmergedTree = true).onFirst().assertExists()
+
+    composeTestRule.onNodeWithTag("rocket_frame_link_input").performScrollTo()
+      .performTextReplacement("https://cdn.example.com/rocket_lv5_royal_frame.png")
+    composeTestRule.onNodeWithTag("save_rocket_frame_link_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(5, savedLevel)
+    assertEquals("https://cdn.example.com/rocket_lv5_royal_frame.png", savedUrl)
+  }
+
+  @Test
+  fun `rocket launch overlay shows reward frame badge and backpack equips and removes won rocket frame`() {
+    val launchWithFrame = com.example.data.model.RocketLaunchEvent(
+      id = "rkt_frame_evt",
+      roomId = "room_frame",
+      roomTitle = "रॉयल फ्रेम स्टेज",
+      launcherUid = "u1",
+      rocketLevel = 2,
+      targetCoins = 1_900_040L,
+      totalRewardCoins = 52_500L,
+      totalRewardHp = 6_000L,
+      rewardFrameUrl = "https://cdn.example.com/rocket_lv2_frame.png",
+      winnerUids = listOf("u1"),
+      winnerNames = mapOf("u1" to "विजेता राघव"),
+      winnerContributions = mapOf("u1" to 1_900_040L),
+      winnerRewardCoins = mapOf("u1" to 52_500L),
+      winnerRewardHp = mapOf("u1" to 6_000L),
+    )
+
+    composeTestRule.mainClock.autoAdvance = false
+    try {
+      composeTestRule.setContent {
+        SwarRoomTheme {
+          com.example.ui.components.FullScreenRocketLaunchOverlay(
+            event = launchWithFrame,
+            onDismiss = {},
+          )
+        }
+      }
+      composeTestRule.mainClock.advanceTimeBy(5_300L)
+      composeTestRule.onNodeWithTag("rocket_launch_winners_card").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("rocket_launch_frame_reward_badge").assertIsDisplayed()
+    } finally {
+      composeTestRule.mainClock.autoAdvance = true
+    }
+  }
+
+  @Test
+  fun `profile backpack shows awarded rocket frame and equips or removes it`() {
+    var equippedRocketFrame = 0L
+    composeTestRule.setContent {
+      SwarRoomTheme {
+        com.example.ui.components.ProfileBackpackDialog(
+          levelInfo = SwarUserIdentity.levelForCoins(0L),
+          levelConfigs = emptyMap(),
+          sampleAvatarUrl = "",
+          sampleDisplayName = "रॉकेट विजेता",
+          equippedFrameLevel = -1L,
+          equippedTypingLevel = -1L,
+          equippedEntryVideoLevel = -1L,
+          onEquipCosmetic = { _, _, _ -> },
+          isEntryVideoMuted = false,
+          onToggleEntryVideoMuted = {},
+          awardedRocketFrames = mapOf("2" to "https://cdn.example.com/rocket_lv2_frame.png"),
+          equippedRocketFrameLevel = equippedRocketFrame,
+          onEquipRocketFrame = { equippedRocketFrame = it },
+          onDismiss = {},
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("bag_items_lazy_list").performScrollToNode(hasTestTag("bag_rocket_frame_card_2"))
+    composeTestRule.onNodeWithTag("bag_rocket_frame_card_2").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("bag_wear_rocket_frame_2").performClick()
+    assertEquals(2L, equippedRocketFrame)
+  }
+
+  @Test
   fun `voice room shows mic badge on seat DP only when muted and hides it when unmuted`() {
     val room = com.example.data.model.VoiceRoom(
       id = "room_mic_badge",

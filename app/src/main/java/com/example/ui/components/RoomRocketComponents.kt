@@ -1,5 +1,9 @@
 package com.example.ui.components
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -16,12 +20,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -35,20 +40,28 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.ListAlt
+import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -56,6 +69,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -70,8 +84,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -82,8 +98,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
 import com.example.data.model.RocketContributorUi
 import com.example.data.model.RocketLaunchEvent
+import com.example.data.model.RocketPodiumTierShare
+import com.example.data.model.RocketTierConfig
 import com.example.data.model.RoomRocketState
 import com.example.data.model.SwarUserIdentity
 import com.example.ui.theme.SwarCoral
@@ -241,12 +260,33 @@ fun RoomRocketCompactWidget(
 @Composable
 fun RocketDetailsDialog(
   rocketState: RoomRocketState?,
+  rocketTierConfigs: Map<Int, RocketTierConfig> = emptyMap(),
+  isAdminUser: Boolean = false,
+  isUploadingMedia: Boolean = false,
+  onSaveRocketTierConfig: (
+    rocketLevel: Int,
+    frameLink: String,
+    frameUri: Uri?,
+    onDone: () -> Unit,
+  ) -> Unit = { _, _, _, onDone -> onDone() },
   onDismiss: () -> Unit,
 ) {
   val rocketLevel = (rocketState?.rocketLevel ?: 1).coerceIn(1, 5)
   var inspectedLevel by remember(rocketLevel) { mutableIntStateOf(rocketLevel) }
   val activeSpec = remember(rocketLevel) { SwarUserIdentity.rocketTierSpec(rocketLevel) }
   val inspectedSpec = remember(inspectedLevel) { SwarUserIdentity.rocketTierSpec(inspectedLevel) }
+  val inspectedFrameUrl = rocketTierConfigs[inspectedLevel]?.avatarFrameUrl?.trim().orEmpty()
+  var frameLinkInput by remember(inspectedLevel, inspectedFrameUrl) {
+    mutableStateOf(inspectedFrameUrl)
+  }
+  val framePickerLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.PickVisualMedia(),
+    onResult = { uri ->
+      if (uri != null) {
+        onSaveRocketTierConfig(inspectedLevel, "", uri) {}
+      }
+    },
+  )
   val targetCoins = (rocketState?.targetCoins ?: activeSpec.targetCoins).coerceAtLeast(1L)
   val currentCoins = (rocketState?.currentCoins ?: 0L).coerceIn(0L, targetCoins)
   val remainingCoins = (targetCoins - currentCoins).coerceAtLeast(0L)
@@ -258,6 +298,9 @@ fun RocketDetailsDialog(
   }
   val displayPercent = (displayProgress * 100f).roundToInt().coerceIn(0, 100)
   val contributors = remember(rocketState) { SwarUserIdentity.rankedRocketContributors(rocketState) }
+  val top1Share = remember(inspectedLevel) { SwarUserIdentity.podiumShareForRank(inspectedLevel, 1) }
+  val top2Share = remember(inspectedLevel) { SwarUserIdentity.podiumShareForRank(inspectedLevel, 2) }
+  val top3Share = remember(inspectedLevel) { SwarUserIdentity.podiumShareForRank(inspectedLevel, 3) }
 
   val scrollState = rememberScrollState()
   val coroutineScope = rememberCoroutineScope()
@@ -284,33 +327,31 @@ fun RocketDetailsDialog(
 
   Dialog(
     onDismissRequest = onDismiss,
-    properties = DialogProperties(usePlatformDefaultWidth = false),
+    properties = DialogProperties(
+      usePlatformDefaultWidth = false,
+      decorFitsSystemWindows = false,
+    ),
   ) {
     Surface(
       color = Color(0xFF19083A),
-      shape = RoundedCornerShape(26.dp),
-      shadowElevation = 14.dp,
+      shape = RectangleShape,
       modifier = Modifier
-        .fillMaxWidth()
-        .padding(horizontal = 12.dp, vertical = 18.dp)
-        .heightIn(max = 680.dp)
-        .border(
-          width = 1.5.dp,
-          brush = Brush.verticalGradient(listOf(Color(0xFFB55CFF), SwarGold.copy(alpha = 0.7f), Color(0xFF6B21A8))),
-          shape = RoundedCornerShape(26.dp),
-        )
+        .fillMaxSize()
         .testTag("rocket_details_dialog"),
     ) {
       Column(
         modifier = Modifier
-          .fillMaxWidth()
+          .fillMaxSize()
           .background(
             Brush.verticalGradient(
               colors = listOf(Color(0xFF240B4F), Color(0xFF1A073B), Color(0xFF280C56))
             )
           )
+          .statusBarsPadding()
+          .navigationBarsPadding()
+          .imePadding()
           .verticalScroll(scrollState)
-          .padding(12.dp),
+          .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
         // 1. Royal Neon Rocket Launchpad Stage (Matches Screenshot Layout)
@@ -646,20 +687,102 @@ fun RocketDetailsDialog(
           }
         }
 
-        // 2. Royal Checkered TOP2 / TOP1 / TOP3 Podium Card (Matches Screenshot Bottom Stage)
+        // 1b. Selected Rocket Tier Reward Summary Strip (Instant updates when clicking LV.1 .. LV.5)
+        Surface(
+          color = Color(0xFF260E54),
+          shape = RoundedCornerShape(16.dp),
+          modifier = Modifier
+            .fillMaxWidth()
+            .border(1.2.dp, inspectedSpec.primaryColor.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
+            .testTag("rocket_tier_reward_summary"),
+        ) {
+          Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                text = "LV.$inspectedLevel इनाम विवरण (टॉप-3 शेयर)",
+                style = MaterialTheme.typography.labelLarge,
+                color = Color.White,
+                fontWeight = FontWeight.ExtraBold,
+              )
+              Text(
+                text = "लक्ष्य: ${SwarUserIdentity.formatIndianNumber(inspectedSpec.targetCoins)} 🪙",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xFFD9CFFF),
+                fontWeight = FontWeight.Bold,
+              )
+            }
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Surface(
+                color = SwarCyan.copy(alpha = 0.18f),
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.border(1.dp, SwarCyan.copy(alpha = 0.5f), RoundedCornerShape(8.dp)),
+              ) {
+                Text(
+                  text = "⚡ कुल HP: +${SwarUserIdentity.formatIndianNumber(inspectedSpec.rewardHp)} HP",
+                  color = SwarCyan,
+                  fontSize = 11.sp,
+                  fontWeight = FontWeight.ExtraBold,
+                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+              }
+              Surface(
+                color = SwarGold.copy(alpha = 0.18f),
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.border(1.dp, SwarGold.copy(alpha = 0.5f), RoundedCornerShape(8.dp)),
+              ) {
+                Text(
+                  text = "🪙 कुल प्राइस: +${SwarUserIdentity.formatIndianNumber(inspectedSpec.rewardCoins)}",
+                  color = SwarGold,
+                  fontSize = 11.sp,
+                  fontWeight = FontWeight.ExtraBold,
+                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+              }
+              if (inspectedFrameUrl.isNotBlank()) {
+                Surface(
+                  color = SwarMint.copy(alpha = 0.18f),
+                  shape = RoundedCornerShape(8.dp),
+                  modifier = Modifier.border(1.dp, SwarMint.copy(alpha = 0.55f), RoundedCornerShape(8.dp)),
+                ) {
+                  Text(
+                    text = "👑 फ्रेम",
+                    color = SwarMint,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                  )
+                }
+              }
+            }
+          }
+        }
+
+        // 2. Royal Checkered TOP2 / TOP1 / TOP3 Podium Card With Exact HP & Prize Under Every DP
         Surface(
           color = Color(0xFF2B0E5C),
           shape = RoundedCornerShape(20.dp),
           modifier = Modifier
             .fillMaxWidth()
-            .border(1.2.dp, Color(0x66C77DFF), RoundedCornerShape(20.dp)),
+            .border(1.2.dp, Color(0x66C77DFF), RoundedCornerShape(20.dp))
+            .testTag("rocket_podium_card"),
         ) {
           Box(modifier = Modifier.fillMaxWidth()) {
             // Subtle Checkered Floor Grid Behind Podium
             Canvas(
               modifier = Modifier
                 .fillMaxWidth()
-                .height(126.dp)
+                .height(148.dp)
                 .align(Alignment.BottomCenter),
             ) {
               val cols = 12
@@ -682,14 +805,17 @@ fun RocketDetailsDialog(
             Row(
               modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 14.dp),
+                .padding(horizontal = 8.dp, vertical = 14.dp),
               verticalAlignment = Alignment.Bottom,
-              horizontalArrangement = Arrangement.SpaceEvenly,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
               // TOP2 (Left)
               RocketPodiumSlot(
+                rankNumber = 2,
                 rankLabel = "TOP2",
                 contributor = contributors.getOrNull(1),
+                tierShare = top2Share,
+                rewardFrameUrl = inspectedFrameUrl,
                 crownColor = Color(0xFF38BDF8),
                 ribbonColor = Color(0xFF0284C7),
                 avatarSizeDp = 46,
@@ -697,8 +823,11 @@ fun RocketDetailsDialog(
               )
               // TOP1 (Center, Elevated)
               RocketPodiumSlot(
+                rankNumber = 1,
                 rankLabel = "TOP1",
                 contributor = contributors.getOrNull(0),
+                tierShare = top1Share,
+                rewardFrameUrl = inspectedFrameUrl,
                 crownColor = SwarGold,
                 ribbonColor = Color(0xFFDC2626),
                 avatarSizeDp = 56,
@@ -708,13 +837,162 @@ fun RocketDetailsDialog(
               )
               // TOP3 (Right)
               RocketPodiumSlot(
+                rankNumber = 3,
                 rankLabel = "TOP3",
                 contributor = contributors.getOrNull(2),
+                tierShare = top3Share,
+                rewardFrameUrl = inspectedFrameUrl,
                 crownColor = Color(0xFFF59E0B),
                 ribbonColor = Color(0xFF16A34A),
                 avatarSizeDp = 46,
                 modifier = Modifier.weight(1f),
               )
+            }
+          }
+        }
+
+        // 2b. Rocket Reward Frame Preview (All Users) & Frame Link Uploader (Admin Only)
+        val previewFrameUrl = if (isAdminUser) {
+          frameLinkInput.trim().ifBlank { inspectedFrameUrl }
+        } else {
+          inspectedFrameUrl
+        }
+        if (previewFrameUrl.isNotBlank() || isAdminUser) {
+          Surface(
+            color = Color(0xFF210E47),
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier
+              .fillMaxWidth()
+              .border(1.2.dp, SwarGold.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+              .testTag("rocket_frame_config_card"),
+          ) {
+            Column(
+              modifier = Modifier.padding(12.dp),
+              verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+              ) {
+                FramedUserAvatar(
+                  url = contributors.firstOrNull()?.avatarUrl.orEmpty(),
+                  name = contributors.firstOrNull()?.displayName ?: "विजेता",
+                  avatarSize = 52.dp,
+                  frameUrl = previewFrameUrl,
+                  borderColor = SwarGold,
+                  borderWidth = 2.dp,
+                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                  Text(
+                    text = "👑 रॉकेट LV.$inspectedLevel विजेता फ्रेम इनाम",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = SwarGold,
+                    fontWeight = FontWeight.ExtraBold,
+                  )
+                  Text(
+                    text = if (previewFrameUrl.isNotBlank()) {
+                      "टॉप-3 विजेताओं को यह फ्रेम ऑटो-मिलेगा और प्रोफ़ाइल व सीट पर दिखेगा।"
+                    } else {
+                      "अभी इस रॉकेट स्तर के लिए कोई फ्रेम लिंक सेट नहीं है।"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFFD6CEFA),
+                  )
+                }
+              }
+
+              if (isAdminUser) {
+                OutlinedTextField(
+                  value = frameLinkInput,
+                  onValueChange = { frameLinkInput = it },
+                  singleLine = true,
+                  leadingIcon = {
+                    Icon(Icons.Filled.Link, contentDescription = null, tint = SwarCyan)
+                  },
+                  label = {
+                    Text(
+                      "LV.$inspectedLevel फ्रेम लिंक पेस्ट करें (PNG/GIF/WebP URL)",
+                      color = Color(0xFFD0C9EC),
+                    )
+                  },
+                  placeholder = {
+                    Text("https://.../frame.png", color = Color(0x88FFFFFF))
+                  },
+                  colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White,
+                    focusedBorderColor = SwarCyan,
+                    unfocusedBorderColor = Color(0x66D09EFF),
+                    cursorColor = SwarGold,
+                  ),
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("rocket_frame_link_input"),
+                )
+
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  OutlinedButton(
+                    onClick = {
+                      framePickerLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                      )
+                    },
+                    enabled = !isUploadingMedia,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier
+                      .height(44.dp)
+                      .testTag("pick_rocket_frame_button"),
+                  ) {
+                    Icon(Icons.Filled.AddPhotoAlternate, contentDescription = "गैलरी से चुनें", tint = SwarCyan, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("गैलरी", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                  }
+
+                  Button(
+                    onClick = {
+                      onSaveRocketTierConfig(inspectedLevel, frameLinkInput, null) {}
+                    },
+                    enabled = !isUploadingMedia && frameLinkInput.trim().isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(
+                      containerColor = SwarGold,
+                      contentColor = Color(0xFF1A0E00),
+                    ),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier
+                      .weight(1f)
+                      .height(44.dp)
+                      .testTag("save_rocket_frame_link_button"),
+                  ) {
+                    if (isUploadingMedia) {
+                      CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color(0xFF1A0E00))
+                    } else {
+                      Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                      Spacer(modifier = Modifier.width(4.dp))
+                      Text("सेव करें", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                    }
+                  }
+
+                  OutlinedButton(
+                    onClick = {
+                      frameLinkInput = ""
+                      onSaveRocketTierConfig(inspectedLevel, "", null) {}
+                    },
+                    enabled = !isUploadingMedia && (inspectedFrameUrl.isNotBlank() || frameLinkInput.isNotBlank()),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier
+                      .height(44.dp)
+                      .testTag("clear_rocket_frame_link_button"),
+                  ) {
+                    Icon(Icons.Filled.DeleteOutline, contentDescription = "हटाएं", tint = SwarCoral, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text("हटाएं", color = SwarCoral, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                  }
+                }
+              }
             }
           }
         }
@@ -922,8 +1200,11 @@ fun RocketDetailsDialog(
 
 @Composable
 private fun RocketPodiumSlot(
+  rankNumber: Int,
   rankLabel: String,
   contributor: RocketContributorUi?,
+  tierShare: RocketPodiumTierShare,
+  rewardFrameUrl: String,
   crownColor: Color,
   ribbonColor: Color,
   avatarSizeDp: Int,
@@ -932,37 +1213,61 @@ private fun RocketPodiumSlot(
   Column(
     modifier = modifier,
     horizontalAlignment = Alignment.CenterHorizontally,
-    verticalArrangement = Arrangement.spacedBy(6.dp),
+    verticalArrangement = Arrangement.spacedBy(4.dp),
   ) {
     Box(
       contentAlignment = Alignment.Center,
-      modifier = Modifier.padding(top = 10.dp),
+      modifier = Modifier.padding(top = 12.dp),
     ) {
       if (contributor != null) {
-        UserAvatar(
-          url = contributor.avatarUrl,
-          name = contributor.displayName,
-          size = avatarSizeDp.dp,
-          borderColor = crownColor,
-          borderWidth = 2.5.dp,
-        )
+        if (rewardFrameUrl.isNotBlank()) {
+          FramedUserAvatar(
+            url = contributor.avatarUrl,
+            name = contributor.displayName,
+            avatarSize = avatarSizeDp.dp,
+            frameUrl = rewardFrameUrl,
+            borderColor = crownColor,
+            borderWidth = 2.5.dp,
+          )
+        } else {
+          UserAvatar(
+            url = contributor.avatarUrl,
+            name = contributor.displayName,
+            size = avatarSizeDp.dp,
+            borderColor = crownColor,
+            borderWidth = 2.5.dp,
+          )
+        }
       } else {
         Box(
-          modifier = Modifier
-            .size(avatarSizeDp.dp)
-            .clip(CircleShape)
-            .background(
-              Brush.radialGradient(listOf(SwarGold.copy(alpha = 0.45f), Color(0xFF3E1978)))
-            )
-            .border(2.5.dp, crownColor, CircleShape),
+          modifier = Modifier.size(if (rewardFrameUrl.isNotBlank()) (avatarSizeDp + 16).dp else avatarSizeDp.dp),
           contentAlignment = Alignment.Center,
         ) {
-          Icon(
-            imageVector = Icons.Filled.Person,
-            contentDescription = rankLabel,
-            tint = Color.White,
-            modifier = Modifier.size((avatarSizeDp * 0.52f).dp),
-          )
+          Box(
+            modifier = Modifier
+              .size(avatarSizeDp.dp)
+              .clip(CircleShape)
+              .background(
+                Brush.radialGradient(listOf(SwarGold.copy(alpha = 0.45f), Color(0xFF3E1978)))
+              )
+              .border(2.5.dp, crownColor, CircleShape),
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(
+              imageVector = Icons.Filled.Person,
+              contentDescription = rankLabel,
+              tint = Color.White,
+              modifier = Modifier.size((avatarSizeDp * 0.52f).dp),
+            )
+          }
+          if (rewardFrameUrl.isNotBlank()) {
+            AsyncImage(
+              model = rewardFrameUrl,
+              contentDescription = "रॉकेट फ्रेम पूर्वावलोकन",
+              modifier = Modifier.fillMaxSize(),
+              contentScale = ContentScale.Fit,
+            )
+          }
         }
       }
       // Crown Accent on Top
@@ -994,7 +1299,7 @@ private fun RocketPodiumSlot(
         )
       }
     }
-    Spacer(modifier = Modifier.height(2.dp))
+    Spacer(modifier = Modifier.height(4.dp))
     if (contributor != null) {
       Text(
         text = contributor.displayName,
@@ -1004,14 +1309,67 @@ private fun RocketPodiumSlot(
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
       )
+      Text(
+        text = "खर्च: ${SwarUserIdentity.formatIndianNumber(contributor.contributedCoins)} 🪙",
+        color = Color(0xFFD6CEFA),
+        fontSize = 8.5.sp,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
     }
-    Text(
-      text = "${SwarUserIdentity.formatIndianNumber(contributor?.contributedCoins ?: 0L)} 🪙",
-      color = SwarGold,
-      fontSize = 9.5.sp,
-      fontWeight = FontWeight.ExtraBold,
-      maxLines = 1,
-    )
+    // Exact Winning HP Under DP
+    Surface(
+      color = Color(0x3300E5FF),
+      shape = RoundedCornerShape(6.dp),
+      modifier = Modifier
+        .border(0.8.dp, SwarCyan.copy(alpha = 0.65f), RoundedCornerShape(6.dp))
+        .testTag("rocket_podium_hp_$rankNumber"),
+    ) {
+      Text(
+        text = "⚡ +${SwarUserIdentity.formatIndianNumber(tierShare.rewardHp)} HP",
+        color = SwarCyan,
+        fontSize = 8.5.sp,
+        fontWeight = FontWeight.ExtraBold,
+        maxLines = 1,
+        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp),
+      )
+    }
+    // Exact Winning Prize Coins Under DP
+    Surface(
+      color = Color(0x33FFB800),
+      shape = RoundedCornerShape(6.dp),
+      modifier = Modifier
+        .border(0.8.dp, SwarGold.copy(alpha = 0.7f), RoundedCornerShape(6.dp))
+        .testTag("rocket_podium_prize_$rankNumber"),
+    ) {
+      Text(
+        text = "🪙 +${SwarUserIdentity.formatIndianNumber(tierShare.rewardCoins)}",
+        color = SwarGold,
+        fontSize = 8.5.sp,
+        fontWeight = FontWeight.ExtraBold,
+        maxLines = 1,
+        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp),
+      )
+    }
+    if (rewardFrameUrl.isNotBlank()) {
+      Surface(
+        color = Color(0x332FE6A3),
+        shape = RoundedCornerShape(6.dp),
+        modifier = Modifier
+          .border(0.8.dp, SwarMint.copy(alpha = 0.7f), RoundedCornerShape(6.dp))
+          .testTag("rocket_podium_frame_badge_$rankNumber"),
+      ) {
+        Text(
+          text = "👑 फ्रेम",
+          color = SwarMint,
+          fontSize = 8.sp,
+          fontWeight = FontWeight.ExtraBold,
+          maxLines = 1,
+          modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+        )
+      }
+    }
   }
 }
 
@@ -1355,6 +1713,24 @@ fun FullScreenRocketLaunchOverlay(
             textAlign = TextAlign.Center,
           )
 
+          if (event.rewardFrameUrl.isNotBlank()) {
+            Surface(
+              color = Color(0x282FE6A3),
+              shape = RoundedCornerShape(12.dp),
+              modifier = Modifier
+                .border(1.dp, SwarMint.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+                .testTag("rocket_launch_frame_reward_badge"),
+            ) {
+              Text(
+                text = "👑 LV.${event.rocketLevel} रॉकेट विजेता फ्रेम अनलॉक होकर पहना गया!",
+                color = SwarMint,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.ExtraBold,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+              )
+            }
+          }
+
           Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1388,13 +1764,24 @@ fun FullScreenRocketLaunchOverlay(
                     fontWeight = FontWeight.ExtraBold,
                     style = MaterialTheme.typography.titleMedium,
                   )
-                  UserAvatar(
-                    url = avatar,
-                    name = name,
-                    size = 42.dp,
-                    borderColor = medalColor,
-                    borderWidth = 2.dp,
-                  )
+                  if (event.rewardFrameUrl.isNotBlank()) {
+                    FramedUserAvatar(
+                      url = avatar,
+                      name = name,
+                      avatarSize = 42.dp,
+                      frameUrl = event.rewardFrameUrl,
+                      borderColor = medalColor,
+                      borderWidth = 2.dp,
+                    )
+                  } else {
+                    UserAvatar(
+                      url = avatar,
+                      name = name,
+                      size = 42.dp,
+                      borderColor = medalColor,
+                      borderWidth = 2.dp,
+                    )
+                  }
                   Column(modifier = Modifier.weight(1f)) {
                     Text(
                       text = name,

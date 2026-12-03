@@ -1078,3 +1078,99 @@ test("Users can equip or clear unlocked cosmetic tiers and verified admin can ad
     })
   );
 });
+
+// 13. Admin Rocket Frame Links (rocket_tier_configs/1..5), Launch Delivery, and Winner Frame Wearing
+test("Verified admin manages rocket_tier_configs (1..5), launches deliver rewardFrameUrl, and Top-3 winners equip won frames", async () => {
+  const verifiedAdmin = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bob = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  await assertSucceeds(alice.collection("users").doc(ALICE_UID).set(validUserPayload(ALICE_UID)));
+  await assertSucceeds(bob.collection("users").doc(BOB_UID).set(validUserPayload(BOB_UID)));
+  await assertSucceeds(alice.collection("rooms").doc("room_rkt_frame").set(validRoomPayload(ALICE_UID, true)));
+
+  const frameUrl = "https://cdn.example.com/rocket_lv2_frame.png";
+
+  // Non-admin Bob cannot configure rocket tier frame
+  await assertFails(
+    bob.collection("rocket_tier_configs").doc("2").set({
+      rocketLevel: 2,
+      avatarFrameUrl: frameUrl,
+      updatedByUid: BOB_UID,
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Invalid tier ID 6 must fail even for admin
+  await assertFails(
+    verifiedAdmin.collection("rocket_tier_configs").doc("6").set({
+      rocketLevel: 6,
+      avatarFrameUrl: frameUrl,
+      updatedByUid: ADMIN_UID,
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Verified admin saves rocket LV.2 frame link
+  await assertSucceeds(
+    verifiedAdmin.collection("rocket_tier_configs").doc("2").set({
+      rocketLevel: 2,
+      avatarFrameUrl: frameUrl,
+      updatedByUid: ADMIN_UID,
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Signed-in users can read rocket_tier_configs
+  await assertSucceeds(alice.collection("rocket_tier_configs").get());
+
+  // Launch carries rewardFrameUrl
+  await assertSucceeds(
+    bob.collection("rocket_launches").doc("launch_frame_2").set({
+      roomId: "room_rkt_frame",
+      roomTitle: "Rocket Frame Lounge",
+      launcherUid: BOB_UID,
+      rocketLevel: 2,
+      targetCoins: 1900040,
+      totalRewardCoins: 52500,
+      totalRewardHp: 6000,
+      winnerUids: [BOB_UID, ALICE_UID],
+      winnerNames: { [BOB_UID]: "Bob", [ALICE_UID]: "Alice" },
+      winnerAvatars: { [BOB_UID]: "", [ALICE_UID]: "" },
+      winnerContributions: { [BOB_UID]: 1200000, [ALICE_UID]: 700040 },
+      winnerRewardCoins: { [BOB_UID]: 26250, [ALICE_UID]: 26250 },
+      winnerRewardHp: { [BOB_UID]: 3000, [ALICE_UID]: 3000 },
+      claimedUids: [BOB_UID],
+      rewardFrameUrl: frameUrl,
+      createdAt: serverTimestamp(),
+    })
+  );
+
+  // Top-3 winner Alice claims and equips won rocket frame onto her UserProfile
+  await assertSucceeds(
+    alice.collection("rocket_launches").doc("launch_frame_2").update({
+      claimedUids: [BOB_UID, ALICE_UID],
+    })
+  );
+  await assertSucceeds(
+    alice.collection("users").doc(ALICE_UID).update({
+      coins: 27750,
+      hp: 3000,
+      awardedRocketFrames: { "2": frameUrl },
+      equippedRocketFrameLevel: 2,
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Out-of-bounds equippedRocketFrameLevel (6) fails
+  await assertFails(
+    alice.collection("users").doc(ALICE_UID).update({
+      equippedRocketFrameLevel: 6,
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+

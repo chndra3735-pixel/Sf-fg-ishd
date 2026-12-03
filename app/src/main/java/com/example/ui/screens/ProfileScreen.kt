@@ -212,6 +212,7 @@ fun ProfileScreen(
     cpEntryVideoLevel: Long?,
     cpCollisionLevel: Long?,
   ) -> Unit = { _, _, _, _ -> },
+  onEquipRocketFrame: (Long) -> Unit = {},
 ) {
   var showEditDialog by remember { mutableStateOf(false) }
   var showWalletDialog by remember { mutableStateOf(false) }
@@ -256,31 +257,19 @@ fun ProfileScreen(
     activeCpLevel,
     cpLevelConfigs,
     profile?.equippedCpFrameLevel,
+    profile?.awardedRocketFrames,
+    profile?.equippedRocketFrameLevel,
   ) {
-    val cpExplicit = if (activeCpLevel > 0 && (profile?.equippedCpFrameLevel ?: -1L) > 0L) {
-      SwarUserIdentity.resolvedCpFrameUrl(
-        cpLevel = activeCpLevel,
-        configs = cpLevelConfigs,
-        equippedLevel = profile?.equippedCpFrameLevel ?: -1L,
-      )
-    } else ""
-    val regular = SwarUserIdentity.resolvedFrameUrl(
-      level = levelInfo.level,
-      configs = levelConfigs,
-      equippedLevel = profile?.equippedFrameLevel ?: -1L,
+    SwarUserIdentity.resolvedCombinedFrameUrl(
+      profile = profile,
+      levelConfigs = levelConfigs,
+      cpLevelConfigs = cpLevelConfigs,
+      cpLevel = activeCpLevel,
     )
-    val cpAuto = if (
-      activeCpLevel > 0 &&
-      (profile?.equippedFrameLevel ?: -1L) != 0L &&
-      (profile?.equippedCpFrameLevel ?: -1L) != 0L
-    ) {
-      SwarUserIdentity.resolvedCpFrameUrl(activeCpLevel, cpLevelConfigs, -1L)
-    } else ""
-    cpExplicit.ifBlank { regular }.ifBlank { cpAuto }
   }
-  val unlockedBagItemCount = remember(levelInfo.level, levelConfigs) {
+  val unlockedBagItemCount = remember(levelInfo.level, levelConfigs, profile?.awardedRocketFrames) {
     val unlocked = SwarUserIdentity.unlockedTiersForLevel(levelInfo.level)
-    unlocked.sumOf { t ->
+    val tierCount = unlocked.sumOf { t ->
       val cfg = levelConfigs[t.badgeLevel]
       val f = if (cfg?.avatarFrameUrl?.isNotBlank() == true) 1 else 0
       val e = if (cfg?.entryVideoUrl?.isNotBlank() == true) 1 else 0
@@ -288,6 +277,8 @@ fun ProfileScreen(
       val b = if (cfg?.profileBadgeUrl?.isNotBlank() == true) 1 else 0
       f + e + p + b
     }
+    val rocketFrameCount = profile?.awardedRocketFrames?.values?.count { it.isNotBlank() } ?: 0
+    tierCount + rocketFrameCount
   }
   val coins = profile?.coins ?: 1500L
   val clubTag = profile?.clubTag.orEmpty().ifBlank { "SWAR" }
@@ -994,6 +985,9 @@ fun ProfileScreen(
         levelDialogInitialTab = 0
         showLevelDialog = true
       },
+      awardedRocketFrames = profile?.awardedRocketFrames.orEmpty(),
+      equippedRocketFrameLevel = profile?.equippedRocketFrameLevel ?: 0L,
+      onEquipRocketFrame = onEquipRocketFrame,
       onDismiss = { showBackpackDialog = false },
     )
   }

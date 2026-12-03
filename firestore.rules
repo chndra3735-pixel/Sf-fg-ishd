@@ -55,6 +55,8 @@ service cloud.firestore {
              (!('equippedCpTypingLevel' in data.keys()) || (data.equippedCpTypingLevel is int && data.equippedCpTypingLevel >= -1 && data.equippedCpTypingLevel <= 20)) &&
              (!('equippedCpEntryVideoLevel' in data.keys()) || (data.equippedCpEntryVideoLevel is int && data.equippedCpEntryVideoLevel >= -1 && data.equippedCpEntryVideoLevel <= 20)) &&
              (!('equippedCpCollisionLevel' in data.keys()) || (data.equippedCpCollisionLevel is int && data.equippedCpCollisionLevel >= -1 && data.equippedCpCollisionLevel <= 20)) &&
+             (!('awardedRocketFrames' in data.keys()) || (data.awardedRocketFrames is map && data.awardedRocketFrames.size() <= 5)) &&
+             (!('equippedRocketFrameLevel' in data.keys()) || (data.equippedRocketFrameLevel is int && data.equippedRocketFrameLevel >= 0 && data.equippedRocketFrameLevel <= 5)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -340,7 +342,7 @@ service cloud.firestore {
                        request.auth.uid == userId &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'displayName', 'handle', 'avatarUrl', 'bio', 'gender', 'clubTag', 'coins', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'handle', 'avatarUrl', 'bio', 'gender', 'clubTag', 'coins', 'hp', 'equippedFrameLevel', 'equippedTypingLevel', 'equippedEntryVideoLevel', 'equippedCpFrameLevel', 'equippedCpTypingLevel', 'equippedCpEntryVideoLevel', 'equippedCpCollisionLevel', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'handle', 'avatarUrl', 'bio', 'gender', 'clubTag', 'coins', 'hp', 'equippedFrameLevel', 'equippedTypingLevel', 'equippedEntryVideoLevel', 'equippedCpFrameLevel', 'equippedCpTypingLevel', 'equippedCpEntryVideoLevel', 'equippedCpCollisionLevel', 'awardedRocketFrames', 'equippedRocketFrameLevel', 'createdAt', 'updatedAt']) &&
                        isValidUserProfile(incoming());
 
       allow update: if isSignedIn() &&
@@ -349,7 +351,7 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt && (
                          (request.auth.uid == userId &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'handle', 'avatarUrl', 'bio', 'gender', 'clubTag', 'coins', 'hp', 'equippedFrameLevel', 'equippedTypingLevel', 'equippedEntryVideoLevel', 'equippedCpFrameLevel', 'equippedCpTypingLevel', 'equippedCpEntryVideoLevel', 'equippedCpCollisionLevel', 'updatedAt'])) ||
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'handle', 'avatarUrl', 'bio', 'gender', 'clubTag', 'coins', 'hp', 'equippedFrameLevel', 'equippedTypingLevel', 'equippedEntryVideoLevel', 'equippedCpFrameLevel', 'equippedCpTypingLevel', 'equippedCpEntryVideoLevel', 'equippedCpCollisionLevel', 'awardedRocketFrames', 'equippedRocketFrameLevel', 'updatedAt'])) ||
                          (isAdmin() &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'hp', 'updatedAt']) &&
                           (!('coins' in incoming().diff(existing()).affectedKeys()) || incoming().coins >= existing().coins))
@@ -924,6 +926,7 @@ service cloud.firestore {
              data.winnerRewardCoins is map && data.winnerRewardCoins.size() <= 3 &&
              data.winnerRewardHp is map && data.winnerRewardHp.size() <= 3 &&
              data.claimedUids is list && data.claimedUids.size() <= 3 &&
+             (!('rewardFrameUrl' in data.keys()) || (data.rewardFrameUrl is string && data.rewardFrameUrl.size() <= 800)) &&
              isValidTimestamp(data.createdAt);
     }
 
@@ -934,7 +937,7 @@ service cloud.firestore {
                        isValidId(launchId) &&
                        incoming().launcherUid == request.auth.uid &&
                        incoming().keys().hasAll(['roomId', 'roomTitle', 'launcherUid', 'rocketLevel', 'targetCoins', 'totalRewardCoins', 'totalRewardHp', 'winnerUids', 'winnerNames', 'winnerAvatars', 'winnerContributions', 'winnerRewardCoins', 'winnerRewardHp', 'claimedUids', 'createdAt']) &&
-                       incoming().keys().hasOnly(['roomId', 'roomTitle', 'launcherUid', 'rocketLevel', 'targetCoins', 'totalRewardCoins', 'totalRewardHp', 'winnerUids', 'winnerNames', 'winnerAvatars', 'winnerContributions', 'winnerRewardCoins', 'winnerRewardHp', 'claimedUids', 'createdAt']) &&
+                       incoming().keys().hasOnly(['roomId', 'roomTitle', 'launcherUid', 'rocketLevel', 'targetCoins', 'totalRewardCoins', 'totalRewardHp', 'winnerUids', 'winnerNames', 'winnerAvatars', 'winnerContributions', 'winnerRewardCoins', 'winnerRewardHp', 'claimedUids', 'rewardFrameUrl', 'createdAt']) &&
                        isValidRocketLaunch(incoming()) &&
                        (incoming().claimedUids.size() == 0 ||
                         (incoming().claimedUids.size() == 1 &&
@@ -958,6 +961,9 @@ service cloud.firestore {
                        incoming().winnerContributions == existing().winnerContributions &&
                        incoming().winnerRewardCoins == existing().winnerRewardCoins &&
                        incoming().winnerRewardHp == existing().winnerRewardHp &&
+                       ((!('rewardFrameUrl' in existing().keys()) && !('rewardFrameUrl' in incoming().keys())) ||
+                        (('rewardFrameUrl' in existing().keys()) && ('rewardFrameUrl' in incoming().keys()) &&
+                         incoming().rewardFrameUrl == existing().rewardFrameUrl)) &&
                        incoming().createdAt == existing().createdAt &&
                        request.auth.uid in existing().winnerUids &&
                        !(request.auth.uid in existing().claimedUids) &&
@@ -967,6 +973,31 @@ service cloud.firestore {
                        incoming().diff(existing()).affectedKeys().hasOnly(['claimedUids']);
 
       allow delete: if isAdmin() && isValidId(launchId);
+    }
+
+    // 17. Admin-managed 5-Tier Rocket Reward Frame Configs
+    function isValidRocketTierConfig(data) {
+      return data.rocketLevel is int &&
+             data.rocketLevel in [1, 2, 3, 4, 5] &&
+             data.avatarFrameUrl is string && data.avatarFrameUrl.size() <= 800 &&
+             data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /rocket_tier_configs/{tierId} {
+      allow get: if isSignedIn() && isValidId(tierId);
+      allow list: if isSignedIn();
+
+      allow create, update: if isAdmin() &&
+                               isValidId(tierId) &&
+                               tierId in ['1', '2', '3', '4', '5'] &&
+                               incoming().updatedByUid == request.auth.uid &&
+                               string(incoming().rocketLevel) == tierId &&
+                               incoming().keys().hasAll(['rocketLevel', 'avatarFrameUrl', 'updatedByUid', 'updatedAt']) &&
+                               incoming().keys().hasOnly(['rocketLevel', 'avatarFrameUrl', 'updatedByUid', 'updatedAt']) &&
+                               isValidRocketTierConfig(incoming());
+
+      allow delete: if isAdmin() && isValidId(tierId);
     }
   }
 }

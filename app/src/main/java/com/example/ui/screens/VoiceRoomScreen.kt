@@ -136,6 +136,7 @@ import com.example.data.model.GiftCatalogItem
 import com.example.data.model.GiftEvent
 import com.example.data.model.LevelTierConfig
 import com.example.data.model.RocketLaunchEvent
+import com.example.data.model.RocketTierConfig
 import com.example.data.model.RoomKickLog
 import com.example.data.model.RoomMessage
 import com.example.data.model.RoomPresenceMember
@@ -331,6 +332,15 @@ fun VoiceRoomScreen(
     cpEntryVideoLevel: Long?,
     cpCollisionLevel: Long?,
   ) -> Unit = { _, _, _, _ -> },
+  rocketTierConfigs: Map<Int, RocketTierConfig> = emptyMap(),
+  ownAwardedRocketFrames: Map<String, String> = emptyMap(),
+  ownEquippedRocketFrameLevel: Long = 0L,
+  onSaveRocketTierConfig: (
+    rocketLevel: Int,
+    frameLink: String,
+    frameUri: Uri?,
+    onDone: () -> Unit,
+  ) -> Unit = { _, _, _, onDone -> onDone() },
 ) {
   val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
   val coroutineScope = rememberCoroutineScope()
@@ -827,14 +837,18 @@ fun VoiceRoomScreen(
         val cpRel = SwarUserIdentity.findAcceptedCpForUser(uid, acceptedCpLinks)
         val cpLvl = cpRel?.let { SwarUserIdentity.cpLevelInfoFor(it.cpXp, it.acceptedAtMs).level } ?: 0
         val cpChoice = if (uid == currentUserId) ownEquippedCpFrameLevel else (userProfiles[uid]?.equippedCpFrameLevel ?: -1L)
-        val cpExplicit = if (cpLvl > 0 && cpChoice > 0L) {
-          SwarUserIdentity.resolvedCpFrameUrl(cpLvl, cpLevelConfigs, cpChoice)
-        } else ""
-        val regular = SwarUserIdentity.resolvedFrameUrl(baseLevel, levelConfigs, baseEquippedFrame)
-        val cpAuto = if (cpLvl > 0 && baseEquippedFrame != 0L && cpChoice != 0L) {
-          SwarUserIdentity.resolvedCpFrameUrl(cpLvl, cpLevelConfigs, -1L)
-        } else ""
-        return cpExplicit.ifBlank { regular }.ifBlank { cpAuto }
+        val rocketFrames = if (uid == currentUserId) ownAwardedRocketFrames else (userProfiles[uid]?.awardedRocketFrames ?: emptyMap())
+        val rocketChoice = if (uid == currentUserId) ownEquippedRocketFrameLevel else (userProfiles[uid]?.equippedRocketFrameLevel ?: 0L)
+        return SwarUserIdentity.resolvedCombinedFrameUrl(
+          baseLevel = baseLevel,
+          levelConfigs = levelConfigs,
+          equippedFrameLevel = baseEquippedFrame,
+          cpLevel = cpLvl,
+          cpLevelConfigs = cpLevelConfigs,
+          equippedCpFrameLevel = cpChoice,
+          awardedRocketFrames = rocketFrames,
+          equippedRocketFrameLevel = rocketChoice,
+        )
       }
 
       fun resolveCombinedTypingForUid(uid: String, baseLevel: Int, baseEquippedTyping: Long): String {
@@ -1298,11 +1312,37 @@ fun VoiceRoomScreen(
         null
       }
       val entrySenderFrame = if (isEntryClip) {
-        if (activeFullScreenGift.senderUid == currentUserId) {
-          SwarUserIdentity.resolvedFrameUrl(entrySenderLevel ?: 1, levelConfigs, ownEquippedFrameLevel)
+        val senderRocketFrames = if (activeFullScreenGift.senderUid == currentUserId) {
+          ownAwardedRocketFrames
         } else {
-          SwarUserIdentity.resolvedFrameUrl(entrySenderProfile, levelConfigs)
+          entrySenderProfile?.awardedRocketFrames ?: emptyMap()
         }
+        val senderRocketChoice = if (activeFullScreenGift.senderUid == currentUserId) {
+          ownEquippedRocketFrameLevel
+        } else {
+          entrySenderProfile?.equippedRocketFrameLevel ?: 0L
+        }
+        val senderCpRel = SwarUserIdentity.findAcceptedCpForUser(activeFullScreenGift.senderUid, acceptedCpLinks)
+        val senderCpLvl = senderCpRel?.let { SwarUserIdentity.cpLevelInfoFor(it.cpXp, it.acceptedAtMs).level } ?: 0
+        val senderCpChoice = if (activeFullScreenGift.senderUid == currentUserId) {
+          ownEquippedCpFrameLevel
+        } else {
+          entrySenderProfile?.equippedCpFrameLevel ?: -1L
+        }
+        SwarUserIdentity.resolvedCombinedFrameUrl(
+          baseLevel = entrySenderLevel ?: 1,
+          levelConfigs = levelConfigs,
+          equippedFrameLevel = if (activeFullScreenGift.senderUid == currentUserId) {
+            ownEquippedFrameLevel
+          } else {
+            entrySenderProfile?.equippedFrameLevel ?: -1L
+          },
+          cpLevel = senderCpLvl,
+          cpLevelConfigs = cpLevelConfigs,
+          equippedCpFrameLevel = senderCpChoice,
+          awardedRocketFrames = senderRocketFrames,
+          equippedRocketFrameLevel = senderRocketChoice,
+        )
       } else {
         ""
       }
@@ -1330,6 +1370,10 @@ fun VoiceRoomScreen(
   if (showRocketDetailsDialog) {
     RocketDetailsDialog(
       rocketState = roomRocketState,
+      rocketTierConfigs = rocketTierConfigs,
+      isAdminUser = isAdminUser,
+      isUploadingMedia = isUploadingMedia,
+      onSaveRocketTierConfig = onSaveRocketTierConfig,
       onDismiss = { showRocketDetailsDialog = false },
     )
   }
@@ -1390,15 +1434,28 @@ fun VoiceRoomScreen(
           sheetCpRel?.let { SwarUserIdentity.cpLevelInfoFor(it.cpXp, it.acceptedAtMs).level } ?: 0
         }
         val sheetCpFrameChoice = if (isSelf) ownEquippedCpFrameLevel else (remoteProfile?.equippedCpFrameLevel ?: -1L)
-        val activeFrameUrl = remember(levelInfo.level, levelConfigs, sheetEquippedFrame, sheetCpLevel, cpLevelConfigs, sheetCpFrameChoice) {
-          val cpExplicit = if (sheetCpLevel > 0 && sheetCpFrameChoice > 0L) {
-            SwarUserIdentity.resolvedCpFrameUrl(sheetCpLevel, cpLevelConfigs, sheetCpFrameChoice)
-          } else ""
-          val regular = SwarUserIdentity.resolvedFrameUrl(levelInfo.level, levelConfigs, sheetEquippedFrame)
-          val cpAuto = if (sheetCpLevel > 0 && sheetEquippedFrame != 0L && sheetCpFrameChoice != 0L) {
-            SwarUserIdentity.resolvedCpFrameUrl(sheetCpLevel, cpLevelConfigs, -1L)
-          } else ""
-          cpExplicit.ifBlank { regular }.ifBlank { cpAuto }
+        val sheetRocketFrames = if (isSelf) ownAwardedRocketFrames else (remoteProfile?.awardedRocketFrames ?: emptyMap())
+        val sheetRocketFrameChoice = if (isSelf) ownEquippedRocketFrameLevel else (remoteProfile?.equippedRocketFrameLevel ?: 0L)
+        val activeFrameUrl = remember(
+          levelInfo.level,
+          levelConfigs,
+          sheetEquippedFrame,
+          sheetCpLevel,
+          cpLevelConfigs,
+          sheetCpFrameChoice,
+          sheetRocketFrames,
+          sheetRocketFrameChoice,
+        ) {
+          SwarUserIdentity.resolvedCombinedFrameUrl(
+            baseLevel = levelInfo.level,
+            levelConfigs = levelConfigs,
+            equippedFrameLevel = sheetEquippedFrame,
+            cpLevel = sheetCpLevel,
+            cpLevelConfigs = cpLevelConfigs,
+            equippedCpFrameLevel = sheetCpFrameChoice,
+            awardedRocketFrames = sheetRocketFrames,
+            equippedRocketFrameLevel = sheetRocketFrameChoice,
+          )
         }
         // 1. Top Circular DP with Animated Level Frame
         FramedUserAvatar(

@@ -419,6 +419,7 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
   val emojiUploadError by viewModel.emojiUploadError.collectAsStateWithLifecycle()
   val levelConfigs by viewModel.levelConfigs.collectAsStateWithLifecycle()
   val cpLevelConfigs by viewModel.cpLevelConfigs.collectAsStateWithLifecycle()
+  val rocketTierConfigs by viewModel.rocketTierConfigs.collectAsStateWithLifecycle()
   val claimedLevelTiers by viewModel.claimedLevelTiers.collectAsStateWithLifecycle()
   val activeRoomPresence by viewModel.activeRoomPresence.collectAsStateWithLifecycle()
   val configuredGithubRepo by viewModel.configuredGithubRepo.collectAsStateWithLifecycle()
@@ -788,6 +789,12 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
         onEquipCpCosmetic = { frLvl, typLvl, entLvl, colLvl ->
           viewModel.equipCpCosmetic(frLvl, typLvl, entLvl, colLvl)
         },
+        rocketTierConfigs = rocketTierConfigs,
+        ownAwardedRocketFrames = userProfile?.awardedRocketFrames.orEmpty(),
+        ownEquippedRocketFrameLevel = userProfile?.equippedRocketFrameLevel ?: 0L,
+        onSaveRocketTierConfig = { lvl, frameLink, frameUri, onDone ->
+          viewModel.saveRocketTierConfig(lvl, frameLink, frameUri, onDone)
+        },
       )
       SnackbarHost(
         hostState = snackbarHostState,
@@ -1009,6 +1016,9 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
           },
           onEquipCpCosmetic = { frLvl, typLvl, entLvl, colLvl ->
             viewModel.equipCpCosmetic(frLvl, typLvl, entLvl, colLvl)
+          },
+          onEquipRocketFrame = { rocketLvl ->
+            viewModel.equipRocketFrame(rocketLvl)
           },
         )
       }

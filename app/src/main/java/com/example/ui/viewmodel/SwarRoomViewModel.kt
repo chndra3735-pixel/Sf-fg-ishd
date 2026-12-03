@@ -31,6 +31,7 @@ import com.example.data.model.GiftEvent
 import com.example.data.model.LevelTierConfig
 import com.example.data.model.MomentPost
 import com.example.data.model.RocketLaunchEvent
+import com.example.data.model.RocketTierConfig
 import com.example.data.model.RoomKickLog
 import com.example.data.model.RoomMessage
 import com.example.data.model.RoomPresenceMember
@@ -300,6 +301,12 @@ class SwarRoomViewModel(
   // --- 20-Level CP Cards Rewards & Seat Heart-Collision Configs ---
   val cpLevelConfigs: StateFlow<Map<Int, CpLevelTierConfig>> =
     repository.observeCpLevelConfigs()
+      .catch { emit(emptyMap()) }
+      .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+  // --- 5-Tier Rocket Reward Frame Link Configs (Admin managed) ---
+  val rocketTierConfigs: StateFlow<Map<Int, RocketTierConfig>> =
+    repository.observeRocketTierConfigs()
       .catch { emit(emptyMap()) }
       .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
@@ -912,11 +919,14 @@ class SwarRoomViewModel(
               viewModelScope.launch {
                 try {
                   repository.claimRocketLaunchReward(launch.id).onSuccess { (c, h) ->
-                    if (c > 0L || h > 0L) {
+                    val frameWon = launch.rewardFrameUrl.isNotBlank()
+                    if (c > 0L || h > 0L || frameWon) {
+                      val frameNote = if (frameWon) " व LV.${launch.rocketLevel} रॉकेट फ्रेम" else ""
                       _events.tryEmit(
-                        "🚀 रॉकेट LV.${launch.rocketLevel} ब्लास्ट इनाम: +${SwarUserIdentity.formatIndianNumber(c)} कॉइंस और +${SwarUserIdentity.formatIndianNumber(h)} HP आपके लेवल में जुड़ गए!"
+                        "🚀 रॉकेट LV.${launch.rocketLevel} ब्लास्ट इनाम: +${SwarUserIdentity.formatIndianNumber(c)} कॉइंस, +${SwarUserIdentity.formatIndianNumber(h)} HP$frameNote मिल गया!"
                       )
                     }
+                    launch.winnerUids.filter { it.isNotBlank() && it != currentUserId }.forEach { loadUserProfile(it) }
                   }
                 } finally {
                   claimingRocketLaunchIds.remove(launch.id)
@@ -932,16 +942,21 @@ class SwarRoomViewModel(
                 createdMs >= (joinedAt + serverClockOffsetMs) - 30_000L
               if (isPostInitialLaunchSnapshot || isRecentEnough) {
                 _activeRocketLaunchEvent.value = launch
+                launch.winnerUids.filter { it.isNotBlank() && it != currentUserId }.forEach { loadUserProfile(it) }
                 if (launch.launcherUid == currentUserId && currentUserId in launch.winnerUids) {
                   val myCoins = launch.winnerRewardCoins[currentUserId] ?: 0L
                   val myHp = launch.winnerRewardHp[currentUserId] ?: 0L
-                  if (myCoins > 0L || myHp > 0L) {
+                  val frameWon = launch.rewardFrameUrl.isNotBlank()
+                  if (myCoins > 0L || myHp > 0L || frameWon) {
+                    val frameNote = if (frameWon) " व LV.${launch.rocketLevel} रॉकेट फ्रेम" else ""
                     _events.tryEmit(
-                      "🚀 रॉकेट LV.${launch.rocketLevel} ब्लास्ट इनाम: +${SwarUserIdentity.formatIndianNumber(myCoins)} कॉइंस और +${SwarUserIdentity.formatIndianNumber(myHp)} HP आपके लेवल में जुड़ गए!"
+                      "🚀 रॉकेट LV.${launch.rocketLevel} ब्लास्ट इनाम: +${SwarUserIdentity.formatIndianNumber(myCoins)} कॉइंस, +${SwarUserIdentity.formatIndianNumber(myHp)} HP$frameNote मिल गया!"
                     )
                   }
                 }
               }
+            } else if (launch.rewardFrameUrl.isNotBlank() && launch.claimedUids.isNotEmpty()) {
+              launch.claimedUids.filter { it.isNotBlank() && it != currentUserId }.forEach { loadUserProfile(it) }
             }
           }
         if (handledInitialRocketLaunchToken != visitToken) {
@@ -965,9 +980,11 @@ class SwarRoomViewModel(
                 viewModelScope.launch {
                   try {
                     repository.claimRocketLaunchReward(launch.id).onSuccess { (c, h) ->
-                      if (c > 0L || h > 0L) {
+                      val frameWon = launch.rewardFrameUrl.isNotBlank()
+                      if (c > 0L || h > 0L || frameWon) {
+                        val frameNote = if (frameWon) " व LV.${launch.rocketLevel} रॉकेट फ्रेम" else ""
                         _events.tryEmit(
-                          "🚀 रॉकेट LV.${launch.rocketLevel} ब्लास्ट इनाम: +${SwarUserIdentity.formatIndianNumber(c)} कॉइंस और +${SwarUserIdentity.formatIndianNumber(h)} HP आपके लेवल में जुड़ गए!"
+                          "🚀 रॉकेट LV.${launch.rocketLevel} ब्लास्ट इनाम: +${SwarUserIdentity.formatIndianNumber(c)} कॉइंस, +${SwarUserIdentity.formatIndianNumber(h)} HP$frameNote मिल गया!"
                         )
                       }
                     }
@@ -3560,7 +3577,13 @@ class SwarRoomViewModel(
     val nextEntry = (cpEntryVideoLevel ?: profile.equippedCpEntryVideoLevel).coerceIn(-1L, 20L)
     val nextCollision = (cpCollisionLevel ?: profile.equippedCpCollisionLevel).coerceIn(-1L, 20L)
     viewModelScope.launch {
-      repository.updateEquippedCpCosmetics(nextFrame, nextTyping, nextEntry, nextCollision)
+      repository.updateEquippedCpCosmetics(
+        cpFrameLevel = nextFrame,
+        cpTypingLevel = nextTyping,
+        cpEntryVideoLevel = nextEntry,
+        cpCollisionLevel = nextCollision,
+        clearRocketFrame = (cpFrameLevel != null),
+      )
         .onSuccess {
           val msg = if (nextFrame == 0L && nextTyping == 0L && nextEntry == 0L && nextCollision == 0L) {
             "CP स्टाइल सादा सेट किया गया"
@@ -3571,6 +3594,91 @@ class SwarRoomViewModel(
         }
         .onFailure { err ->
           _events.tryEmit(err.message ?: "CP स्टाइल बदलने में त्रुटि")
+        }
+    }
+  }
+
+  fun saveRocketTierConfig(
+    rocketLevel: Int,
+    frameLink: String,
+    frameImageUri: Uri? = null,
+    onDone: () -> Unit = {},
+  ) {
+    if (!isAdminUser) {
+      _events.tryEmit("केवल एडमिन Gmail (chndra3735@gmail.com) से ही रॉकेट फ्रेम लिंक सेव किया जा सकता है।")
+      return
+    }
+    val safeLevel = rocketLevel.coerceIn(1, 5)
+    viewModelScope.launch {
+      _isUploadingMedia.value = true
+      try {
+        var finalFrameUrl = VideoLinkResolver.extractFirstHttpUrl(frameLink)
+        if (frameImageUri != null) {
+          val up = supabaseStorage.uploadMediaFromUri(
+            uri = frameImageUri,
+            folder = "rocket_frames",
+            uid = currentUserId,
+            isVideo = false,
+          )
+          up.onSuccess { finalFrameUrl = it }
+            .onFailure { err ->
+              _events.tryEmit(err.message ?: "रॉकेट फ्रेम अपलोड विफल")
+              return@launch
+            }
+        } else if (finalFrameUrl.isNotBlank() && finalFrameUrl.length <= 800 &&
+          !finalFrameUrl.lowercase().let {
+            it.contains(".gif") || it.contains(".png") || it.contains(".webp") || it.contains(".jpg") || it.contains(".jpeg") || it.contains("supabase.co")
+          }
+        ) {
+          kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            VideoLinkResolver.resolveImageUrl(finalFrameUrl)
+          }.onSuccess { resolved ->
+            if (resolved.length <= 800) finalFrameUrl = resolved
+          }
+        }
+
+        val cleanUrl = finalFrameUrl.trim().take(800)
+        repository.upsertRocketTierConfig(safeLevel, cleanUrl)
+          .onSuccess {
+            val msg = if (cleanUrl.isBlank()) {
+              "रॉकेट LV.$safeLevel फ्रेम लिंक हटा दिया गया।"
+            } else {
+              "रॉकेट LV.$safeLevel इनाम फ्रेम लिंक सेव हो गया! विजेताओं को ऑटो-मिलेगा 👑"
+            }
+            _events.tryEmit(msg)
+            onDone()
+          }
+          .onFailure { err ->
+            _events.tryEmit(err.message ?: "रॉकेट फ्रेम सेव करने में त्रुटि")
+          }
+      } finally {
+        _isUploadingMedia.value = false
+      }
+    }
+  }
+
+  fun equipRocketFrame(rocketLevel: Long) {
+    val profile = currentProfileOrDefault()
+    val safeLevel = rocketLevel.coerceIn(0L, 5L)
+    if (safeLevel in 1L..5L) {
+      val wonUrl = profile.awardedRocketFrames[safeLevel.toString()]?.trim().orEmpty()
+      if (wonUrl.isBlank()) {
+        _events.tryEmit("रॉकेट LV.$safeLevel फ्रेम टॉप-3 विजेता बनने पर मिलेगा।")
+        return
+      }
+    }
+    viewModelScope.launch {
+      repository.updateEquippedRocketFrame(safeLevel)
+        .onSuccess {
+          val msg = if (safeLevel == 0L) {
+            "रॉकेट फ्रेम उतारा गया ✓"
+          } else {
+            "रॉकेट LV.$safeLevel विजेता फ्रेम पहना गया 👑"
+          }
+          _events.tryEmit(msg)
+        }
+        .onFailure { err ->
+          _events.tryEmit(err.message ?: "रॉकेट फ्रेम बदलने में त्रुटि")
         }
     }
   }

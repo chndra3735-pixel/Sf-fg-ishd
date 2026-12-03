@@ -21,6 +21,8 @@
         "equippedCpTypingLevel": { "type": "integer", "description": "Chosen unlocked CP typing banner level (-1=auto, 0=none, 1..20)." },
         "equippedCpEntryVideoLevel": { "type": "integer", "description": "Chosen unlocked CP entry video level (-1=auto, 0=none, 1..20)." },
         "equippedCpCollisionLevel": { "type": "integer", "description": "Chosen unlocked CP adjacent-seat heart collision level (-1=auto, 0=none, 1..20)." },
+        "awardedRocketFrames": { "type": "object", "description": "Map of rocket tier level (1..5) to won DP frame URL." },
+        "equippedRocketFrameLevel": { "type": "integer", "description": "Equipped rocket reward frame level (0=none, 1..5=tier)." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
       },
@@ -418,9 +420,22 @@
         "winnerRewardCoins": { "type": "object" },
         "winnerRewardHp": { "type": "object" },
         "claimedUids": { "type": "array" },
+        "rewardFrameUrl": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["roomId", "roomTitle", "launcherUid", "rocketLevel", "targetCoins", "totalRewardCoins", "totalRewardHp", "winnerUids", "winnerNames", "winnerAvatars", "winnerContributions", "winnerRewardCoins", "winnerRewardHp", "claimedUids", "createdAt"]
+    },
+    "RocketTierConfig": {
+      "title": "RocketTierConfig",
+      "description": "Admin-managed DP reward frame link configured per rocket level (1..5).",
+      "type": "object",
+      "properties": {
+        "rocketLevel": { "type": "integer" },
+        "avatarFrameUrl": { "type": "string" },
+        "updatedByUid": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["rocketLevel", "avatarFrameUrl", "updatedByUid", "updatedAt"]
     }
   },
   "firestore": {
@@ -510,7 +525,11 @@
     },
     "/rocket_launches/{launchId}": {
       "schema": { "$ref": "#/entities/RocketLaunchEvent" },
-      "description": "Atomic rocket blast payout records for Top-3 contributors (Coins + HP)."
+      "description": "Atomic rocket blast payout records for Top-3 contributors (Coins + HP + won frame)."
+    },
+    "/rocket_tier_configs/{tierId}": {
+      "schema": { "$ref": "#/entities/RocketTierConfig" },
+      "description": "Admin-managed per-tier rocket DP frame reward links (1..5)."
     }
   }
 }
