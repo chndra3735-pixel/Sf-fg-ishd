@@ -937,31 +937,12 @@ class ExampleRobolectricTest {
       }
     }
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("lobby_rocket_preview_card").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("lobby_rocket_launch_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("lobby_rocket_preview_card").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("lobby_rocket_launch_button").assertDoesNotExist()
     composeTestRule.onNodeWithTag("room_lock_badge_room_pin_1", useUnmergedTree = true).assertIsDisplayed()
     composeTestRule.onNodeWithTag("room_card_room_pin_1").performClick()
     composeTestRule.waitForIdle()
     assertEquals("room_pin_1", clickedRoomId)
-
-    // Tapping rocket tier button 5 switches to LV.5 and launches the LV.5 rocket
-    composeTestRule.onNodeWithTag("lobby_rocket_tier_btn_5").performClick()
-    composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("lobby_rocket_level_chip", useUnmergedTree = true).assertIsDisplayed()
-
-    // Tapping the first-page Launch button opens the full-screen rocket animation and dismisses cleanly
-    composeTestRule.mainClock.autoAdvance = false
-    try {
-      composeTestRule.onNodeWithTag("lobby_rocket_launch_button").performClick()
-      composeTestRule.mainClock.advanceTimeBy(800L)
-      composeTestRule.onNodeWithTag("full_screen_rocket_launch_overlay").assertIsDisplayed()
-      composeTestRule.onNodeWithTag("rocket_launch_rank1_dp").assertIsDisplayed()
-      composeTestRule.onNodeWithTag("rocket_launch_skip_button").performClick()
-      composeTestRule.mainClock.advanceTimeBy(100L)
-      composeTestRule.onNodeWithTag("full_screen_rocket_launch_overlay").assertDoesNotExist()
-    } finally {
-      composeTestRule.mainClock.autoAdvance = true
-    }
   }
 
   @Test

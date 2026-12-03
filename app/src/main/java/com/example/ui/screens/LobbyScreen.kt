@@ -59,17 +59,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.R
-import com.example.data.model.RocketLaunchEvent
-import com.example.data.model.SwarUserIdentity
 import com.example.data.model.VoiceRoom
-import com.example.ui.components.FullScreenRocketLaunchOverlay
 import com.example.ui.components.LiveEqualizerBars
-import com.example.ui.components.LobbyRocketPreviewCard
 import com.example.ui.components.UserAvatar
 import com.example.ui.theme.SwarCoral
 import com.example.ui.theme.SwarCyan
@@ -97,8 +90,6 @@ fun LobbyScreen(
   var selectedTab by remember { mutableStateOf("लोकप्रिय") }
   var isSearchOpen by remember { mutableStateOf(false) }
   var searchQuery by remember { mutableStateOf("") }
-  var previewRocketLevel by remember { mutableIntStateOf(1) }
-  var previewRocketLaunchEvent by remember { mutableStateOf<RocketLaunchEvent?>(null) }
 
   Column(
     modifier = Modifier
@@ -228,47 +219,6 @@ fun LobbyScreen(
       }
     }
 
-    LobbyRocketPreviewCard(
-      selectedLevel = previewRocketLevel,
-      onCycleLevel = {
-        previewRocketLevel = SwarUserIdentity.nextRocketLevel(previewRocketLevel)
-      },
-      onSelectLevel = { level ->
-        previewRocketLevel = level.coerceIn(1, 5)
-      },
-      onLaunchClick = {
-        val spec = SwarUserIdentity.rocketTierSpec(previewRocketLevel)
-        previewRocketLaunchEvent = RocketLaunchEvent(
-          id = "preview_rocket_${previewRocketLevel}_${System.currentTimeMillis()}",
-          roomId = "lobby_preview",
-          rocketLevel = previewRocketLevel,
-          totalRewardCoins = spec.rewardCoins,
-          totalRewardHp = spec.rewardHp,
-          winnerUids = listOf("preview_1", "preview_2", "preview_3"),
-          winnerNames = mapOf(
-            "preview_1" to "रॉकेट सवार #1",
-            "preview_2" to "पार्टनर #2",
-            "preview_3" to "पार्टनर #3",
-          ),
-          winnerRewardCoins = mapOf(
-            "preview_1" to (spec.rewardCoins / 3L + spec.rewardCoins % 3L),
-            "preview_2" to (spec.rewardCoins / 3L),
-            "preview_3" to (spec.rewardCoins / 3L),
-          ),
-          winnerRewardHp = mapOf(
-            "preview_1" to (spec.rewardHp / 3L + spec.rewardHp % 3L),
-            "preview_2" to (spec.rewardHp / 3L),
-            "preview_3" to (spec.rewardHp / 3L),
-          ),
-          winnerContributions = mapOf(
-            "preview_1" to (spec.targetCoins / 2L),
-            "preview_2" to (spec.targetCoins / 3L),
-            "preview_3" to (spec.targetCoins / 6L),
-          ),
-        )
-      },
-    )
-
     when (roomsState) {
       is UiState.Loading -> {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -329,22 +279,6 @@ fun LobbyScreen(
           }
         }
       }
-    }
-  }
-
-  val activePreviewLaunch = previewRocketLaunchEvent
-  if (activePreviewLaunch != null) {
-    Dialog(
-      onDismissRequest = { previewRocketLaunchEvent = null },
-      properties = DialogProperties(
-        usePlatformDefaultWidth = false,
-        decorFitsSystemWindows = false,
-      ),
-    ) {
-      FullScreenRocketLaunchOverlay(
-        event = activePreviewLaunch,
-        onDismiss = { previewRocketLaunchEvent = null },
-      )
     }
   }
 }
