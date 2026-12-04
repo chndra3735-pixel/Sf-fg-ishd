@@ -3587,6 +3587,136 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("edit_profile_dialog").assertIsDisplayed()
   }
+
+  @Test
+  fun `selecting distinct uploaded emojis with same label plays each clicked emoji on seat`() {
+    val emoji1 = com.example.data.model.EmojiCatalogItem(
+      id = "emo_up_1",
+      createdByUid = "admin_uid",
+      label = "लिंक इमोजी",
+      category = "ट्रेंडिंग",
+      symbol = "",
+      imageUrl = "https://example.com/emoji_one.gif",
+    )
+    val emoji2 = com.example.data.model.EmojiCatalogItem(
+      id = "emo_up_2",
+      createdByUid = "admin_uid",
+      label = "लिंक इमोजी",
+      category = "ट्रेंडिंग",
+      symbol = "",
+      imageUrl = "https://example.com/emoji_two.gif",
+    )
+    val emoji3 = com.example.data.model.EmojiCatalogItem(
+      id = "emo_up_3",
+      createdByUid = "admin_uid",
+      label = "लिंक इमोजी",
+      category = "ट्रेंडिंग",
+      symbol = "",
+      imageUrl = "https://example.com/emoji_three.gif",
+    )
+    val customCatalog = listOf(emoji1, emoji2, emoji3) + com.example.data.model.SwarCatalogDefaults.builtInEmojis
+    val room = com.example.data.model.VoiceRoom(
+      id = "room_multi_emoji",
+      ownerId = "host_1",
+      ownerName = "होस्ट",
+      title = "इमोजी टेस्ट रूम",
+      roomCode = "777888",
+      seatCount = 8L,
+      isLive = true,
+      isPublic = true,
+    )
+    val seats = listOf(
+      com.example.data.model.RoomSeat(
+        id = "seat_0",
+        roomId = room.id,
+        seatIndex = 0L,
+        occupantUid = "host_1",
+        occupantName = "होस्ट",
+        isMuted = false,
+      ),
+    )
+
+    var roomMessages by mutableStateOf<List<RoomMessage>>(emptyList())
+    var seq = 0
+
+    composeTestRule.setContent {
+      SwarRoomTheme {
+        com.example.ui.screens.VoiceRoomScreen(
+          room = room,
+          seats = seats,
+          messages = roomMessages,
+          currentUserId = "host_1",
+          isAdminUser = false,
+          isUploadingMedia = false,
+          userCoins = 1000L,
+          emojiCatalog = customCatalog,
+          giftCatalog = emptyList(),
+          latestMarqueeGift = null,
+          activeFullScreenGift = null,
+          isMicMuted = true,
+          isSpeakerOn = true,
+          isMonitorLoopbackOn = false,
+          micAudioLevel = 0f,
+          onLeaveRoom = {},
+          onSeatTapped = { _, _, _ -> },
+          onLeaveSeat = {},
+          onToggleSeatLock = {},
+          onToggleMic = { _, _ -> },
+          onAudioPermissionGranted = {},
+          onToggleSpeaker = {},
+          onToggleMonitorLoopback = {},
+          onSendMessage = { _, _ -> },
+          onSendEmoji = { item ->
+            seq++
+            roomMessages = roomMessages + RoomMessage(
+              id = "msg_emo_$seq",
+              roomId = room.id,
+              senderUid = "host_1",
+              senderName = "होस्ट",
+              text = "${item.symbol} ${item.label}".trim(),
+              messageType = "emoji",
+              emojiId = item.id,
+              emojiImageUrl = item.imageUrl,
+              emojiSymbol = item.symbol,
+              createdAt = null,
+            )
+          },
+          onAddCustomEmoji = { _, _, _, _, _, _ -> },
+          onUpdateCustomEmoji = { _, _, _, _, _, _, _, _ -> },
+          onDeleteCustomEmoji = { _, _ -> },
+          onSendGift = { _, _, _, _ -> },
+          onAddCustomGift = { _, _, _, _, _, _, _, _ -> },
+          onUpdateCustomGift = { _, _, _, _, _, _, _, _, _, _, _ -> },
+          onDeleteCustomGift = { _, _ -> },
+          onDismissFullScreenGift = {},
+          onClaimBonusCoins = {},
+          onUpdateRoomSettings = { _, _, _ -> },
+          onStartDirectChat = { _, _, _ -> },
+          onShowToast = {},
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    // Open emoji sheet and tap the 2nd uploaded emoji (sharing exact same label "लिंक इमोजी")
+    composeTestRule.onNodeWithTag("open_emoji_panel_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("emoji_item_emo_up_2").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("seat_emoji_overlay", useUnmergedTree = true).assertIsDisplayed()
+    composeTestRule.onNodeWithTag("seat_emoji_item_emo_up_2", useUnmergedTree = true).assertExists()
+
+    // Open emoji sheet again and tap the 3rd uploaded emoji
+    composeTestRule.onNodeWithTag("open_emoji_panel_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("emoji_item_emo_up_3").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("seat_emoji_overlay", useUnmergedTree = true).assertIsDisplayed()
+    composeTestRule.onNodeWithTag("seat_emoji_item_emo_up_3", useUnmergedTree = true).assertExists()
+    composeTestRule.onNodeWithTag("seat_emoji_item_emo_up_2", useUnmergedTree = true).assertDoesNotExist()
+  }
 }
 
 

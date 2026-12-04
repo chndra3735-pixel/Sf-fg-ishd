@@ -484,6 +484,7 @@ fun TypingBannerChatBubble(
   badgeTag: String = "",
   bannerUrl: String = "",
   messageType: String = "text",
+  emojiImageUrl: String = "",
   modifier: Modifier = Modifier,
   onClick: (() -> Unit)? = null,
 ) {
@@ -504,6 +505,7 @@ fun TypingBannerChatBubble(
         messageText = messageText,
         badgeTag = badgeTag,
         messageType = messageType,
+        emojiImageUrl = emojiImageUrl,
         hasBanner = false,
         titleColor = SwarCyan,
         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -683,6 +685,7 @@ fun TypingBannerChatBubble(
         messageText = messageText,
         badgeTag = badgeTag,
         messageType = messageType,
+        emojiImageUrl = emojiImageUrl,
         hasBanner = true,
         titleColor = palette.titleColor,
         badgeBgColor = palette.badgeBg,
@@ -786,6 +789,7 @@ private fun TypingBannerMessageRow(
   messageText: String,
   badgeTag: String,
   messageType: String,
+  emojiImageUrl: String = "",
   hasBanner: Boolean,
   titleColor: Color,
   badgeBgColor: Color = Color(0xCC241547),
@@ -923,6 +927,18 @@ private fun TypingBannerMessageRow(
       },
       style = MaterialTheme.typography.bodySmall,
     )
+    val cleanEmojiUrl = emojiImageUrl.trim()
+    if (messageType == "emoji" && cleanEmojiUrl.isNotBlank()) {
+      Spacer(modifier = Modifier.width(6.dp))
+      AsyncImage(
+        model = cleanEmojiUrl,
+        contentDescription = "भेजा गया इमोजी",
+        modifier = Modifier
+          .size(22.dp)
+          .clip(RoundedCornerShape(6.dp)),
+        contentScale = ContentScale.Fit,
+      )
+    }
   }
 }
 

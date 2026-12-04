@@ -172,6 +172,9 @@ service cloud.firestore {
              data.text is string && data.text.size() >= 1 && data.text.size() <= 500 &&
              data.messageType in ['text', 'join', 'gift', 'emoji'] &&
              data.badgeTag is string && data.badgeTag.size() <= 24 &&
+             (!('emojiId' in data) || (data.emojiId is string && data.emojiId.size() <= 128)) &&
+             (!('emojiImageUrl' in data) || (data.emojiImageUrl is string && data.emojiImageUrl.size() <= 800)) &&
+             (!('emojiSymbol' in data) || (data.emojiSymbol is string && data.emojiSymbol.size() <= 16)) &&
              isValidTimestamp(data.createdAt);
     }
 
@@ -485,7 +488,7 @@ service cloud.firestore {
                          incoming().roomId == roomId &&
                          incoming().senderUid == request.auth.uid &&
                          incoming().keys().hasAll(['roomId', 'roomOwnerId', 'isRoomPublic', 'senderUid', 'senderName', 'senderAvatarUrl', 'text', 'messageType', 'badgeTag', 'createdAt']) &&
-                         incoming().keys().hasOnly(['roomId', 'roomOwnerId', 'isRoomPublic', 'senderUid', 'senderName', 'senderAvatarUrl', 'text', 'messageType', 'badgeTag', 'createdAt']) &&
+                         incoming().keys().hasOnly(['roomId', 'roomOwnerId', 'isRoomPublic', 'senderUid', 'senderName', 'senderAvatarUrl', 'text', 'messageType', 'badgeTag', 'createdAt', 'emojiId', 'emojiImageUrl', 'emojiSymbol']) &&
                          isValidRoomMessage(incoming()) &&
                          exists(/databases/$(database)/documents/rooms/$(roomId));
 

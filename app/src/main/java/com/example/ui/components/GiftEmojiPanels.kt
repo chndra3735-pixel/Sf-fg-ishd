@@ -288,7 +288,10 @@ fun EmojiPanelSheet(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
-        items(filteredEmojis, key = { it.id.ifBlank { "${it.category}_${it.label}" } }) { item ->
+        items(
+          filteredEmojis,
+          key = { it.id.ifBlank { "${it.category}_${it.label}_${it.imageUrl}_${it.symbol}" } },
+        ) { item ->
           val isCustomEmoji = !item.id.startsWith("def_") && item.createdByUid.isNotBlank()
           val isItemLocked = SwarCatalogDefaults.isCpLoveEmojiCategory(item.category) && activeOwnCp == null
           Surface(
@@ -1354,9 +1357,18 @@ private fun AddEmojiAdminDialog(
         Button(
           onClick = {
             val cleanLink = emojiLinkUrl.trim()
+            val linkFileLabel = runCatching {
+              android.net.Uri.parse(cleanLink).lastPathSegment
+                ?.substringBeforeLast('.')
+                ?.replace(Regex("[-_]+"), " ")
+                ?.trim()
+                ?.takeIf { it.isNotBlank() && it.length >= 2 && it.any { ch -> ch.isLetter() } }
+                ?.take(24)
+            }.getOrNull()
             val fallbackLabel = when {
               label.isNotBlank() -> label
               pickedFileName.isNotBlank() -> pickedFileName.substringBeforeLast('.').take(30)
+              !linkFileLabel.isNullOrBlank() -> linkFileLabel
               cleanLink.isNotBlank() -> "लिंक इमोजी"
               else -> "नया इमोजी"
             }.ifBlank { "नया इमोजी" }

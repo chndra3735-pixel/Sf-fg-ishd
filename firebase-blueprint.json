@@ -89,6 +89,9 @@
         "text": { "type": "string" },
         "messageType": { "type": "string", "enum": ["text", "join", "gift", "emoji"] },
         "badgeTag": { "type": "string" },
+        "emojiId": { "type": "string" },
+        "emojiImageUrl": { "type": "string" },
+        "emojiSymbol": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["roomId", "roomOwnerId", "isRoomPublic", "senderUid", "senderName", "senderAvatarUrl", "text", "messageType", "badgeTag", "createdAt"]

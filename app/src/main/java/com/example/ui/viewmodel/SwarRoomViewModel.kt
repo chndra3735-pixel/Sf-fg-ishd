@@ -1945,7 +1945,13 @@ class SwarRoomViewModel(
 
   // --- Room Real-Time Text Chat & Gifts ---
 
-  fun sendRoomText(text: String, messageType: String = "text") {
+  fun sendRoomText(
+    text: String,
+    messageType: String = "text",
+    emojiId: String = "",
+    emojiImageUrl: String = "",
+    emojiSymbol: String = "",
+  ) {
     val room = activeRoom.value ?: return
     if (text.isBlank()) return
     val profile = currentProfileOrDefault()
@@ -1955,6 +1961,9 @@ class SwarRoomViewModel(
         sender = profile,
         text = text,
         messageType = messageType,
+        emojiId = emojiId,
+        emojiImageUrl = emojiImageUrl,
+        emojiSymbol = emojiSymbol,
       ).onSuccess {
         if (messageType in listOf("text", "emoji")) {
           runCatching {
@@ -4005,8 +4014,14 @@ class SwarRoomViewModel(
     val display = buildString {
       if (item.symbol.isNotBlank()) append(item.symbol).append(" ")
       append(item.label)
-    }.trim()
-    sendRoomText(display, "emoji")
+    }.trim().ifBlank { "इमोजी" }
+    sendRoomText(
+      text = display,
+      messageType = "emoji",
+      emojiId = item.id,
+      emojiImageUrl = item.imageUrl,
+      emojiSymbol = item.symbol,
+    )
   }
 
   fun sendGift(

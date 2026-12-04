@@ -339,7 +339,10 @@ fun GuestPreviewSwarRoomApp(
           )
         },
         onSendEmoji = { item ->
-          val display = "${item.symbol} ${item.label}".trim()
+          val display = buildString {
+            if (item.symbol.isNotBlank()) append(item.symbol).append(" ")
+            append(item.label)
+          }.trim().ifBlank { "इमोजी" }
           msgSeq++
           previewMessages = previewMessages + RoomMessage(
             id = "pmsg_$msgSeq",
@@ -349,6 +352,9 @@ fun GuestPreviewSwarRoomApp(
             text = display,
             messageType = "emoji",
             badgeTag = guestProfile.clubTag,
+            emojiId = item.id,
+            emojiImageUrl = item.imageUrl,
+            emojiSymbol = item.symbol,
           )
         },
         onAddCustomEmoji = { _, _, _, _, _, onDone ->

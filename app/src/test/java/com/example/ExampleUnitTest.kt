@@ -1347,5 +1347,78 @@ class ExampleUnitTest {
     assertTrue(merged.isBlockedByAdmin)
     assertEquals("इटवा, उत्तर प्रदेश, भारत", merged.locationLabel)
   }
+
+  @Test
+  fun resolveSeatEmojiReaction_resolvesExactUploadedEmojiEvenWhenMultipleEmojisShareSameLabel() {
+    val firstUploaded = com.example.data.model.EmojiCatalogItem(
+      id = "emo_link_1",
+      createdByUid = "admin_1",
+      label = "लिंक इमोजी",
+      category = "ट्रेंडिंग",
+      symbol = "",
+      imageUrl = "https://cdn.example.com/emojis/dance_1.gif",
+    )
+    val secondUploaded = com.example.data.model.EmojiCatalogItem(
+      id = "emo_link_2",
+      createdByUid = "admin_1",
+      label = "लिंक इमोजी",
+      category = "ट्रेंडिंग",
+      symbol = "",
+      imageUrl = "https://cdn.example.com/emojis/love_2.gif",
+    )
+    val catalog = listOf(firstUploaded, secondUploaded) + com.example.data.model.SwarCatalogDefaults.builtInEmojis
+
+    val secondEmojiMsg = RoomMessage(
+      id = "msg_emo_2",
+      roomId = "room_1",
+      senderUid = "user_1",
+      senderName = "राहुल",
+      text = "लिंक इमोजी",
+      messageType = "emoji",
+      emojiId = "emo_link_2",
+      emojiImageUrl = "https://cdn.example.com/emojis/love_2.gif",
+      emojiSymbol = "",
+    )
+    val resolvedSecond = com.example.ui.screens.resolveSeatEmojiReaction(
+      msg = secondEmojiMsg,
+      emojiCatalog = catalog,
+      fallbackKeyId = secondEmojiMsg.id,
+    )
+    assertEquals("emo_link_2", resolvedSecond.emojiId)
+    assertEquals("https://cdn.example.com/emojis/love_2.gif", resolvedSecond.imageUrl)
+
+    val directUrlWithoutCatalogMsg = RoomMessage(
+      id = "msg_emo_remote",
+      roomId = "room_1",
+      senderUid = "user_2",
+      senderName = "अमित",
+      text = "लिंक इमोजी",
+      messageType = "emoji",
+      emojiId = "emo_remote_99",
+      emojiImageUrl = "https://cdn.example.com/emojis/fire_99.gif",
+    )
+    val resolvedRemote = com.example.ui.screens.resolveSeatEmojiReaction(
+      msg = directUrlWithoutCatalogMsg,
+      emojiCatalog = listOf(firstUploaded),
+    )
+    assertEquals("emo_remote_99", resolvedRemote.emojiId)
+    assertEquals("https://cdn.example.com/emojis/fire_99.gif", resolvedRemote.imageUrl)
+
+    // Legacy message without emojiId/emojiImageUrl still resolves via text fallback
+    val legacyBuiltInMsg = RoomMessage(
+      id = "msg_legacy_1",
+      roomId = "room_1",
+      senderUid = "user_1",
+      senderName = "राहुल",
+      text = "🥳 पार्टी",
+      messageType = "emoji",
+    )
+    val resolvedLegacy = com.example.ui.screens.resolveSeatEmojiReaction(
+      msg = legacyBuiltInMsg,
+      emojiCatalog = catalog,
+    )
+    assertEquals("🥳", resolvedLegacy.symbol)
+    assertEquals("", resolvedLegacy.imageUrl)
+  }
 }
 

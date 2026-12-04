@@ -1479,24 +1479,33 @@ class SwarRoomRepository(
     sender: UserProfile,
     text: String,
     messageType: String = "text",
+    emojiId: String = "",
+    emojiImageUrl: String = "",
+    emojiSymbol: String = "",
   ): Result<Unit> = runCatching {
     val uid = requireUserId()
     val cleanText = text.trim().take(500)
     require(cleanText.isNotEmpty()) { "Message cannot be empty" }
     val msgId = "msg_${UUID.randomUUID().toString().replace("-", "").take(16)}"
     val msgRef = db.collection("rooms").document(room.id).collection("messages").document(msgId)
-    val payload = mapOf(
-      "roomId" to room.id,
-      "roomOwnerId" to room.ownerId,
-      "isRoomPublic" to room.isPublic,
-      "senderUid" to uid,
-      "senderName" to sender.displayName.take(40).ifBlank { "User" },
-      "senderAvatarUrl" to sender.avatarUrl.take(600),
-      "text" to cleanText,
-      "messageType" to if (messageType in listOf("text", "join", "gift", "emoji")) messageType else "text",
-      "badgeTag" to sender.clubTag.take(24),
-      "createdAt" to FieldValue.serverTimestamp(),
-    )
+    val payload = buildMap<String, Any> {
+      put("roomId", room.id)
+      put("roomOwnerId", room.ownerId)
+      put("isRoomPublic", room.isPublic)
+      put("senderUid", uid)
+      put("senderName", sender.displayName.take(40).ifBlank { "User" })
+      put("senderAvatarUrl", sender.avatarUrl.take(600))
+      put("text", cleanText)
+      put("messageType", if (messageType in listOf("text", "join", "gift", "emoji")) messageType else "text")
+      put("badgeTag", sender.clubTag.take(24))
+      put("createdAt", FieldValue.serverTimestamp())
+      val cleanEmojiId = emojiId.trim().take(128)
+      val cleanEmojiImageUrl = emojiImageUrl.trim().take(800)
+      val cleanEmojiSymbol = emojiSymbol.trim().take(16)
+      if (cleanEmojiId.isNotEmpty()) put("emojiId", cleanEmojiId)
+      if (cleanEmojiImageUrl.isNotEmpty()) put("emojiImageUrl", cleanEmojiImageUrl)
+      if (cleanEmojiSymbol.isNotEmpty()) put("emojiSymbol", cleanEmojiSymbol)
+    }
     try {
       msgRef.set(payload).await()
     } catch (e: CancellationException) {

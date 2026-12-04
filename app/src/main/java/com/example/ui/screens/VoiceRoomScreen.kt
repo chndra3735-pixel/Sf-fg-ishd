@@ -98,6 +98,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -172,11 +173,48 @@ import com.example.ui.theme.SwarViolet
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private data class ActiveSeatEmoji(
+internal data class ActiveSeatEmoji(
   val messageId: String,
+  val emojiId: String = "",
   val symbol: String,
   val imageUrl: String,
 )
+
+internal fun resolveSeatEmojiReaction(
+  msg: RoomMessage,
+  emojiCatalog: List<EmojiCatalogItem>,
+  fallbackKeyId: String = msg.id,
+): ActiveSeatEmoji {
+  val matchedById = msg.emojiId.takeIf { it.isNotBlank() }?.let { id ->
+    emojiCatalog.firstOrNull { it.id == id }
+  }
+  val hasDirectIdentity =
+    msg.emojiId.isNotBlank() || msg.emojiImageUrl.isNotBlank() || msg.emojiSymbol.isNotBlank()
+  val legacyMatchedByText = if (!hasDirectIdentity) {
+    emojiCatalog.firstOrNull { item ->
+      val expected = buildString {
+        if (item.symbol.isNotBlank()) append(item.symbol).append(" ")
+        append(item.label)
+      }.trim()
+      expected == msg.text || item.label == msg.text
+    }
+  } else {
+    null
+  }
+  val matchedItem = matchedById ?: legacyMatchedByText
+  val resolvedEmojiId = msg.emojiId.ifBlank { matchedItem?.id.orEmpty() }
+  val resolvedImageUrl = msg.emojiImageUrl.ifBlank { matchedItem?.imageUrl.orEmpty() }
+  val resolvedSymbol = msg.emojiSymbol.ifBlank {
+    matchedItem?.symbol?.ifBlank { "" }
+      ?: msg.text.substringBefore(" ").ifBlank { "😊" }
+  }
+  return ActiveSeatEmoji(
+    messageId = fallbackKeyId,
+    emojiId = resolvedEmojiId,
+    symbol = resolvedSymbol,
+    imageUrl = resolvedImageUrl,
+  )
+}
 
 private data class RoomProfileTarget(
   val uid: String,
@@ -479,34 +517,29 @@ fun VoiceRoomScreen(
     val now = System.currentTimeMillis()
     if (!initialEmojiBatchChecked && visibleMessages.isNotEmpty()) {
       initialEmojiBatchChecked = true
-      emojiMessages.forEach { msg ->
+      emojiMessages.forEachIndexed { index, msg ->
+        val keyId = msg.id.ifBlank {
+          "${msg.senderUid}_${msg.emojiId}_${msg.emojiImageUrl}_${msg.text}_${msg.createdAt?.seconds ?: 0L}_$index"
+        }
         val createdMs = msg.createdAt?.toDate()?.time
         val isJustSent = createdMs == null || (now - createdMs) <= 5000L
         if (!isJustSent) {
-          seenEmojiIds.add(msg.id)
+          seenEmojiIds.add(keyId)
         }
       }
     }
 
-    emojiMessages.forEach { msg ->
-      val keyId = msg.id.ifBlank { "${msg.senderUid}_${msg.text}_${msg.createdAt?.seconds ?: 0L}" }
+    emojiMessages.forEachIndexed { index, msg ->
+      val keyId = msg.id.ifBlank {
+        "${msg.senderUid}_${msg.emojiId}_${msg.emojiImageUrl}_${msg.text}_${msg.createdAt?.seconds ?: 0L}_$index"
+      }
       if (seenEmojiIds.add(keyId)) {
         val createdMs = msg.createdAt?.toDate()?.time
         if (createdMs == null || (now - createdMs) <= 15000L) {
-          val matchedItem = emojiCatalog.firstOrNull { item ->
-            val expected = buildString {
-              if (item.symbol.isNotBlank()) append(item.symbol).append(" ")
-              append(item.label)
-            }.trim()
-            expected == msg.text || item.label == msg.text
-          }
-          val resolvedSymbol = matchedItem?.symbol?.ifBlank { "" }
-            ?: msg.text.substringBefore(" ").ifBlank { "😊" }
-          val resolvedImageUrl = matchedItem?.imageUrl.orEmpty()
-          val reaction = ActiveSeatEmoji(
-            messageId = keyId,
-            symbol = resolvedSymbol,
-            imageUrl = resolvedImageUrl,
+          val reaction = resolveSeatEmojiReaction(
+            msg = msg,
+            emojiCatalog = emojiCatalog,
+            fallbackKeyId = keyId,
           )
           activeSeatReactions[msg.senderUid] = reaction
           coroutineScope.launch {
@@ -1099,9 +1132,15 @@ fun VoiceRoomScreen(
             } else {
               ""
             }
+            val resolvedEmojiThumbUrl = if (msg.messageType == "emoji") {
+              resolveSeatEmojiReaction(msg = msg, emojiCatalog = emojiCatalog).imageUrl
+            } else {
+              ""
+            }
             RoomMessageBubble(
               message = msg,
               typingBannerUrl = senderTypingBannerUrl,
+              emojiImageUrl = resolvedEmojiThumbUrl,
               onClick = if (msg.senderUid.isNotBlank()) {
                 {
                   selectedProfileTarget = RoomProfileTarget(
@@ -2702,7 +2741,9 @@ private fun HostSeatBadge(
           borderWidth = if (isCpLinked) 2.2.dp else 1.8.dp,
         )
         if (activeEmoji != null) {
-          SeatEmojiReactionOverlay(reaction = activeEmoji, dpSize = 48.dp)
+          key(activeEmoji.messageId, activeEmoji.emojiId, activeEmoji.imageUrl, activeEmoji.symbol) {
+            SeatEmojiReactionOverlay(reaction = activeEmoji, dpSize = 48.dp)
+          }
         }
         if (isCpLinked) {
           Box(
@@ -2806,7 +2847,9 @@ private fun GuestSeatTile(
           borderWidth = if (isCpLinked || isSpeaking) 2.2.dp else 1.dp,
         )
         if (activeEmoji != null) {
-          SeatEmojiReactionOverlay(reaction = activeEmoji, dpSize = 46.dp)
+          key(activeEmoji.messageId, activeEmoji.emojiId, activeEmoji.imageUrl, activeEmoji.symbol) {
+            SeatEmojiReactionOverlay(reaction = activeEmoji, dpSize = 46.dp)
+          }
         }
         if (isCpLinked) {
           Box(
@@ -2895,6 +2938,7 @@ private fun SeatEmojiReactionOverlay(
       .zIndex(6f),
     contentAlignment = Alignment.Center,
   ) {
+    val activeTagId = reaction.emojiId.ifBlank { reaction.symbol }.ifBlank { "emoji" }
     Box(
       modifier = Modifier
         .requiredSize(expandedSize)
@@ -2904,18 +2948,23 @@ private fun SeatEmojiReactionOverlay(
         .testTag("seat_emoji_overlay"),
       contentAlignment = Alignment.Center,
     ) {
-      if (reaction.imageUrl.isNotBlank()) {
-        AsyncImage(
-          model = reaction.imageUrl,
-          contentDescription = "इमोजी रिएक्शन",
-          modifier = Modifier.fillMaxSize(),
-          contentScale = ContentScale.Fit,
-        )
-      } else {
-        Text(
-          text = reaction.symbol,
-          fontSize = if (dpSize >= 48.dp) 52.sp else 46.sp,
-        )
+      key(reaction.messageId, reaction.emojiId, reaction.imageUrl, reaction.symbol) {
+        if (reaction.imageUrl.isNotBlank()) {
+          AsyncImage(
+            model = reaction.imageUrl,
+            contentDescription = "इमोजी रिएक्शन",
+            modifier = Modifier
+              .fillMaxSize()
+              .testTag("seat_emoji_item_$activeTagId"),
+            contentScale = ContentScale.Fit,
+          )
+        } else {
+          Text(
+            text = reaction.symbol,
+            fontSize = if (dpSize >= 48.dp) 52.sp else 46.sp,
+            modifier = Modifier.testTag("seat_emoji_item_$activeTagId"),
+          )
+        }
       }
     }
   }
@@ -2925,6 +2974,7 @@ private fun SeatEmojiReactionOverlay(
 private fun RoomMessageBubble(
   message: RoomMessage,
   typingBannerUrl: String = "",
+  emojiImageUrl: String = "",
   onClick: (() -> Unit)? = null,
 ) {
   val tag = if (typingBannerUrl.isNotBlank()) {
@@ -2938,6 +2988,7 @@ private fun RoomMessageBubble(
     badgeTag = message.badgeTag,
     bannerUrl = typingBannerUrl,
     messageType = message.messageType,
+    emojiImageUrl = emojiImageUrl,
     modifier = Modifier.testTag(tag),
     onClick = onClick,
   )

@@ -417,6 +417,43 @@ test("Users manage own room presence heartbeat, host can prune stale presence, a
   );
   await assertSucceeds(msgRef.delete());
 
+  // Room emoji reaction message with unique emojiId, emojiImageUrl, and emojiSymbol succeeds; invalid oversized URL fails
+  const emojiMsgRef = bobRoomRef.collection("messages").doc("emo_bob_1");
+  await assertSucceeds(
+    emojiMsgRef.set({
+      roomId: "room_live_1",
+      roomOwnerId: ALICE_UID,
+      isRoomPublic: true,
+      senderUid: BOB_UID,
+      senderName: "Bob",
+      senderAvatarUrl: "",
+      text: "लिंक इमोजी",
+      messageType: "emoji",
+      badgeTag: "UP55",
+      emojiId: "emo_custom_2",
+      emojiImageUrl: "https://cdn.example.com/emoji_2.gif",
+      emojiSymbol: "",
+      createdAt: serverTimestamp(),
+    })
+  );
+  await assertFails(
+    bobRoomRef.collection("messages").doc("emo_bob_too_long").set({
+      roomId: "room_live_1",
+      roomOwnerId: ALICE_UID,
+      isRoomPublic: true,
+      senderUid: BOB_UID,
+      senderName: "Bob",
+      senderAvatarUrl: "",
+      text: "लिंक इमोजी",
+      messageType: "emoji",
+      badgeTag: "UP55",
+      emojiId: "emo_custom_2",
+      emojiImageUrl: "x".repeat(801),
+      createdAt: serverTimestamp(),
+    })
+  );
+  await assertSucceeds(emojiMsgRef.delete());
+
   // Room owner (Alice) can prune Bob's stale presence doc
   await assertSucceeds(roomRef.collection("presence").doc(BOB_UID).delete());
 });

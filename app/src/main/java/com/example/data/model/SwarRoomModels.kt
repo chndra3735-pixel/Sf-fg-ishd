@@ -84,6 +84,9 @@ data class RoomMessage(
   val text: String = "",
   val messageType: String = "text",
   val badgeTag: String = "",
+  val emojiId: String = "",
+  val emojiImageUrl: String = "",
+  val emojiSymbol: String = "",
   @ServerTimestamp val createdAt: Timestamp? = null,
 )
 
