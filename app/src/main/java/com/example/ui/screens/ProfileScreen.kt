@@ -9,6 +9,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,9 +21,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,31 +35,34 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Backpack
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Diamond
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MilitaryTech
 import androidx.compose.material.icons.filled.MonetizationOn
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Style
-import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.WorkspacePremium
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -73,12 +79,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
 import com.example.BuildConfig
 import com.example.data.model.AdminCoinGrantSummary
 import com.example.data.model.AdminLevelUpdateSummary
@@ -131,6 +141,7 @@ fun ProfileScreen(
   isSupabaseConfigured: Boolean,
   onUploadAvatarDp: (Uri) -> Unit,
   onUpdateProfile: (displayName: String, handle: String, bio: String, gender: String, clubTag: String) -> Unit,
+  onUpdateProfileWithAvatar: ((displayName: String, handle: String, bio: String, gender: String, clubTag: String, newAvatarUri: Uri?) -> Unit)? = null,
   onSignOut: () -> Unit,
   isSignedIn: Boolean = true,
   isSigningIn: Boolean = false,
@@ -241,6 +252,13 @@ fun ProfileScreen(
   )
 
   val profile = (profileState as? UiState.Success)?.data
+  val openEditProfile: () -> Unit = {
+    when {
+      profile != null -> showEditDialog = true
+      !isSignedIn -> onSignInClick?.invoke()
+      else -> dpPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    }
+  }
   val displayName = profile?.displayName.orEmpty().ifBlank { "Swar User" }
   val numericId = remember(profile?.userId, currentUserEmail) {
     SwarUserIdentity.numericIdForAccount(profile?.userId.orEmpty(), currentUserEmail)
@@ -325,18 +343,12 @@ fun ProfileScreen(
           frameUrl = activeFrameUrl,
           borderColor = if (activeFrameUrl.isNotBlank()) SwarGold else Color.White,
           borderWidth = 2.dp,
-          modifier = Modifier.clickable {
-            dpPicker.launch(
-              PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-            )
-          },
+          modifier = Modifier
+            .clickable(onClick = openEditProfile)
+            .testTag("profile_header_dp_button"),
         )
         Surface(
-          onClick = {
-            dpPicker.launch(
-              PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-            )
-          },
+          onClick = openEditProfile,
           shape = CircleShape,
           color = Color.White,
           shadowElevation = 2.dp,
@@ -351,7 +363,7 @@ fun ProfileScreen(
             } else {
               Icon(
                 imageVector = Icons.Filled.CameraAlt,
-                contentDescription = "DP बदलें",
+                contentDescription = "DP और नाम संपादित करें",
                 tint = Color(0xFF283044),
                 modifier = Modifier.size(14.dp),
               )
@@ -369,6 +381,11 @@ fun ProfileScreen(
         Row(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(5.dp),
+          modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = openEditProfile)
+            .padding(vertical = 2.dp)
+            .testTag("profile_header_name_button"),
         ) {
           Icon(
             imageVector = Icons.Filled.Flag,
@@ -426,15 +443,15 @@ fun ProfileScreen(
       }
 
       IconButton(
-        onClick = { showEditDialog = true },
+        onClick = openEditProfile,
         modifier = Modifier
           .minimumInteractiveComponentSize()
           .testTag("edit_profile_switch_button"),
       ) {
         Icon(
-          imageVector = Icons.Filled.SwapHoriz,
+          imageVector = Icons.Filled.Edit,
           contentDescription = "प्रोफ़ाइल संपादित करें",
-          tint = Color(0xFF788092),
+          tint = Color(0xFF4C3585),
           modifier = Modifier.size(22.dp),
         )
       }
@@ -519,7 +536,7 @@ fun ProfileScreen(
 
       FamilyCrestEmblem(
         clubTag = clubTag,
-        onClick = { showEditDialog = true },
+        onClick = openEditProfile,
       )
     }
 
@@ -870,7 +887,7 @@ fun ProfileScreen(
           icon = Icons.Filled.Edit,
           iconTint = Color(0xFF4C3585),
           iconBgColor = Color(0xFFEEE9FF),
-          onClick = { showEditDialog = true },
+          onClick = openEditProfile,
         )
         MenuHairlineDivider()
         ProfileMenuRow(
@@ -947,9 +964,16 @@ fun ProfileScreen(
   if (showEditDialog && profile != null) {
     EditProfileDialog(
       profile = profile,
+      activeFrameUrl = activeFrameUrl,
+      isUploadingMedia = isUploadingMedia,
       onDismiss = { showEditDialog = false },
-      onSave = { name, handle, bio, gender, club ->
-        onUpdateProfile(name, handle, bio, gender, club)
+      onSave = { name, handle, bio, gender, club, pendingAvatarUri ->
+        if (onUpdateProfileWithAvatar != null) {
+          onUpdateProfileWithAvatar(name, handle, bio, gender, club, pendingAvatarUri)
+        } else {
+          pendingAvatarUri?.let(onUploadAvatarDp)
+          onUpdateProfile(name, handle, bio, gender, club)
+        }
         showEditDialog = false
       },
     )
@@ -1167,66 +1191,363 @@ private fun MenuHairlineDivider() {
 @Composable
 private fun EditProfileDialog(
   profile: UserProfile,
+  activeFrameUrl: String,
+  isUploadingMedia: Boolean,
   onDismiss: () -> Unit,
-  onSave: (String, String, String, String, String) -> Unit,
+  onSave: (
+    displayName: String,
+    handle: String,
+    bio: String,
+    gender: String,
+    clubTag: String,
+    pendingAvatarUri: Uri?,
+  ) -> Unit,
 ) {
-  var name by remember { mutableStateOf(profile.displayName) }
-  var handle by remember { mutableStateOf(profile.handle) }
-  var bio by remember { mutableStateOf(profile.bio) }
-  var gender by remember { mutableStateOf(profile.gender) }
-  var clubTag by remember { mutableStateOf(profile.clubTag) }
+  var name by remember(profile.userId, profile.displayName) { mutableStateOf(profile.displayName) }
+  var handle by remember(profile.userId, profile.handle) { mutableStateOf(profile.handle) }
+  var bio by remember(profile.userId, profile.bio) { mutableStateOf(profile.bio) }
+  var gender by remember(profile.userId, profile.gender) { mutableStateOf(profile.gender) }
+  var clubTag by remember(profile.userId, profile.clubTag) { mutableStateOf(profile.clubTag) }
+  var pendingAvatarUri by remember(profile.userId) { mutableStateOf<Uri?>(null) }
+  var showMoreDetails by remember { mutableStateOf(false) }
 
-  AlertDialog(
+  val dialogDpPicker = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.PickVisualMedia(),
+    onResult = { uri ->
+      if (uri != null) {
+        pendingAvatarUri = uri
+      }
+    },
+  )
+
+  val trimmedName = name.trim()
+  val launchPicker: () -> Unit = {
+    dialogDpPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+  }
+
+  Dialog(
     onDismissRequest = onDismiss,
-    title = { Text("प्रोफ़ाइल संपादित करें") },
-    text = {
-      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        OutlinedTextField(
-          value = name,
-          onValueChange = { name = it.take(40) },
-          label = { Text("नाम") },
-          singleLine = true,
-          modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-          value = handle,
-          onValueChange = { handle = it.take(30) },
-          label = { Text("हैंडल") },
-          singleLine = true,
-          modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-          value = clubTag,
-          onValueChange = { clubTag = it.take(16) },
-          label = { Text("क्लब / परिवार बैज") },
-          singleLine = true,
-          modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-          value = bio,
-          onValueChange = { bio = it.take(160) },
-          label = { Text("बायो") },
-          maxLines = 2,
-          modifier = Modifier.fillMaxWidth(),
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          listOf("male" to "पुरुष", "female" to "महिला", "other" to "अन्य").forEach { (key, label) ->
-            FilterChip(
-              selected = gender == key,
-              onClick = { gender = key },
-              label = { Text(label) },
+    properties = DialogProperties(usePlatformDefaultWidth = false),
+  ) {
+    Surface(
+      shape = RoundedCornerShape(28.dp),
+      color = Color.White,
+      shadowElevation = 10.dp,
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 20.dp)
+        .widthIn(max = 420.dp)
+        .testTag("edit_profile_dialog"),
+    ) {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .verticalScroll(rememberScrollState()),
+      ) {
+        // Gradient Header Banner
+        Box(
+          modifier = Modifier
+            .fillMaxWidth()
+            .background(
+              Brush.horizontalGradient(
+                colors = listOf(Color(0xFF4C3585), SwarCyan),
+              )
             )
+            .padding(start = 20.dp, end = 8.dp, top = 14.dp, bottom = 14.dp),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = "प्रोफ़ाइल संपादित करें",
+                style = MaterialTheme.typography.titleMedium,
+                color = Color.White,
+                fontWeight = FontWeight.ExtraBold,
+              )
+              Text(
+                text = "ऊपर DP लगाएं और नीचे नाम लिखकर सबमिट करें",
+                style = MaterialTheme.typography.bodySmall,
+                color = Color.White.copy(alpha = 0.88f),
+              )
+            }
+            IconButton(
+              onClick = onDismiss,
+              modifier = Modifier.minimumInteractiveComponentSize(),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.Close,
+                contentDescription = "बंद करें",
+                tint = Color.White,
+              )
+            }
+          }
+        }
+
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 18.dp),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+          // TOP: Profile DP Preview + Picker Button
+          Box(
+            contentAlignment = Alignment.BottomEnd,
+            modifier = Modifier
+              .clickable(onClick = launchPicker)
+              .testTag("edit_profile_dp_preview"),
+          ) {
+            if (pendingAvatarUri != null) {
+              Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                  .size(96.dp)
+                  .clip(CircleShape)
+                  .border(3.dp, SwarCyan, CircleShape),
+              ) {
+                AsyncImage(
+                  model = pendingAvatarUri,
+                  contentDescription = "चुनी गई नई प्रोफ़ाइल DP",
+                  contentScale = ContentScale.Crop,
+                  modifier = Modifier
+                    .fillMaxSize()
+                    .clip(CircleShape),
+                )
+              }
+            } else {
+              FramedUserAvatar(
+                url = profile.avatarUrl,
+                name = trimmedName.ifBlank { profile.displayName },
+                avatarSize = 94.dp,
+                frameUrl = activeFrameUrl,
+                borderColor = if (activeFrameUrl.isNotBlank()) SwarGold else Color(0xFFDDE3EE),
+                borderWidth = 2.5.dp,
+              )
+            }
+
+            Surface(
+              onClick = launchPicker,
+              shape = CircleShape,
+              color = SwarCyan,
+              shadowElevation = 3.dp,
+              modifier = Modifier
+                .size(32.dp)
+                .border(2.dp, Color.White, CircleShape),
+            ) {
+              Box(contentAlignment = Alignment.Center) {
+                Icon(
+                  imageVector = Icons.Filled.CameraAlt,
+                  contentDescription = "गैलरी से DP चुनें",
+                  tint = SwarDeepNight,
+                  modifier = Modifier.size(16.dp),
+                )
+              }
+            }
+          }
+
+          if (pendingAvatarUri != null) {
+            Surface(
+              color = Color(0xFFE8F5E9),
+              shape = RoundedCornerShape(16.dp),
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.CheckCircle,
+                  contentDescription = null,
+                  tint = Color(0xFF2E7D32),
+                  modifier = Modifier.size(15.dp),
+                )
+                Text(
+                  text = "नई DP चुनी गई (सबमिट पर सेव होगी)",
+                  style = MaterialTheme.typography.labelMedium,
+                  color = Color(0xFF1B5E20),
+                  fontWeight = FontWeight.SemiBold,
+                )
+              }
+            }
+          }
+
+          FilledTonalButton(
+            onClick = launchPicker,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+              .fillMaxWidth()
+              .heightIn(min = 48.dp)
+              .testTag("edit_profile_dp_picker_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.CameraAlt,
+              contentDescription = null,
+              modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+              text = if (pendingAvatarUri != null) "दूसरी DP चुनें" else "प्रोफ़ाइल DP लगाएं / बदलें",
+              fontWeight = FontWeight.Bold,
+            )
+          }
+
+          HorizontalDivider(color = Color(0xFFEEF1F6))
+
+          // BELOW DP: Name Input
+          OutlinedTextField(
+            value = name,
+            onValueChange = { name = it.take(40) },
+            label = { Text("प्रोफ़ाइल नाम *") },
+            placeholder = { Text("अपना नाम लिखें") },
+            leadingIcon = {
+              Icon(
+                imageVector = Icons.Filled.Person,
+                contentDescription = null,
+                tint = Color(0xFF4C3585),
+              )
+            },
+            isError = trimmedName.isEmpty(),
+            supportingText = {
+              Text(
+                text = if (trimmedName.isEmpty()) "कृपया अपना नाम लिखें" else "${trimmedName.length}/40 अक्षर",
+              )
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("edit_profile_name_input"),
+          )
+
+          // Optional Secondary Details Toggle
+          Surface(
+            onClick = { showMoreDetails = !showMoreDetails },
+            shape = RoundedCornerShape(12.dp),
+            color = Color(0xFFF6F7FB),
+            modifier = Modifier
+              .fillMaxWidth()
+              .heightIn(min = 48.dp)
+              .testTag("edit_profile_more_toggle"),
+          ) {
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Text(
+                text = "अतिरिक्त विवरण (हैंडल, बायो, बैज, लिंग)",
+                style = MaterialTheme.typography.bodySmall,
+                color = Color(0xFF4A5165),
+                fontWeight = FontWeight.SemiBold,
+              )
+              Icon(
+                imageVector = if (showMoreDetails) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                contentDescription = if (showMoreDetails) "छुपाएं" else "खोलें",
+                tint = Color(0xFF4A5165),
+              )
+            }
+          }
+
+          AnimatedVisibility(visible = showMoreDetails) {
+            Column(
+              modifier = Modifier.fillMaxWidth(),
+              verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              OutlinedTextField(
+                value = handle,
+                onValueChange = { handle = it.take(30) },
+                label = { Text("हैंडल") },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+              )
+              OutlinedTextField(
+                value = clubTag,
+                onValueChange = { clubTag = it.take(16) },
+                label = { Text("क्लब / परिवार बैज") },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+              )
+              OutlinedTextField(
+                value = bio,
+                onValueChange = { bio = it.take(160) },
+                label = { Text("बायो") },
+                maxLines = 2,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+              )
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                listOf("male" to "पुरुष", "female" to "महिला", "other" to "अन्य").forEach { (key, label) ->
+                  FilterChip(
+                    selected = gender == key,
+                    onClick = { gender = key },
+                    label = { Text(label) },
+                  )
+                }
+              }
+            }
+          }
+
+          // BOTTOM: Cancel + Submit Buttons
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(top = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            TextButton(
+              onClick = onDismiss,
+              modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .testTag("edit_profile_cancel_button"),
+            ) {
+              Text("रद्द करें", fontWeight = FontWeight.SemiBold)
+            }
+            Button(
+              onClick = {
+                if (trimmedName.isNotEmpty()) {
+                  onSave(trimmedName, handle, bio, gender, clubTag, pendingAvatarUri)
+                }
+              },
+              enabled = trimmedName.isNotEmpty() && !isUploadingMedia,
+              colors = ButtonDefaults.buttonColors(
+                containerColor = SwarCyan,
+                contentColor = SwarDeepNight,
+              ),
+              shape = RoundedCornerShape(14.dp),
+              modifier = Modifier
+                .weight(1.6f)
+                .heightIn(min = 48.dp)
+                .testTag("edit_profile_submit_button"),
+            ) {
+              if (isUploadingMedia) {
+                CircularProgressIndicator(
+                  modifier = Modifier.size(18.dp),
+                  strokeWidth = 2.dp,
+                  color = SwarDeepNight,
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+              }
+              Text(
+                text = "सबमिट करें",
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 15.sp,
+              )
+            }
           }
         }
       }
-    },
-    confirmButton = {
-      Button(onClick = { onSave(name, handle, bio, gender, clubTag) }) {
-        Text("सहेजें")
-      }
-    },
-    dismissButton = {
-      TextButton(onClick = onDismiss) { Text("रद्द करें") }
-    },
-  )
+    }
+  }
 }

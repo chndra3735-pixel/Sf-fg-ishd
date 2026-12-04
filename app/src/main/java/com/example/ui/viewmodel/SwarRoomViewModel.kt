@@ -2789,13 +2789,16 @@ class SwarRoomViewModel(
     viewModelScope.launch {
       val previousAvatarUrl = currentProfileOrDefault().avatarUrl
       _isUploadingMedia.value = true
-      val result = supabaseStorage.uploadMediaFromUri(
-        uri = uri,
-        folder = "dp",
-        uid = currentUserId,
-        isVideo = false,
-      )
-      _isUploadingMedia.value = false
+      val result = try {
+        supabaseStorage.uploadMediaFromUri(
+          uri = uri,
+          folder = "dp",
+          uid = currentUserId,
+          isVideo = false,
+        )
+      } finally {
+        _isUploadingMedia.value = false
+      }
       result.onSuccess { publicUrl ->
         val profile = currentProfileOrDefault()
         repository.updateUserProfile(
@@ -2809,6 +2812,9 @@ class SwarRoomViewModel(
           val activeId = _activeRoomId.value
           if (activeId != null) {
             repository.updateUserSeatProfile(activeId, profile.displayName, publicUrl)
+          }
+          runCatching {
+            repository.upsertNumericIdLookup(profile.displayName, publicUrl, userEmail = currentUserEmail)
           }
           if (previousAvatarUrl.isNotBlank() && previousAvatarUrl != publicUrl) {
             supabaseStorage.deleteMediaByPublicUrl(previousAvatarUrl)
@@ -2895,17 +2901,59 @@ class SwarRoomViewModel(
     bio: String,
     gender: String,
     clubTag: String,
+    newAvatarUri: Uri? = null,
   ) {
+    val cleanName = displayName.trim().take(40).ifBlank { "Swar User" }
     viewModelScope.launch {
-      repository.updateUserProfile(displayName, handle, bio, gender, clubTag)
-        .onSuccess {
-          val activeId = _activeRoomId.value
-          if (activeId != null) {
-            repository.updateUserSeatProfile(activeId, displayName, currentProfileOrDefault().avatarUrl)
-          }
-          _events.tryEmit("प्रोफ़ाइल सहेजी गई")
+      val previousAvatarUrl = currentProfileOrDefault().avatarUrl
+      var uploadedAvatarUrl: String? = null
+      var avatarUploadError: String? = null
+
+      if (newAvatarUri != null) {
+        _isUploadingMedia.value = true
+        val uploadResult = try {
+          supabaseStorage.uploadMediaFromUri(
+            uri = newAvatarUri,
+            folder = "dp",
+            uid = currentUserId,
+            isVideo = false,
+          )
+        } finally {
+          _isUploadingMedia.value = false
         }
-        .onFailure { _events.tryEmit("प्रोफ़ाइल अपडेट विफल") }
+        uploadResult
+          .onSuccess { publicUrl -> uploadedAvatarUrl = publicUrl }
+          .onFailure { err -> avatarUploadError = err.message ?: "DP अपलोड विफल" }
+      }
+
+      val resolvedAvatarUrl = uploadedAvatarUrl ?: previousAvatarUrl
+      repository.updateUserProfile(
+        displayName = cleanName,
+        handle = handle,
+        bio = bio,
+        gender = gender,
+        clubTag = clubTag,
+        avatarUrl = uploadedAvatarUrl,
+      ).onSuccess {
+        val activeId = _activeRoomId.value
+        if (activeId != null) {
+          repository.updateUserSeatProfile(activeId, cleanName, resolvedAvatarUrl)
+        }
+        runCatching {
+          repository.upsertNumericIdLookup(cleanName, resolvedAvatarUrl, userEmail = currentUserEmail)
+        }
+        if (uploadedAvatarUrl != null && previousAvatarUrl.isNotBlank() && previousAvatarUrl != uploadedAvatarUrl) {
+          supabaseStorage.deleteMediaByPublicUrl(previousAvatarUrl)
+            .onFailure { err -> Log.w(TAG, "Old DP delete failed", err) }
+        }
+        when {
+          uploadedAvatarUrl != null -> _events.tryEmit("प्रोफ़ाइल और DP सबमिट हो गई!")
+          avatarUploadError != null -> _events.tryEmit("नाम सेव हुआ, पर $avatarUploadError")
+          else -> _events.tryEmit("प्रोफ़ाइल सबमिट हो गई!")
+        }
+      }.onFailure {
+        _events.tryEmit(avatarUploadError ?: "प्रोफ़ाइल अपडेट विफल")
+      }
     }
   }
 

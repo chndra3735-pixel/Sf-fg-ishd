@@ -949,6 +949,9 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
           onUpdateProfile = { name, handle, bio, gender, club ->
             viewModel.updateProfileDetails(name, handle, bio, gender, club)
           },
+          onUpdateProfileWithAvatar = { name, handle, bio, gender, club, avatarUri ->
+            viewModel.updateProfileDetails(name, handle, bio, gender, club, avatarUri)
+          },
           onSignOut = {
             viewModel.leaveActiveRoom {
               signOut(credentialManager, scope)

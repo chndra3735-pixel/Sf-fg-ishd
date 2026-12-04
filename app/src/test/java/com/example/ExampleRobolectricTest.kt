@@ -3508,6 +3508,85 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("audit_user_card_$canonicalId").assertIsDisplayed()
     composeTestRule.onAllNodesWithText("CHNDRA PRAKASH", substring = true).assertCountEquals(1)
   }
+
+  @Test
+  fun `clicking profile dp or pencil opens edit dialog with top dp picker name field and submit button`() {
+    var submittedName = ""
+    var submittedHandle = ""
+    var submittedBio = ""
+    var submittedGender = ""
+    var submittedClub = ""
+    var submitCount = 0
+
+    val profile = com.example.data.model.UserProfile(
+      id = "uid_edit_1",
+      userId = "uid_edit_1",
+      displayName = "पुराना नाम",
+      handle = "old_handle",
+      bio = "नमस्ते",
+      gender = "male",
+      clubTag = "SWAR",
+      coins = 500L,
+      hp = 100L,
+    )
+
+    composeTestRule.setContent {
+      SwarRoomTheme {
+        com.example.ui.screens.ProfileScreen(
+          profileState = com.example.ui.viewmodel.UiState.Success(profile),
+          isUploadingMedia = false,
+          isSupabaseConfigured = true,
+          onUploadAvatarDp = {},
+          onUpdateProfile = { _, _, _, _, _ -> },
+          onUpdateProfileWithAvatar = { name, handle, bio, gender, club, _ ->
+            submittedName = name
+            submittedHandle = handle
+            submittedBio = bio
+            submittedGender = gender
+            submittedClub = club
+            submitCount++
+          },
+          onSignOut = {},
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("profile_header_dp_button").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("edit_profile_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("edit_profile_dp_preview").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("edit_profile_dp_picker_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("edit_profile_name_input").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("edit_profile_submit_button").assertIsDisplayed()
+
+    // Verify vertical order: DP picker at top -> Name input below -> Submit button below name
+    val dpBounds = composeTestRule.onNodeWithTag("edit_profile_dp_picker_button").fetchSemanticsNode().boundsInRoot
+    val nameBounds = composeTestRule.onNodeWithTag("edit_profile_name_input").fetchSemanticsNode().boundsInRoot
+    val submitBounds = composeTestRule.onNodeWithTag("edit_profile_submit_button").fetchSemanticsNode().boundsInRoot
+    assertTrue("DP button should sit above Name field", dpBounds.top < nameBounds.top)
+    assertTrue("Name field should sit above Submit button", nameBounds.top < submitBounds.top)
+
+    // Enter new name and tap Submit
+    composeTestRule.onNodeWithTag("edit_profile_name_input").performTextReplacement("राहुल शर्मा")
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("edit_profile_submit_button").performClick()
+    composeTestRule.waitForIdle()
+
+    assertEquals(1, submitCount)
+    assertEquals("राहुल शर्मा", submittedName)
+    assertEquals("old_handle", submittedHandle)
+    assertEquals("नमस्ते", submittedBio)
+    assertEquals("male", submittedGender)
+    assertEquals("SWAR", submittedClub)
+    composeTestRule.onNodeWithTag("edit_profile_dialog").assertDoesNotExist()
+
+    // Also verify tapping pencil/edit button reopens the same unified dialog
+    composeTestRule.onNodeWithTag("edit_profile_switch_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("edit_profile_dialog").assertIsDisplayed()
+  }
 }
 
 
