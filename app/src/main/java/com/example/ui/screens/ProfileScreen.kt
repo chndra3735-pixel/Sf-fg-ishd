@@ -216,6 +216,7 @@ fun ProfileScreen(
   isResettingTestData: Boolean = false,
   onResetAllTestData: () -> Unit = {},
   onDeleteSingleUser: (targetUid: String, targetName: String) -> Unit = { _, _ -> },
+  currentUserEmail: String = "",
 ) {
   var showEditDialog by remember { mutableStateOf(false) }
   var showWalletDialog by remember { mutableStateOf(false) }
@@ -241,8 +242,8 @@ fun ProfileScreen(
 
   val profile = (profileState as? UiState.Success)?.data
   val displayName = profile?.displayName.orEmpty().ifBlank { "Swar User" }
-  val numericId = remember(profile?.userId) {
-    SwarUserIdentity.numericIdForUid(profile?.userId.orEmpty())
+  val numericId = remember(profile?.userId, currentUserEmail) {
+    SwarUserIdentity.numericIdForAccount(profile?.userId.orEmpty(), currentUserEmail)
   }
   val effectiveHp = remember(profile?.hp) {
     SwarUserIdentity.effectiveHpForProfile(profile)
@@ -1097,6 +1098,7 @@ fun ProfileScreen(
         showCpLevelCardsDialog = true
       },
       onDismiss = { showCpPartnerDialog = false },
+      currentUserEmail = currentUserEmail,
     )
   }
 

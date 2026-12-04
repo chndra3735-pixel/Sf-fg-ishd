@@ -1409,4 +1409,169 @@ test("Verified admin can list & wipe test user/room/chat/activity collections wh
   await assertSucceeds(verifiedAdmin.collection("users").doc(ALICE_UID).delete());
 });
 
+// 15. Canonical 1-Gmail = 1-Account Lock & Verified UID Consolidation
+test("Canonical email_accounts enforces 1 Gmail = 1 ID lock, prevents spoofing/block bypass, and allows verified UID migration", async () => {
+  const verifiedAdmin = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const aliceUid1 = "alice_login_uid_1";
+  const aliceUid2 = "alice_login_uid_2";
+  const alice1 = testEnv.authenticatedContext(aliceUid1, {
+    email: "Alice@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const alice2 = testEnv.authenticatedContext(aliceUid2, {
+    email: "alice@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const aliceSpoof = testEnv.authenticatedContext("alice_spoof_uid", {
+    email: "alice@gmail.com",
+    email_verified: false,
+  }).firestore();
+  const bob = testEnv.authenticatedContext(BOB_UID, {
+    email: "bob@gmail.com",
+    email_verified: true,
+  }).firestore();
+
+  const emailDoc = "alice@gmail.com";
+  const canonicalId = "4455667788";
+
+  // Unverified spoof or Bob CANNOT create or read alice@gmail.com email_accounts lock
+  await assertFails(
+    aliceSpoof.collection("email_accounts").doc(emailDoc).set({
+      normalizedEmail: emailDoc,
+      primaryUid: "alice_spoof_uid",
+      activeUid: "alice_spoof_uid",
+      knownUids: ["alice_spoof_uid"],
+      numericId: canonicalId,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertFails(bob.collection("email_accounts").doc(emailDoc).get());
+  await assertFails(bob.collection("email_accounts").get());
+
+  // Verified Alice #1 creates her canonical lock + user + audit profile
+  await assertSucceeds(
+    alice1.collection("email_accounts").doc(emailDoc).set({
+      normalizedEmail: emailDoc,
+      primaryUid: aliceUid1,
+      activeUid: aliceUid1,
+      knownUids: [aliceUid1],
+      numericId: canonicalId,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertSucceeds(alice1.collection("users").doc(aliceUid1).set(validUserPayload(aliceUid1)));
+  await assertSucceeds(
+    alice1.collection("user_audit_profiles").doc(aliceUid1).set({
+      userId: aliceUid1,
+      numericId: canonicalId,
+      userEmail: emailDoc,
+      displayName: "Alice",
+      avatarUrl: "",
+      dobIso: "1996-01-01",
+      ageYears: 30,
+      locationLabel: "Lucknow, UP, India",
+      locationLat: 26.85,
+      locationLng: 80.95,
+      locationStatus: "captured",
+      termsAccepted: true,
+      onboardingCompleted: true,
+      isBlockedByAdmin: false,
+      firstLoginAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Admin blocks Alice #1
+  await assertSucceeds(
+    verifiedAdmin.collection("user_audit_profiles").doc(aliceUid1).update({
+      isBlockedByAdmin: true,
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // If Alice signs in again with verified same Gmail under aliceUid2:
+  // Bob still cannot read Alice's audit profile or delete Alice #1's docs
+  await assertFails(bob.collection("user_audit_profiles").doc(aliceUid1).get());
+  await assertFails(bob.collection("users").doc(aliceUid1).delete());
+
+  // Alice #2 CANNOT bypass isBlockedByAdmin: true by creating isBlockedByAdmin: false
+  await assertFails(
+    alice2.collection("user_audit_profiles").doc(aliceUid2).set({
+      userId: aliceUid2,
+      numericId: canonicalId,
+      userEmail: emailDoc,
+      displayName: "Alice",
+      avatarUrl: "",
+      dobIso: "1996-01-01",
+      ageYears: 30,
+      locationLabel: "Lucknow, UP, India",
+      locationLat: 26.85,
+      locationLng: 80.95,
+      locationStatus: "captured",
+      termsAccepted: true,
+      onboardingCompleted: true,
+      isBlockedByAdmin: false,
+      firstLoginAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Alice #2 CAN read her own previous audit doc & migrate WITH isBlockedByAdmin preserved, then update email lock & delete stale doc
+  await assertSucceeds(alice2.collection("user_audit_profiles").doc(aliceUid1).get());
+  await assertSucceeds(alice2.collection("users").doc(aliceUid2).set(validUserPayload(aliceUid2)));
+  await assertSucceeds(
+    alice2.collection("user_audit_profiles").doc(aliceUid2).set({
+      userId: aliceUid2,
+      numericId: canonicalId,
+      userEmail: emailDoc,
+      displayName: "Alice",
+      avatarUrl: "",
+      dobIso: "1996-01-01",
+      ageYears: 30,
+      locationLabel: "Lucknow, UP, India",
+      locationLat: 26.85,
+      locationLng: 80.95,
+      locationStatus: "captured",
+      termsAccepted: true,
+      onboardingCompleted: true,
+      isBlockedByAdmin: true,
+      firstLoginAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertSucceeds(
+    alice2.collection("email_accounts").doc(emailDoc).update({
+      activeUid: aliceUid2,
+      knownUids: [aliceUid1, aliceUid2],
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertSucceeds(alice2.collection("user_audit_profiles").doc(aliceUid1).delete());
+  await assertSucceeds(alice2.collection("users").doc(aliceUid1).delete());
+
+  // Cannot hijack numericId or drop knownUids history
+  await assertFails(
+    alice2.collection("email_accounts").doc(emailDoc).update({
+      numericId: "9999999999",
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertFails(
+    alice2.collection("email_accounts").doc(emailDoc).update({
+      knownUids: [aliceUid2],
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Admin can list and clean up email_accounts
+  await assertSucceeds(verifiedAdmin.collection("email_accounts").get());
+  await assertSucceeds(verifiedAdmin.collection("email_accounts").doc(emailDoc).delete());
+});
+
+
 

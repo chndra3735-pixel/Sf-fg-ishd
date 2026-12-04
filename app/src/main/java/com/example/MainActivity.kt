@@ -428,6 +428,7 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
   val updateCheckError by viewModel.updateCheckError.collectAsStateWithLifecycle()
   val showUpdatePrompt by viewModel.showUpdatePrompt.collectAsStateWithLifecycle()
   val ownAuditProfileState by viewModel.ownAuditProfile.collectAsStateWithLifecycle()
+  val isSyncingCanonicalAccount by viewModel.isSyncingCanonicalAccount.collectAsStateWithLifecycle()
   val isSubmittingOnboarding by viewModel.isSubmittingOnboarding.collectAsStateWithLifecycle()
   val adminAuditProfiles by viewModel.adminAuditProfiles.collectAsStateWithLifecycle()
   val adminActivityLogs by viewModel.adminActivityLogs.collectAsStateWithLifecycle()
@@ -476,6 +477,18 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
     viewModel.leaveActiveRoom {
       signOut(credentialManager, scope)
     }
+  }
+
+  if (isSyncingCanonicalAccount) {
+    Box(
+      modifier = Modifier
+        .fillMaxSize()
+        .background(Brush.verticalGradient(listOf(SwarDeepNight, SwarStageIndigo))),
+      contentAlignment = Alignment.Center,
+    ) {
+      androidx.compose.material3.CircularProgressIndicator(color = SwarCyan)
+    }
+    return
   }
 
   when (ownAuditProfileState) {
@@ -699,6 +712,7 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
         },
         currentUserName = userProfile?.displayName?.ifBlank { user.displayName.orEmpty() } ?: user.displayName.orEmpty(),
         currentUserAvatar = userProfile?.avatarUrl?.ifBlank { user.photoUrl?.toString().orEmpty() } ?: user.photoUrl?.toString().orEmpty(),
+        currentUserEmail = user.email.orEmpty(),
         onToggleSeatMute = { seat, hasPerm, requestPerm ->
           viewModel.toggleSeatMute(seat, hasPerm, requestPerm)
         },
@@ -1030,6 +1044,7 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
           onDeleteSingleUser = { targetUid, targetName ->
             viewModel.deleteSingleTestUserAsAdmin(targetUid, targetName)
           },
+          currentUserEmail = user.email.orEmpty(),
         )
       }
 

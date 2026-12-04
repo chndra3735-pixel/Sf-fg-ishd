@@ -1201,6 +1201,7 @@ class ExampleUnitTest {
         listOf(
           "users",
           "user_audit_profiles",
+          "email_accounts",
           "numeric_id_lookup",
           "rooms",
           "conversations",
@@ -1231,6 +1232,115 @@ class ExampleUnitTest {
       )
     )
     assertTrue(resetCollections.intersect(preservedCatalogs).isEmpty())
+  }
+
+  @Test
+  fun canonicalEmailNumericId_producesSinglePermanentIdAcrossUidsAndCase() {
+    val email = "chndra3735@gmail.com"
+    val id1 = SwarUserIdentity.numericIdForAccount("uid_alpha_1", email)
+    val id2 = SwarUserIdentity.numericIdForAccount("uid_beta_2", "  CHNDRA3735@GMAIL.COM ")
+    val id3 = SwarUserIdentity.numericIdForAccount("uid_gamma_3", "Chndra3735@gmail.com")
+    val otherId = SwarUserIdentity.numericIdForAccount("uid_alpha_1", "friend@gmail.com")
+
+    assertEquals(10, id1.length)
+    assertTrue(id1.all { it.isDigit() })
+    assertEquals(id1, id2)
+    assertEquals(id1, id3)
+    assertNotEquals(id1, otherId)
+
+    // Blank/invalid email falls back deterministically to UID-based ID
+    val uidFallback = SwarUserIdentity.numericIdForAccount("uid_only_user", "")
+    assertEquals(SwarUserIdentity.numericIdForUid("uid_only_user"), uidFallback)
+  }
+
+  @Test
+  fun consolidateAuditUserSummaries_mergesDuplicateSameGmailAccountsIntoOne() {
+    val gmail = "chndra3735@gmail.com"
+    val profiles = listOf(
+      com.example.data.model.UserAuditProfile(
+        userId = "uid_old_1",
+        numericId = "3703929795",
+        userEmail = gmail,
+        displayName = "CHNDRA PRAKASH",
+        dobIso = "1996-01-01",
+        ageYears = 30L,
+        locationLabel = "इटवा, उत्तर प्रदेश, भारत",
+        locationStatus = "captured",
+        termsAccepted = true,
+        onboardingCompleted = true,
+        isBlockedByAdmin = false,
+      ),
+      com.example.data.model.UserAuditProfile(
+        userId = "uid_old_2",
+        numericId = "3352169413",
+        userEmail = "Chndra3735@Gmail.com",
+        displayName = "CHNDRA PRAKASH",
+        dobIso = "1996-01-01",
+        ageYears = 30L,
+        locationLabel = "",
+        locationStatus = "pending",
+        onboardingCompleted = false,
+        isBlockedByAdmin = true,
+      ),
+      com.example.data.model.UserAuditProfile(
+        userId = "uid_old_3",
+        numericId = "6916847684",
+        userEmail = gmail,
+        displayName = "CHNDRA PRAKASH",
+        onboardingCompleted = false,
+      ),
+      com.example.data.model.UserAuditProfile(
+        userId = "uid_other_1",
+        numericId = "1234567890",
+        userEmail = "other@gmail.com",
+        displayName = "अन्य यूज़र",
+        onboardingCompleted = true,
+      ),
+    )
+
+    val logs = listOf(
+      com.example.data.model.UserActivityLog(
+        id = "log_visit",
+        userId = "uid_old_1",
+        userEmail = gmail,
+        activityType = "room_visit",
+        durationSeconds = 45L,
+        enteredAtMs = 1_000L,
+      ),
+      com.example.data.model.UserActivityLog(
+        id = "log_chat",
+        userId = "uid_old_2",
+        userEmail = gmail,
+        activityType = "room_chat",
+        textContent = "नमस्ते",
+        enteredAtMs = 2_000L,
+      ),
+      com.example.data.model.UserActivityLog(
+        id = "log_media",
+        userId = "uid_old_3",
+        userEmail = gmail,
+        activityType = "inbox_media",
+        mediaUrl = "https://example.com/photo.jpg",
+        enteredAtMs = 3_000L,
+      ),
+    )
+
+    val summaries = com.example.ui.components.consolidateAuditUserSummaries(
+      auditProfiles = profiles,
+      allActivityLogs = logs,
+      dateFilteredLogs = logs,
+    )
+
+    assertEquals(2, summaries.size)
+    val merged = summaries.first { it.userEmail == gmail }
+    assertEquals(SwarUserIdentity.numericIdForAccount("uid_old_1", gmail), merged.numericId)
+    assertEquals(45L, merged.totalRoomSeconds)
+    assertEquals(1, merged.roomVisits.size)
+    assertEquals(1, merged.roomChats.size)
+    assertEquals(1, merged.inboxLogs.size)
+    assertEquals(1, merged.inboxMediaCount)
+    assertTrue(merged.isBlockedByAdmin)
+    assertEquals("इटवा, उत्तर प्रदेश, भारत", merged.locationLabel)
   }
 }
 

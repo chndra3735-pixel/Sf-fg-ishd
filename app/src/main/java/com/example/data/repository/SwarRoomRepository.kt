@@ -9,6 +9,7 @@ import com.example.data.model.Conversation
 import com.example.data.model.CpLevelTierConfig
 import com.example.data.model.CpRelationship
 import com.example.data.model.DirectMessage
+import com.example.data.model.EmailAccountLock
 import com.example.data.model.EmojiCatalogItem
 import com.example.data.model.GiftCatalogItem
 import com.example.data.model.GiftEvent
@@ -85,6 +86,461 @@ class SwarRoomRepository(
   private fun requireUserId(): String {
     return auth.currentUser?.uid
       ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
+  }
+
+  private fun currentCanonicalEmail(emailOverride: String = ""): String {
+    val candidate = emailOverride.ifBlank { auth.currentUser?.email.orEmpty() }
+    return SwarUserIdentity.normalizeEmail(candidate)
+  }
+
+  private fun canonicalNumericIdForCurrent(uid: String, emailOverride: String = ""): String {
+    return SwarUserIdentity.numericIdForAccount(uid, currentCanonicalEmail(emailOverride))
+  }
+
+  // --- Canonical 1-Gmail = 1-Account Lock & Cross-UID Migration ---
+
+  suspend fun ensureCanonicalEmailAccount(
+    userEmail: String,
+    isEmailVerified: Boolean,
+    displayName: String,
+    avatarUrl: String,
+  ): Result<String> = runCatching {
+    val uid = requireUserId()
+    val cleanEmail = SwarUserIdentity.normalizeEmail(userEmail)
+    if (!isEmailVerified || !SwarUserIdentity.isValidNormalizedEmail(cleanEmail)) {
+      return@runCatching SwarUserIdentity.numericIdForUid(uid)
+    }
+
+    val lockRef = db.collection("email_accounts").document(cleanEmail)
+    val lockSnap = try {
+      lockRef.get().await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.GET, lockRef.path)
+      null
+    }
+
+    val canonicalId = SwarUserIdentity.numericIdForAccount(uid, cleanEmail)
+    if (lockSnap == null || !lockSnap.exists()) {
+      val lockPayload = mapOf(
+        "normalizedEmail" to cleanEmail,
+        "primaryUid" to uid,
+        "activeUid" to uid,
+        "knownUids" to listOf(uid),
+        "numericId" to canonicalId,
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp(),
+      )
+      try {
+        lockRef.set(lockPayload).await()
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.CREATE, lockRef.path)
+      }
+      return@runCatching canonicalId
+    }
+
+    val lock = lockSnap.toObject(EmailAccountLock::class.java, ServerTimestampBehavior.ESTIMATE)
+      ?: return@runCatching canonicalId
+    val effectiveNumericId = lock.numericId.takeIf { it.length == 10 && it.all(Char::isDigit) }
+      ?: canonicalId
+    val prevActiveUid = lock.activeUid.trim()
+
+    if (prevActiveUid.isNotBlank() && prevActiveUid != uid) {
+      migrateAccountDataToCurrentUid(
+        currentUid = uid,
+        previousUid = prevActiveUid,
+        cleanEmail = cleanEmail,
+        canonicalNumericId = effectiveNumericId,
+        fallbackDisplayName = displayName,
+        fallbackAvatarUrl = avatarUrl,
+      )
+    }
+
+    val mergedKnownUids = (lock.knownUids + listOfNotNull(prevActiveUid.takeIf { it.isNotBlank() }, uid))
+      .map { it.trim() }
+      .filter { it.isNotBlank() }
+      .distinct()
+      .takeLast(20)
+
+    if (lock.activeUid != uid || uid !in lock.knownUids) {
+      try {
+        lockRef.update(
+          mapOf(
+            "activeUid" to uid,
+            "knownUids" to mergedKnownUids,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          ),
+        ).await()
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, lockRef.path)
+      }
+    }
+
+    val staleUids = mergedKnownUids.filter { it != uid }
+    cleanupStaleMigratedUidsForSelf(
+      staleUids = staleUids,
+      currentUid = uid,
+      canonicalNumericId = effectiveNumericId,
+    )
+
+    effectiveNumericId
+  }
+
+  private suspend fun migrateAccountDataToCurrentUid(
+    currentUid: String,
+    previousUid: String,
+    cleanEmail: String,
+    canonicalNumericId: String,
+    fallbackDisplayName: String,
+    fallbackAvatarUrl: String,
+  ) {
+    val prevUserRef = db.collection("users").document(previousUid)
+    val currUserRef = db.collection("users").document(currentUid)
+    val prevUser = runCatching { prevUserRef.get().await() }.getOrNull()
+      ?.takeIf { it.exists() }
+      ?.toObject(UserProfile::class.java, ServerTimestampBehavior.ESTIMATE)
+    val currUser = runCatching { currUserRef.get().await() }.getOrNull()
+      ?.takeIf { it.exists() }
+      ?.toObject(UserProfile::class.java, ServerTimestampBehavior.ESTIMATE)
+
+    if (prevUser != null) {
+      if (currUser == null) {
+        val mergedCoins = prevUser.coins.coerceIn(0L, 999_999_999_999L)
+        val mergedHp = prevUser.hp.coerceIn(0L, 999_999_999_999L)
+        val safeName = prevUser.displayName.ifBlank { fallbackDisplayName }.trim().take(40).ifBlank { "Swar User" }
+        val safeHandle = prevUser.handle.ifBlank { "user_${currentUid.take(6)}" }.take(30)
+        val userPayload = mutableMapOf<String, Any>(
+          "userId" to currentUid,
+          "displayName" to safeName,
+          "handle" to safeHandle,
+          "avatarUrl" to prevUser.avatarUrl.ifBlank { fallbackAvatarUrl }.take(600),
+          "bio" to prevUser.bio.take(160),
+          "gender" to if (prevUser.gender in listOf("male", "female", "other")) prevUser.gender else "male",
+          "clubTag" to prevUser.clubTag.ifBlank { "SWAR" }.take(16),
+          "coins" to mergedCoins,
+          "hp" to mergedHp,
+          "equippedFrameLevel" to prevUser.equippedFrameLevel.coerceIn(-1L, 120L),
+          "equippedTypingLevel" to prevUser.equippedTypingLevel.coerceIn(-1L, 120L),
+          "equippedEntryVideoLevel" to prevUser.equippedEntryVideoLevel.coerceIn(-1L, 120L),
+          "equippedCpFrameLevel" to prevUser.equippedCpFrameLevel.coerceIn(-1L, 20L),
+          "equippedCpTypingLevel" to prevUser.equippedCpTypingLevel.coerceIn(-1L, 20L),
+          "equippedCpEntryVideoLevel" to prevUser.equippedCpEntryVideoLevel.coerceIn(-1L, 20L),
+          "equippedCpCollisionLevel" to prevUser.equippedCpCollisionLevel.coerceIn(-1L, 20L),
+          "equippedRocketFrameLevel" to prevUser.equippedRocketFrameLevel.coerceIn(0L, 5L),
+          "createdAt" to FieldValue.serverTimestamp(),
+          "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        if (prevUser.awardedRocketFrames.isNotEmpty()) {
+          userPayload["awardedRocketFrames"] = prevUser.awardedRocketFrames
+        }
+        runCatching { currUserRef.set(userPayload).await() }
+      } else {
+        val mergedCoins = maxOf(currUser.coins, prevUser.coins).coerceIn(0L, 999_999_999_999L)
+        val mergedHp = maxOf(currUser.hp, prevUser.hp).coerceIn(0L, 999_999_999_999L)
+        val mergedRocketFrames = (prevUser.awardedRocketFrames + currUser.awardedRocketFrames)
+        val updates = mutableMapOf<String, Any>(
+          "coins" to mergedCoins,
+          "hp" to mergedHp,
+          "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        if (mergedRocketFrames.isNotEmpty()) {
+          updates["awardedRocketFrames"] = mergedRocketFrames
+        }
+        runCatching { currUserRef.update(updates).await() }
+      }
+    }
+
+    // Migrate audit profile BEFORE updating email_accounts.activeUid so isBlockedByAdmin rule check passes
+    val prevAuditRef = db.collection("user_audit_profiles").document(previousUid)
+    val currAuditRef = db.collection("user_audit_profiles").document(currentUid)
+    val prevAudit = runCatching { prevAuditRef.get().await() }.getOrNull()
+      ?.takeIf { it.exists() }
+      ?.toObject(UserAuditProfile::class.java, ServerTimestampBehavior.ESTIMATE)
+    val currAudit = runCatching { currAuditRef.get().await() }.getOrNull()
+      ?.takeIf { it.exists() }
+      ?.toObject(UserAuditProfile::class.java, ServerTimestampBehavior.ESTIMATE)
+
+    if (prevAudit != null) {
+      val mergedDob = currAudit?.dobIso?.ifBlank { prevAudit.dobIso } ?: prevAudit.dobIso
+      val mergedAge = AuditDateLocationHelper.calculateAgeYears(mergedDob)
+        .takeIf { it > 0 }?.toLong()?.coerceIn(0L, 130L)
+        ?: maxOf(currAudit?.ageYears ?: 0L, prevAudit.ageYears).coerceIn(0L, 130L)
+      val usePrevLocation = currAudit == null || currAudit.locationStatus != "captured" || currAudit.locationLabel.isBlank()
+      val mergedLocLabel = if (usePrevLocation) prevAudit.locationLabel else currAudit!!.locationLabel
+      val mergedLocLat = if (usePrevLocation) prevAudit.locationLat else currAudit!!.locationLat
+      val mergedLocLng = if (usePrevLocation) prevAudit.locationLng else currAudit!!.locationLng
+      val mergedLocStatus = if (usePrevLocation) prevAudit.locationStatus else currAudit!!.locationStatus
+      val mergedTerms = (currAudit?.termsAccepted == true) || prevAudit.termsAccepted
+      val mergedOnboarding = (currAudit?.onboardingCompleted == true) || prevAudit.onboardingCompleted
+      val safeName = prevAudit.displayName
+        .ifBlank { currAudit?.displayName.orEmpty() }
+        .ifBlank { fallbackDisplayName }
+        .trim().take(40).ifBlank { "Swar User" }
+      val safeAvatar = prevAudit.avatarUrl
+        .ifBlank { currAudit?.avatarUrl.orEmpty() }
+        .ifBlank { fallbackAvatarUrl }
+        .trim().take(600)
+
+      if (currAudit == null) {
+        val auditPayload = mapOf(
+          "userId" to currentUid,
+          "numericId" to canonicalNumericId.take(20),
+          "userEmail" to cleanEmail.take(120),
+          "displayName" to safeName,
+          "avatarUrl" to safeAvatar,
+          "dobIso" to mergedDob.take(20),
+          "ageYears" to mergedAge,
+          "locationLabel" to mergedLocLabel.take(240),
+          "locationLat" to mergedLocLat.coerceIn(-90.0, 90.0),
+          "locationLng" to mergedLocLng.coerceIn(-180.0, 180.0),
+          "locationStatus" to if (mergedLocStatus in listOf("pending", "captured", "denied", "unavailable")) mergedLocStatus else "unavailable",
+          "termsAccepted" to mergedTerms,
+          "onboardingCompleted" to mergedOnboarding,
+          "isBlockedByAdmin" to prevAudit.isBlockedByAdmin,
+          "firstLoginAt" to FieldValue.serverTimestamp(),
+          "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        runCatching { currAuditRef.set(auditPayload).await() }
+      } else {
+        val auditUpdates = mapOf(
+          "numericId" to canonicalNumericId.take(20),
+          "userEmail" to cleanEmail.take(120),
+          "displayName" to safeName,
+          "avatarUrl" to safeAvatar,
+          "dobIso" to mergedDob.take(20),
+          "ageYears" to mergedAge,
+          "locationLabel" to mergedLocLabel.take(240),
+          "locationLat" to mergedLocLat.coerceIn(-90.0, 90.0),
+          "locationLng" to mergedLocLng.coerceIn(-180.0, 180.0),
+          "locationStatus" to if (mergedLocStatus in listOf("pending", "captured", "denied", "unavailable")) mergedLocStatus else "unavailable",
+          "termsAccepted" to mergedTerms,
+          "onboardingCompleted" to mergedOnboarding,
+          "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        runCatching { currAuditRef.update(auditUpdates).await() }
+      }
+    }
+  }
+
+  private suspend fun cleanupStaleMigratedUidsForSelf(
+    staleUids: List<String>,
+    currentUid: String,
+    canonicalNumericId: String,
+  ) {
+    for (staleUid in staleUids) {
+      if (staleUid.isBlank() || staleUid == currentUid) continue
+      val legacyId = SwarUserIdentity.numericIdForUid(staleUid)
+      if (legacyId != canonicalNumericId) {
+        runCatching {
+          val legacyLookupRef = db.collection("numeric_id_lookup").document(legacyId)
+          val legacySnap = legacyLookupRef.get().await()
+          if (legacySnap.exists() && legacySnap.getString("userId") == staleUid) {
+            legacyLookupRef.delete().await()
+          }
+        }
+      }
+      runCatching {
+        val staleAuditRef = db.collection("user_audit_profiles").document(staleUid)
+        if (staleAuditRef.get().await().exists()) {
+          staleAuditRef.delete().await()
+        }
+      }
+      runCatching {
+        val staleUserRef = db.collection("users").document(staleUid)
+        if (staleUserRef.get().await().exists()) {
+          staleUserRef.delete().await()
+        }
+      }
+    }
+  }
+
+  suspend fun consolidateDuplicateEmailAccountsAsAdmin(): Result<Int> = runCatching {
+    val adminUid = requireUserId()
+    val auditSnap = db.collection("user_audit_profiles").get().await()
+    val profiles = auditSnap.toObjects(UserAuditProfile::class.java, ServerTimestampBehavior.ESTIMATE)
+      .filter { it.userId.isNotBlank() }
+
+    val existingLocksSnap = runCatching { db.collection("email_accounts").get().await() }.getOrNull()
+    val existingLocks = existingLocksSnap
+      ?.toObjects(EmailAccountLock::class.java, ServerTimestampBehavior.ESTIMATE)
+      ?.associateBy { SwarUserIdentity.normalizeEmail(it.normalizedEmail.ifBlank { it.id }) }
+      ?: emptyMap()
+
+    val groupedByEmail = profiles
+      .mapNotNull { prof ->
+        val normEmail = SwarUserIdentity.normalizeEmail(prof.userEmail)
+        if (SwarUserIdentity.isValidNormalizedEmail(normEmail)) normEmail to prof else null
+      }
+      .groupBy({ it.first }, { it.second })
+
+    var mergedCount = 0
+    for ((email, group) in groupedByEmail) {
+      val lock = existingLocks[email]
+      val canonicalNumericId = lock?.numericId?.takeIf { it.length == 10 && it.all(Char::isDigit) }
+        ?: SwarUserIdentity.numericIdForAccount(group.first().userId, email)
+
+      val needsLockWrite = lock == null ||
+        lock.numericId != canonicalNumericId ||
+        group.any { it.userId !in lock.knownUids }
+      val needsProfileDedup = group.size > 1 ||
+        group.any { it.numericId != canonicalNumericId || SwarUserIdentity.normalizeEmail(it.userEmail) != email }
+
+      if (!needsLockWrite && !needsProfileDedup) continue
+
+      val primaryCandidate = group.firstOrNull { it.userId == adminUid }
+        ?: group.firstOrNull { lock != null && it.userId == lock.activeUid }
+        ?: group.sortedWith(
+          compareByDescending<UserAuditProfile> { it.onboardingCompleted }
+            .thenByDescending { it.locationStatus == "captured" }
+            .thenByDescending { it.updatedAt?.toDate()?.time ?: 0L }
+            .thenByDescending { it.firstLoginAt?.toDate()?.time ?: 0L }
+        ).first()
+
+      val targetUid = primaryCandidate.userId
+      val allGroupUids = (lock?.knownUids.orEmpty() + group.map { it.userId } + targetUid)
+        .map { it.trim() }
+        .filter { it.isNotBlank() }
+        .distinct()
+        .takeLast(20)
+
+      // Merge user wallet stats across group into targetUid
+      val userDocs = group.mapNotNull { p ->
+        runCatching { db.collection("users").document(p.userId).get().await() }.getOrNull()
+          ?.takeIf { it.exists() }
+          ?.toObject(UserProfile::class.java, ServerTimestampBehavior.ESTIMATE)
+      }
+      if (userDocs.size > 1) {
+        val targetUserDoc = userDocs.firstOrNull { it.userId == targetUid }
+        val maxCoins = userDocs.maxOf { it.coins }.coerceIn(0L, 999_999_999_999L)
+        val maxHp = userDocs.maxOf { it.hp }.coerceIn(0L, 999_999_999_999L)
+        if (targetUserDoc != null && (maxCoins > targetUserDoc.coins || maxHp > targetUserDoc.hp)) {
+          runCatching {
+            db.collection("users").document(targetUid).update(
+              mapOf(
+                "coins" to maxCoins,
+                "hp" to maxHp,
+                "updatedAt" to FieldValue.serverTimestamp(),
+              ),
+            ).await()
+          }
+        }
+      }
+
+      // Merge audit profile attributes into primaryCandidate
+      val bestProfile = group.firstOrNull { it.onboardingCompleted && it.locationStatus == "captured" }
+        ?: primaryCandidate
+      val mergedDob = group.firstOrNull { AuditDateLocationHelper.calculateAgeYears(it.dobIso) >= 18 }?.dobIso
+        ?: primaryCandidate.dobIso.ifBlank { bestProfile.dobIso }
+      val mergedAge = AuditDateLocationHelper.calculateAgeYears(mergedDob)
+        .takeIf { it > 0 }?.toLong()?.coerceIn(0L, 130L)
+        ?: group.maxOf { it.ageYears }.coerceIn(0L, 130L)
+      val locSource = group.firstOrNull { it.locationStatus == "captured" && it.locationLabel.isNotBlank() }
+        ?: primaryCandidate
+      val anyBlocked = group.any { it.isBlockedByAdmin }
+      val anyTerms = group.any { it.termsAccepted }
+      val anyOnboarding = group.any { it.onboardingCompleted }
+      val safeName = primaryCandidate.displayName.ifBlank { bestProfile.displayName }.trim().take(40).ifBlank { "Swar User" }
+      val safeAvatar = primaryCandidate.avatarUrl.ifBlank { bestProfile.avatarUrl }.trim().take(600)
+
+      runCatching {
+        db.collection("user_audit_profiles").document(targetUid).update(
+          mapOf(
+            "numericId" to canonicalNumericId.take(20),
+            "userEmail" to email.take(120),
+            "displayName" to safeName,
+            "avatarUrl" to safeAvatar,
+            "dobIso" to mergedDob.take(20),
+            "ageYears" to mergedAge,
+            "locationLabel" to locSource.locationLabel.take(240),
+            "locationLat" to locSource.locationLat.coerceIn(-90.0, 90.0),
+            "locationLng" to locSource.locationLng.coerceIn(-180.0, 180.0),
+            "locationStatus" to if (locSource.locationStatus in listOf("pending", "captured", "denied", "unavailable")) locSource.locationStatus else "unavailable",
+            "termsAccepted" to anyTerms,
+            "onboardingCompleted" to anyOnboarding,
+            "isBlockedByAdmin" to anyBlocked,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          ),
+        ).await()
+      }
+
+      // Lock email_accounts/{email}
+      val lockRef = db.collection("email_accounts").document(email)
+      if (lock == null) {
+        runCatching {
+          lockRef.set(
+            mapOf(
+              "normalizedEmail" to email,
+              "primaryUid" to targetUid,
+              "activeUid" to targetUid,
+              "knownUids" to allGroupUids,
+              "numericId" to canonicalNumericId,
+              "createdAt" to FieldValue.serverTimestamp(),
+              "updatedAt" to FieldValue.serverTimestamp(),
+            ),
+          ).await()
+        }
+      } else {
+        runCatching {
+          lockRef.update(
+            mapOf(
+              "activeUid" to targetUid,
+              "knownUids" to allGroupUids,
+              "numericId" to canonicalNumericId,
+              "updatedAt" to FieldValue.serverTimestamp(),
+            ),
+          ).await()
+        }
+      }
+
+      // Sync canonical numeric_id_lookup
+      runCatching {
+        db.collection("numeric_id_lookup").document(canonicalNumericId).set(
+          mapOf(
+            "userId" to targetUid,
+            "numericId" to canonicalNumericId,
+            "displayName" to safeName,
+            "avatarUrl" to safeAvatar,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          ),
+        ).await()
+      }
+
+      // Delete duplicate audit, user, and legacy lookup docs
+      for (dupProfile in group) {
+        val dupUid = dupProfile.userId
+        if (dupUid == targetUid) continue
+        val legacyUidNumeric = SwarUserIdentity.numericIdForUid(dupUid)
+        if (legacyUidNumeric != canonicalNumericId) {
+          deleteSingleDocIfPresent(db.collection("numeric_id_lookup").document(legacyUidNumeric))
+        }
+        val dupLookups = runCatching {
+          db.collection("numeric_id_lookup").whereEqualTo("userId", dupUid).get().await()
+        }.getOrNull()
+        dupLookups?.documents?.forEach { doc ->
+          if (doc.id != canonicalNumericId) {
+            runCatching { doc.reference.delete().await() }
+          }
+        }
+        deleteSingleDocIfPresent(db.collection("user_audit_profiles").document(dupUid))
+        deleteSingleDocIfPresent(db.collection("users").document(dupUid))
+        mergedCount++
+      }
+
+      val targetLegacyNumeric = SwarUserIdentity.numericIdForUid(targetUid)
+      if (targetLegacyNumeric != canonicalNumericId) {
+        val legacySnap = runCatching { db.collection("numeric_id_lookup").document(targetLegacyNumeric).get().await() }.getOrNull()
+        if (legacySnap != null && legacySnap.exists() && legacySnap.getString("userId") == targetUid) {
+          runCatching { legacySnap.reference.delete().await() }
+        }
+      }
+    }
+
+    mergedCount
   }
 
   // --- User Profile ---
@@ -588,9 +1044,10 @@ class SwarRoomRepository(
   suspend fun upsertNumericIdLookup(
     displayName: String,
     avatarUrl: String,
+    userEmail: String = "",
   ): Result<Unit> = runCatching {
     val uid = requireUserId()
-    val numericId = SwarUserIdentity.numericIdForUid(uid)
+    val numericId = canonicalNumericIdForCurrent(uid, userEmail)
     val docRef = db.collection("numeric_id_lookup").document(numericId)
     val payload = mapOf(
       "userId" to uid,
@@ -601,6 +1058,16 @@ class SwarRoomRepository(
     )
     try {
       docRef.set(payload).await()
+      val legacyUidNumeric = SwarUserIdentity.numericIdForUid(uid)
+      if (legacyUidNumeric != numericId) {
+        runCatching {
+          val legacyRef = db.collection("numeric_id_lookup").document(legacyUidNumeric)
+          val legacySnap = legacyRef.get().await()
+          if (legacySnap.exists() && legacySnap.getString("userId") == uid) {
+            legacyRef.delete().await()
+          }
+        }
+      }
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
@@ -659,7 +1126,7 @@ class SwarRoomRepository(
       "roomOwnerId" to room.ownerId,
       "isRoomPublic" to room.isPublic,
       "actorUid" to uid,
-      "actorNumericId" to SwarUserIdentity.numericIdForUid(uid).take(20),
+      "actorNumericId" to canonicalNumericIdForCurrent(uid).take(20),
       "actorName" to actor.displayName.trim().take(40).ifBlank { "Admin" },
       "actorAvatarUrl" to actor.avatarUrl.trim().take(600),
       "actorRole" to safeRole,
@@ -2301,8 +2768,8 @@ class SwarRoomRepository(
     val uid = requireUserId()
     val docRef = db.collection("user_audit_profiles").document(uid)
     val safeName = displayName.trim().take(40).ifBlank { "Swar User" }
-    val numericId = SwarUserIdentity.numericIdForUid(uid).take(20)
-    val safeEmail = userEmail.trim().take(120)
+    val safeEmail = currentCanonicalEmail(userEmail).ifBlank { userEmail.trim().take(120) }.take(120)
+    val numericId = canonicalNumericIdForCurrent(uid, safeEmail).take(20)
     val safeAvatar = avatarUrl.trim().take(600)
     val cleanDob = dobIso.trim().take(20)
     val computedAge = AuditDateLocationHelper.calculateAgeYears(cleanDob).toLong().coerceIn(0L, 130L)
@@ -2374,10 +2841,11 @@ class SwarRoomRepository(
     val docRef = db.collection("user_audit_profiles").document(uid)
     val snap = docRef.get().await()
     if (!snap.exists()) return@runCatching
+    val canonicalEmail = currentCanonicalEmail(userEmail).ifBlank { userEmail.trim().take(120) }.take(120)
     docRef.update(
       mapOf(
-        "numericId" to SwarUserIdentity.numericIdForUid(uid).take(20),
-        "userEmail" to userEmail.trim().take(120),
+        "numericId" to canonicalNumericIdForCurrent(uid, canonicalEmail).take(20),
+        "userEmail" to canonicalEmail,
         "displayName" to displayName.trim().take(40).ifBlank { "Swar User" },
         "avatarUrl" to avatarUrl.trim().take(600),
         "updatedAt" to FieldValue.serverTimestamp(),
@@ -2607,10 +3075,11 @@ class SwarRoomRepository(
     val logId = "log_${UUID.randomUUID().toString().replace("-", "").take(16)}"
     val docRef = db.collection("user_activity_logs").document(logId)
     val nowMs = System.currentTimeMillis()
+    val safeEmail = currentCanonicalEmail(userEmail).ifBlank { userEmail.trim().take(120) }.take(120)
     val payload = mapOf(
       "userId" to uid,
-      "numericId" to SwarUserIdentity.numericIdForUid(uid).take(20),
-      "userEmail" to userEmail.trim().take(120),
+      "numericId" to canonicalNumericIdForCurrent(uid, safeEmail).take(20),
+      "userEmail" to safeEmail,
       "userName" to userName.trim().take(40).ifBlank { "Swar User" },
       "userAvatarUrl" to userAvatarUrl.trim().take(600),
       "activityType" to safeType,
@@ -2746,7 +3215,7 @@ class SwarRoomRepository(
     val uid = requireUserId()
     val cleanId = recipientNumericId.filter { it.isDigit() }
     require(cleanId.length == 10) { "कृपया सही 10-अंकों का ID नंबर दर्ज करें।" }
-    val ownNumericId = SwarUserIdentity.numericIdForUid(uid)
+    val ownNumericId = canonicalNumericIdForCurrent(uid)
     require(cleanId != ownNumericId) { "आप अपनी खुद की ID पर CP अनुरोध नहीं भेज सकते।" }
 
     val target = findUserByNumericId(cleanId)
@@ -3119,6 +3588,7 @@ class SwarRoomRepository(
       "level_claims",
       "user_activity_logs",
       "numeric_id_lookup",
+      "email_accounts",
     )
     for (colName in auxCollections) {
       deletedOtherDocs += deleteCollectionInBatches(db.collection(colName))
@@ -3142,36 +3612,74 @@ class SwarRoomRepository(
     val cleanUid = targetUid.trim()
     require(cleanUid.isNotBlank()) { "अमान्य यूज़र ID है।" }
 
-    // 1. Delete rooms owned by this user + subcollections + room_rockets
-    val ownedRoomsSnap = try {
-      db.collection("rooms").whereEqualTo("ownerId", cleanUid).get().await()
-    } catch (e: CancellationException) {
-      throw e
-    } catch (e: Exception) {
-      handleFirestoreError(e, OperationType.LIST, "rooms")
-      throw e
-    }
-    for (roomDoc in ownedRoomsSnap.documents) {
-      for (subName in RESETTABLE_ROOM_SUBCOLLECTIONS) {
-        deleteCollectionInBatches(roomDoc.reference.collection(subName))
+    // Gather all sibling UIDs sharing the same verified Gmail (if any) + email_accounts lock
+    val targetAuditSnap = runCatching { db.collection("user_audit_profiles").document(cleanUid).get().await() }.getOrNull()
+    val rawEmail = targetAuditSnap?.getString("userEmail").orEmpty()
+    val cleanEmail = SwarUserIdentity.normalizeEmail(rawEmail)
+    val allTargetUids = linkedSetOf(cleanUid)
+
+    if (SwarUserIdentity.isValidNormalizedEmail(cleanEmail)) {
+      val lockRef = db.collection("email_accounts").document(cleanEmail)
+      val lockSnap = runCatching { lockRef.get().await() }.getOrNull()
+      if (lockSnap != null && lockSnap.exists()) {
+        val lock = lockSnap.toObject(EmailAccountLock::class.java, ServerTimestampBehavior.ESTIMATE)
+        if (lock != null) {
+          lock.primaryUid.trim().takeIf { it.isNotBlank() }?.let { allTargetUids.add(it) }
+          lock.activeUid.trim().takeIf { it.isNotBlank() }?.let { allTargetUids.add(it) }
+          lock.knownUids.map { it.trim() }.filter { it.isNotBlank() }.forEach { allTargetUids.add(it) }
+        }
+        deleteSingleDocIfPresent(lockRef)
       }
-      deleteSingleDocIfPresent(db.collection("room_rockets").document(roomDoc.id))
+      val sameEmailAuditSnap = runCatching {
+        db.collection("user_audit_profiles").whereEqualTo("userEmail", rawEmail).get().await()
+      }.getOrNull()
+      sameEmailAuditSnap?.documents?.forEach { doc ->
+        doc.id.trim().takeIf { it.isNotBlank() }?.let { allTargetUids.add(it) }
+      }
+      if (cleanEmail != rawEmail) {
+        val normEmailAuditSnap = runCatching {
+          db.collection("user_audit_profiles").whereEqualTo("userEmail", cleanEmail).get().await()
+        }.getOrNull()
+        normEmailAuditSnap?.documents?.forEach { doc ->
+          doc.id.trim().takeIf { it.isNotBlank() }?.let { allTargetUids.add(it) }
+        }
+      }
+      val emailNumericId = SwarUserIdentity.numericIdForAccount(cleanUid, cleanEmail)
+      deleteSingleDocIfPresent(db.collection("numeric_id_lookup").document(emailNumericId))
     }
-    deleteRefsInBatches(ownedRoomsSnap.documents.map { it.reference }, "rooms")
 
-    // 2. Delete user's CP links, moments, level claims, activity logs, and numeric lookup entries
-    deleteQueryInBatches(db.collection("cp_links").whereArrayContains("memberUids", cleanUid), "cp_links")
-    deleteQueryInBatches(db.collection("moments").whereEqualTo("authorUid", cleanUid), "moments")
-    deleteQueryInBatches(db.collection("level_claims").whereEqualTo("userId", cleanUid), "level_claims")
-    deleteQueryInBatches(db.collection("user_activity_logs").whereEqualTo("userId", cleanUid), "user_activity_logs")
+    for (uidToDelete in allTargetUids) {
+      // 1. Delete rooms owned by this user + subcollections + room_rockets
+      val ownedRoomsSnap = try {
+        db.collection("rooms").whereEqualTo("ownerId", uidToDelete).get().await()
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.LIST, "rooms")
+        throw e
+      }
+      for (roomDoc in ownedRoomsSnap.documents) {
+        for (subName in RESETTABLE_ROOM_SUBCOLLECTIONS) {
+          deleteCollectionInBatches(roomDoc.reference.collection(subName))
+        }
+        deleteSingleDocIfPresent(db.collection("room_rockets").document(roomDoc.id))
+      }
+      deleteRefsInBatches(ownedRoomsSnap.documents.map { it.reference }, "rooms")
 
-    val derivedNumericId = SwarUserIdentity.numericIdForUid(cleanUid)
-    deleteSingleDocIfPresent(db.collection("numeric_id_lookup").document(derivedNumericId))
-    deleteQueryInBatches(db.collection("numeric_id_lookup").whereEqualTo("userId", cleanUid), "numeric_id_lookup")
+      // 2. Delete user's CP links, moments, level claims, activity logs, and numeric lookup entries
+      deleteQueryInBatches(db.collection("cp_links").whereArrayContains("memberUids", uidToDelete), "cp_links")
+      deleteQueryInBatches(db.collection("moments").whereEqualTo("authorUid", uidToDelete), "moments")
+      deleteQueryInBatches(db.collection("level_claims").whereEqualTo("userId", uidToDelete), "level_claims")
+      deleteQueryInBatches(db.collection("user_activity_logs").whereEqualTo("userId", uidToDelete), "user_activity_logs")
 
-    // 3. Delete user's audit biodata profile and public user profile
-    deleteSingleDocIfPresent(db.collection("user_audit_profiles").document(cleanUid))
-    deleteSingleDocIfPresent(db.collection("users").document(cleanUid))
+      val derivedNumericId = SwarUserIdentity.numericIdForUid(uidToDelete)
+      deleteSingleDocIfPresent(db.collection("numeric_id_lookup").document(derivedNumericId))
+      deleteQueryInBatches(db.collection("numeric_id_lookup").whereEqualTo("userId", uidToDelete), "numeric_id_lookup")
+
+      // 3. Delete user's audit biodata profile and public user profile
+      deleteSingleDocIfPresent(db.collection("user_audit_profiles").document(uidToDelete))
+      deleteSingleDocIfPresent(db.collection("users").document(uidToDelete))
+    }
   }
 
   private suspend fun deleteSingleDocIfPresent(docRef: DocumentReference) {
@@ -3248,6 +3756,7 @@ class SwarRoomRepository(
       "level_claims",
       "user_activity_logs",
       "numeric_id_lookup",
+      "email_accounts",
       "user_audit_profiles",
       "users",
     )

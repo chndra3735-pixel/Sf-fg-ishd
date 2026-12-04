@@ -436,6 +436,21 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["rocketLevel", "avatarFrameUrl", "updatedByUid", "updatedAt"]
+    },
+    "EmailAccountLock": {
+      "title": "EmailAccountLock",
+      "description": "Canonical 1-Gmail = 1-Account lock mapping a normalized Google email to a single active UID, permanent 10-digit ID, and consolidated UID history.",
+      "type": "object",
+      "properties": {
+        "normalizedEmail": { "type": "string" },
+        "primaryUid": { "type": "string" },
+        "activeUid": { "type": "string" },
+        "knownUids": { "type": "array" },
+        "numericId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["normalizedEmail", "primaryUid", "activeUid", "knownUids", "numericId", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -530,6 +545,10 @@
     "/rocket_tier_configs/{tierId}": {
       "schema": { "$ref": "#/entities/RocketTierConfig" },
       "description": "Admin-managed per-tier rocket DP frame reward links (1..5)."
+    },
+    "/email_accounts/{emailDocId}": {
+      "schema": { "$ref": "#/entities/EmailAccountLock" },
+      "description": "Canonical 1-Gmail = 1-Account lock consolidating logins and UIDs under one permanent numeric ID per Google account."
     }
   }
 }

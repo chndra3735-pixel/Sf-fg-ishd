@@ -3443,6 +3443,71 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithText("दोबारा आने के बाद लाइव मैसेज", substring = true).assertIsDisplayed()
   }
+
+  @Test
+  fun `admin audit dialog deduplicates 3 accounts sharing same gmail into single user card`() {
+    val gmail = "chndra3735@gmail.com"
+    val canonicalId = com.example.data.model.SwarUserIdentity.numericIdForAccount("uid_3", gmail)
+    val duplicateProfiles = listOf(
+      com.example.data.model.UserAuditProfile(
+        userId = "uid_1",
+        numericId = "3703929795",
+        userEmail = gmail,
+        displayName = "CHNDRA PRAKASH",
+        dobIso = "1996-01-01",
+        ageYears = 30L,
+        locationLabel = "इटवा, बिद्धी खास, उत्तर प्रदेश, भारत",
+        locationStatus = "captured",
+        termsAccepted = true,
+        onboardingCompleted = true,
+      ),
+      com.example.data.model.UserAuditProfile(
+        userId = "uid_2",
+        numericId = "3352169413",
+        userEmail = "Chndra3735@Gmail.com",
+        displayName = "CHNDRA PRAKASH",
+        dobIso = "1996-01-01",
+        ageYears = 30L,
+        locationLabel = "इटवा, बिद्धी खास, उत्तर प्रदेश, भारत",
+        locationStatus = "captured",
+        termsAccepted = true,
+        onboardingCompleted = true,
+      ),
+      com.example.data.model.UserAuditProfile(
+        userId = "uid_3",
+        numericId = "6916847684",
+        userEmail = gmail,
+        displayName = "CHNDRA PRAKASH",
+        dobIso = "1996-01-01",
+        ageYears = 30L,
+        locationLabel = "इटवा, बिद्धी खास, उत्तर प्रदेश, भारत",
+        locationStatus = "captured",
+        termsAccepted = true,
+        onboardingCompleted = true,
+      ),
+    )
+
+    composeTestRule.setContent {
+      SwarRoomTheme {
+        com.example.ui.components.AdminUserAuditDialog(
+          auditProfiles = duplicateProfiles,
+          activityLogs = emptyList(),
+          isPurgingExpired = false,
+          onPurgeExpiredLogs = {},
+          onToggleUserBlock = { _, _, _ -> },
+          onDismiss = {},
+          currentAdminUid = "uid_1",
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText("(1 यूज़र्स)", substring = true).assertIsDisplayed()
+    composeTestRule.onNodeWithTag("audit_users_lazy_list")
+      .performScrollToNode(hasTestTag("audit_user_card_$canonicalId"))
+    composeTestRule.onNodeWithTag("audit_user_card_$canonicalId").assertIsDisplayed()
+    composeTestRule.onAllNodesWithText("CHNDRA PRAKASH", substring = true).assertCountEquals(1)
+  }
 }
 
 

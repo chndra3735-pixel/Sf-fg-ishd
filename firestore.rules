@@ -16,12 +16,37 @@ service cloud.firestore {
     function isAdmin() {
       return isSignedIn() && (
         exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        (request.auth.token.email == 'chndra3735@gmail.com' && request.auth.token.email_verified == true)
+        ('email' in request.auth.token &&
+         'email_verified' in request.auth.token &&
+         request.auth.token.email != null &&
+         request.auth.token.email.lower() == 'chndra3735@gmail.com' &&
+         request.auth.token.email_verified == true)
       );
     }
 
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailDocId(emailDocId) {
+      return emailDocId is string &&
+             emailDocId.size() >= 3 &&
+             emailDocId.size() <= 120 &&
+             emailDocId == emailDocId.lower() &&
+             emailDocId.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+$');
+    }
+
+    function hasVerifiedAuthEmail() {
+      return isSignedIn() &&
+             'email' in request.auth.token &&
+             'email_verified' in request.auth.token &&
+             request.auth.token.email is string &&
+             request.auth.token.email_verified == true;
+    }
+
+    function hasVerifiedEmailMatch(emailDocId) {
+      return hasVerifiedAuthEmail() &&
+             request.auth.token.email.lower() == emailDocId;
     }
 
     function incoming() {
@@ -357,7 +382,16 @@ service cloud.firestore {
                           (!('coins' in incoming().diff(existing()).affectedKeys()) || incoming().coins >= existing().coins))
                        );
 
-      allow delete: if isAdmin() || (isSignedIn() && isValidId(userId) && request.auth.uid == userId);
+      allow delete: if isValidId(userId) && (
+        isAdmin() ||
+        (isSignedIn() && request.auth.uid == userId) ||
+        (isSignedIn() &&
+         userId != request.auth.uid &&
+         hasVerifiedAuthEmail() &&
+         isValidEmailDocId(request.auth.token.email.lower()) &&
+         exists(/databases/$(database)/documents/email_accounts/$(request.auth.token.email.lower())) &&
+         userId in get(/databases/$(database)/documents/email_accounts/$(request.auth.token.email.lower())).data.knownUids)
+      );
     }
 
     // 2. Voice Chat Rooms
@@ -734,20 +768,39 @@ service cloud.firestore {
       allow delete: if isAdmin() && configId == 'update';
     }
 
+    function hasOwnedBlockedPreviousAudit(email) {
+      return email is string &&
+             isValidEmailDocId(email.lower()) &&
+             hasVerifiedEmailMatch(email.lower()) &&
+             exists(/databases/$(database)/documents/email_accounts/$(email.lower())) &&
+             get(/databases/$(database)/documents/email_accounts/$(email.lower())).data.activeUid != request.auth.uid &&
+             exists(/databases/$(database)/documents/user_audit_profiles/$(get(/databases/$(database)/documents/email_accounts/$(email.lower())).data.activeUid)) &&
+             get(/databases/$(database)/documents/user_audit_profiles/$(get(/databases/$(database)/documents/email_accounts/$(email.lower())).data.activeUid)).data.isBlockedByAdmin == true;
+    }
+
     // 11. Private User Onboarding, Location, DOB, Terms & Admin Block Profile
     match /user_audit_profiles/{userId} {
-      allow get: if isSignedIn() && isValidId(userId) &&
-                    (request.auth.uid == userId || isAdmin());
+      allow get: if isSignedIn() && isValidId(userId) && (
+        request.auth.uid == userId ||
+        isAdmin() ||
+        (hasVerifiedAuthEmail() &&
+         resource != null &&
+         resource.data.userEmail is string &&
+         resource.data.userEmail.lower() == request.auth.token.email.lower())
+      );
       allow list: if isAdmin();
 
       allow create: if isSignedIn() &&
                        isValidId(userId) &&
-                       request.auth.uid == userId &&
-                       incoming().userId == request.auth.uid &&
-                       incoming().isBlockedByAdmin == false &&
                        incoming().keys().hasAll(['userId', 'numericId', 'userEmail', 'displayName', 'avatarUrl', 'dobIso', 'ageYears', 'locationLabel', 'locationLat', 'locationLng', 'locationStatus', 'termsAccepted', 'onboardingCompleted', 'isBlockedByAdmin', 'firstLoginAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['userId', 'numericId', 'userEmail', 'displayName', 'avatarUrl', 'dobIso', 'ageYears', 'locationLabel', 'locationLat', 'locationLng', 'locationStatus', 'termsAccepted', 'onboardingCompleted', 'isBlockedByAdmin', 'firstLoginAt', 'updatedAt']) &&
-                       isValidUserAuditProfile(incoming());
+                       isValidUserAuditProfile(incoming()) && (
+                         (isAdmin() && incoming().userId == userId) ||
+                         (request.auth.uid == userId &&
+                          incoming().userId == request.auth.uid &&
+                          ((incoming().isBlockedByAdmin == false && !hasOwnedBlockedPreviousAudit(incoming().userEmail)) ||
+                           (incoming().isBlockedByAdmin == true && hasOwnedBlockedPreviousAudit(incoming().userEmail))))
+                       );
 
       allow update: if isValidId(userId) &&
                        isValidUserAuditProfile(incoming()) &&
@@ -758,10 +811,17 @@ service cloud.firestore {
                           incoming().isBlockedByAdmin == existing().isBlockedByAdmin &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['numericId', 'userEmail', 'displayName', 'avatarUrl', 'dobIso', 'ageYears', 'locationLabel', 'locationLat', 'locationLng', 'locationStatus', 'termsAccepted', 'onboardingCompleted', 'updatedAt'])) ||
                          (isAdmin() &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['isBlockedByAdmin', 'updatedAt']))
+                          incoming().diff(existing()).affectedKeys().hasOnly(['numericId', 'userEmail', 'displayName', 'avatarUrl', 'dobIso', 'ageYears', 'locationLabel', 'locationLat', 'locationLng', 'locationStatus', 'termsAccepted', 'onboardingCompleted', 'isBlockedByAdmin', 'updatedAt']))
                        );
 
-      allow delete: if isAdmin() && isValidId(userId);
+      allow delete: if isValidId(userId) && (
+        isAdmin() ||
+        (isSignedIn() &&
+         userId != request.auth.uid &&
+         hasVerifiedAuthEmail() &&
+         existing().userEmail is string &&
+         existing().userEmail.lower() == request.auth.token.email.lower())
+      );
     }
 
     // 12. 7-Month Retained Activity & Chat/Inbox/DP Logs (User writes own; ONLY Admin can read/inspect/purge)
@@ -796,7 +856,8 @@ service cloud.firestore {
 
       allow create, update: if isSignedIn() &&
                                numericId.matches('^[0-9]{10}$') &&
-                               incoming().userId == request.auth.uid &&
+                               (isAdmin() || incoming().userId == request.auth.uid) &&
+                               incoming().userId is string && incoming().userId.size() >= 1 && incoming().userId.size() <= 128 &&
                                incoming().numericId == numericId &&
                                incoming().keys().hasAll(['userId', 'numericId', 'displayName', 'avatarUrl', 'updatedAt']) &&
                                incoming().keys().hasOnly(['userId', 'numericId', 'displayName', 'avatarUrl', 'updatedAt']) &&
@@ -804,7 +865,15 @@ service cloud.firestore {
                                incoming().avatarUrl is string && incoming().avatarUrl.size() <= 600 &&
                                isValidTimestamp(incoming().updatedAt);
 
-      allow delete: if isAdmin() && numericId.matches('^[0-9]{10}$');
+      allow delete: if numericId.matches('^[0-9]{10}$') && (
+        isAdmin() ||
+        (isSignedIn() && existing().userId == request.auth.uid) ||
+        (isSignedIn() &&
+         hasVerifiedAuthEmail() &&
+         isValidEmailDocId(request.auth.token.email.lower()) &&
+         exists(/databases/$(database)/documents/email_accounts/$(request.auth.token.email.lower())) &&
+         existing().userId in get(/databases/$(database)/documents/email_accounts/$(request.auth.token.email.lower())).data.knownUids)
+      );
     }
 
     // 14. CP / Best-Friend Partner Pairs (Private pending requests, public accepted bonds & gift XP progression)
@@ -1004,6 +1073,52 @@ service cloud.firestore {
                                isValidRocketTierConfig(incoming());
 
       allow delete: if isAdmin() && isValidId(tierId);
+    }
+
+    // 18. Canonical 1-Gmail = 1-Account Lock (prevents duplicate accounts across logouts/UID switches)
+    function isValidEmailAccountLock(data) {
+      return data.normalizedEmail is string &&
+             isValidEmailDocId(data.normalizedEmail) &&
+             data.primaryUid is string && data.primaryUid.size() >= 1 && data.primaryUid.size() <= 128 &&
+             data.activeUid is string && data.activeUid.size() >= 1 && data.activeUid.size() <= 128 &&
+             data.knownUids is list && data.knownUids.size() >= 1 && data.knownUids.size() <= 20 &&
+             data.knownUids[0] is string &&
+             data.numericId is string && data.numericId.matches('^[0-9]{10}$') &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /email_accounts/{emailDocId} {
+      allow get: if isValidEmailDocId(emailDocId) && (isAdmin() || hasVerifiedEmailMatch(emailDocId));
+      allow list: if isAdmin();
+
+      allow create: if isValidEmailDocId(emailDocId) &&
+                       incoming().normalizedEmail == emailDocId &&
+                       incoming().keys().hasAll(['normalizedEmail', 'primaryUid', 'activeUid', 'knownUids', 'numericId', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['normalizedEmail', 'primaryUid', 'activeUid', 'knownUids', 'numericId', 'createdAt', 'updatedAt']) &&
+                       isValidEmailAccountLock(incoming()) && (
+                         isAdmin() ||
+                         (hasVerifiedEmailMatch(emailDocId) &&
+                          incoming().primaryUid == request.auth.uid &&
+                          incoming().activeUid == request.auth.uid &&
+                          request.auth.uid in incoming().knownUids)
+                       );
+
+      allow update: if isValidEmailDocId(emailDocId) &&
+                       isValidEmailAccountLock(incoming()) &&
+                       incoming().normalizedEmail == existing().normalizedEmail &&
+                       incoming().createdAt == existing().createdAt && (
+                         isAdmin() ||
+                         (hasVerifiedEmailMatch(emailDocId) &&
+                          incoming().numericId == existing().numericId &&
+                          incoming().primaryUid == existing().primaryUid &&
+                          incoming().activeUid == request.auth.uid &&
+                          request.auth.uid in incoming().knownUids &&
+                          incoming().knownUids.hasAll(existing().knownUids) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['activeUid', 'knownUids', 'updatedAt']))
+                       );
+
+      allow delete: if isAdmin() && isValidEmailDocId(emailDocId);
     }
   }
 }

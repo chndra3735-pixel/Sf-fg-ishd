@@ -322,6 +322,19 @@ data class NumericIdLookup(
 )
 
 @androidx.annotation.Keep
+@IgnoreExtraProperties
+data class EmailAccountLock(
+  @DocumentId val id: String = "",
+  val normalizedEmail: String = "",
+  val primaryUid: String = "",
+  val activeUid: String = "",
+  val knownUids: List<String> = emptyList(),
+  val numericId: String = "",
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@androidx.annotation.Keep
 data class AdminCoinGrantSummary(
   val targetUid: String = "",
   val numericId: String = "",

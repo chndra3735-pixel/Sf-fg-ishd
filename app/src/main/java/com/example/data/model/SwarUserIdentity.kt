@@ -401,6 +401,14 @@ object SwarUserIdentity {
     return levelTiers.firstOrNull { safeLevel in it.minLevel..it.maxLevel } ?: levelTiers.first()
   }
 
+  fun normalizeEmail(email: String): String = email.trim().lowercase()
+
+  fun isValidNormalizedEmail(email: String): Boolean {
+    val clean = normalizeEmail(email)
+    return clean.length in 3..120 &&
+      Regex("^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+$").matches(clean)
+  }
+
   /**
    * Generates a deterministic, unique 10-digit numeric ID (1000000000..9999999999)
    * from a user's Firebase UID so every user gets a distinct numeric ID across all screens.
@@ -416,6 +424,27 @@ object SwarUserIdentity {
     val positive = raw and Long.MAX_VALUE
     val tenDigit = 1_000_000_000L + (positive % 9_000_000_000L)
     return tenDigit.toString()
+  }
+
+  /**
+   * Generates a permanent 10-digit numeric ID (1000000000..9999999999).
+   * When [email] is provided, the ID is derived canonically from the normalized Google email
+   * so one Gmail always keeps the exact same permanent ID across any number of logins/logouts.
+   */
+  fun numericIdForAccount(uid: String, email: String = ""): String {
+    val cleanEmail = normalizeEmail(email)
+    if (cleanEmail.isNotBlank()) {
+      val digest = MessageDigest.getInstance("SHA-256")
+        .digest("email:$cleanEmail".toByteArray(Charsets.UTF_8))
+      var raw = 0L
+      for (i in 0 until 8) {
+        raw = (raw shl 8) or (digest[i].toLong() and 0xFFL)
+      }
+      val positive = raw and Long.MAX_VALUE
+      val tenDigit = 1_000_000_000L + (positive % 9_000_000_000L)
+      return tenDigit.toString()
+    }
+    return numericIdForUid(uid)
   }
 
   fun levelForCoins(coins: Long): UserLevelInfo {

@@ -100,7 +100,7 @@ import com.example.ui.theme.SwarGold
 import com.example.ui.theme.SwarMint
 import com.example.ui.theme.SwarStageIndigo
 
-private data class AuditUserSummary(
+internal data class AuditUserSummary(
   val userId: String,
   val numericId: String,
   val displayName: String,
@@ -120,6 +120,97 @@ private data class AuditUserSummary(
   val inboxLogs: List<UserActivityLog>,
   val inboxMediaCount: Int,
 )
+
+internal fun consolidateAuditUserSummaries(
+  auditProfiles: List<UserAuditProfile>,
+  allActivityLogs: List<UserActivityLog>,
+  dateFilteredLogs: List<UserActivityLog>,
+): List<AuditUserSummary> {
+  val profilesByUid = auditProfiles.filter { it.userId.isNotBlank() }.associateBy { it.userId }
+  val allLogsByUid = allActivityLogs.filter { it.userId.isNotBlank() }.groupBy { it.userId }
+  val filteredLogsByUid = dateFilteredLogs.filter { it.userId.isNotBlank() }.groupBy { it.userId }
+  val allUids = (profilesByUid.keys + allLogsByUid.keys).filter { it.isNotBlank() }.distinct()
+
+  fun emailForUid(uid: String): String {
+    val fromProfile = profilesByUid[uid]?.userEmail.orEmpty()
+    val fromLog = allLogsByUid[uid].orEmpty().firstOrNull { it.userEmail.isNotBlank() }?.userEmail.orEmpty()
+    return SwarUserIdentity.normalizeEmail(fromProfile.ifBlank { fromLog })
+  }
+
+  val groupedUids = allUids.groupBy { uid ->
+    val normEmail = emailForUid(uid)
+    if (SwarUserIdentity.isValidNormalizedEmail(normEmail)) "email:$normEmail" else "uid:$uid"
+  }
+
+  return groupedUids.map { (groupKey, uidsInGroup) ->
+    val groupProfiles = uidsInGroup.mapNotNull { profilesByUid[it] }
+    val primaryProfile = groupProfiles.sortedWith(
+      compareByDescending<UserAuditProfile> { it.onboardingCompleted }
+        .thenByDescending { it.locationStatus == "captured" }
+        .thenByDescending { it.updatedAt?.toDate()?.time ?: 0L }
+        .thenByDescending { it.firstLoginAt?.toDate()?.time ?: 0L }
+    ).firstOrNull()
+    val primaryUid = primaryProfile?.userId?.ifBlank { null } ?: uidsInGroup.first()
+    val canonicalEmail = if (groupKey.startsWith("email:")) groupKey.removePrefix("email:") else ""
+
+    val allGroupLogs = uidsInGroup.flatMap { allLogsByUid[it].orEmpty() }
+    val logs = uidsInGroup.flatMap { filteredLogsByUid[it].orEmpty() }
+      .sortedByDescending { maxOf(it.enteredAtMs, it.createdAt?.toDate()?.time ?: 0L) }
+    val visits = logs.filter { it.activityType == "room_visit" }
+    val roomChats = logs.filter { it.activityType == "room_chat" }
+    val inbox = logs.filter { it.activityType == "inbox_chat" || it.activityType == "inbox_media" }
+    val mediaCount = inbox.count { it.activityType == "inbox_media" || it.mediaUrl.isNotBlank() }
+
+    val fallbackLog = allGroupLogs.firstOrNull()
+    val bestNumericId = if (groupProfiles.size <= 1 && !primaryProfile?.numericId.isNullOrBlank()) {
+      primaryProfile!!.numericId
+    } else if (SwarUserIdentity.isValidNormalizedEmail(canonicalEmail)) {
+      SwarUserIdentity.numericIdForAccount(primaryUid, canonicalEmail)
+    } else {
+      primaryProfile?.numericId?.ifBlank { SwarUserIdentity.numericIdForUid(primaryUid) }
+        ?: fallbackLog?.numericId?.ifBlank { SwarUserIdentity.numericIdForUid(primaryUid) }
+        ?: SwarUserIdentity.numericIdForUid(primaryUid)
+    }
+
+    val bestLocProfile = groupProfiles.firstOrNull {
+      it.locationStatus == "captured" && it.locationLabel.isNotBlank()
+    } ?: primaryProfile
+    val bestDobProfile = groupProfiles.firstOrNull { it.dobIso.isNotBlank() && it.ageYears >= 18L }
+      ?: groupProfiles.firstOrNull { it.dobIso.isNotBlank() }
+      ?: primaryProfile
+
+    AuditUserSummary(
+      userId = primaryUid,
+      numericId = bestNumericId,
+      displayName = primaryProfile?.displayName?.ifBlank { fallbackLog?.userName ?: "Swar User" }
+        ?: fallbackLog?.userName?.ifBlank { "Swar User" }
+        ?: "Swar User",
+      userEmail = canonicalEmail.ifBlank {
+        primaryProfile?.userEmail?.ifBlank { fallbackLog?.userEmail.orEmpty() }
+          ?: fallbackLog?.userEmail.orEmpty()
+      },
+      avatarUrl = primaryProfile?.avatarUrl?.ifBlank { fallbackLog?.userAvatarUrl.orEmpty() }
+        ?: fallbackLog?.userAvatarUrl.orEmpty(),
+      dobIso = bestDobProfile?.dobIso.orEmpty(),
+      ageYears = bestDobProfile?.ageYears ?: 0L,
+      locationLabel = bestLocProfile?.locationLabel.orEmpty(),
+      locationLat = bestLocProfile?.locationLat ?: 0.0,
+      locationLng = bestLocProfile?.locationLng ?: 0.0,
+      locationStatus = bestLocProfile?.locationStatus ?: "pending",
+      isBlockedByAdmin = groupProfiles.any { it.isBlockedByAdmin },
+      firstLoginMs = groupProfiles.mapNotNull { it.firstLoginAt?.toDate()?.time }.minOrNull() ?: 0L,
+      totalRoomSeconds = visits.sumOf { it.durationSeconds.coerceAtLeast(0L) },
+      roomVisits = visits,
+      roomChats = roomChats,
+      inboxLogs = inbox,
+      inboxMediaCount = mediaCount,
+    )
+  }.sortedWith(
+    compareByDescending<AuditUserSummary> {
+      it.totalRoomSeconds + (it.roomChats.size * 10L) + (it.inboxLogs.size * 10L)
+    }.thenByDescending { it.firstLoginMs }
+  )
+}
 
 private data class InboxFriendSummary(
   val targetUid: String,
@@ -172,50 +263,10 @@ fun AdminUserAuditDialog(
   }
 
   val userSummaries = remember(auditProfiles, filteredLogs, activityLogs) {
-    val profileMap = auditProfiles.associateBy { it.userId }
-    val allLogsByUser = activityLogs.groupBy { it.userId }
-    val dateLogsByUser = filteredLogs.groupBy { it.userId }
-    val allUids = (profileMap.keys + allLogsByUser.keys).filter { it.isNotBlank() }.distinct()
-
-    allUids.map { uid ->
-      val p = profileMap[uid]
-      val fallbackLog = allLogsByUser[uid].orEmpty().firstOrNull()
-      val logs = dateLogsByUser[uid].orEmpty()
-      val visits = logs.filter { it.activityType == "room_visit" }
-      val roomChats = logs.filter { it.activityType == "room_chat" }
-      val inbox = logs.filter { it.activityType == "inbox_chat" || it.activityType == "inbox_media" }
-      val mediaCount = inbox.count { it.activityType == "inbox_media" || it.mediaUrl.isNotBlank() }
-
-      AuditUserSummary(
-        userId = uid,
-        numericId = p?.numericId?.ifBlank { SwarUserIdentity.numericIdForUid(uid) }
-          ?: fallbackLog?.numericId?.ifBlank { SwarUserIdentity.numericIdForUid(uid) }
-          ?: SwarUserIdentity.numericIdForUid(uid),
-        displayName = p?.displayName?.ifBlank { fallbackLog?.userName ?: "Swar User" }
-          ?: fallbackLog?.userName?.ifBlank { "Swar User" }
-          ?: "Swar User",
-        userEmail = p?.userEmail?.ifBlank { fallbackLog?.userEmail.orEmpty() }
-          ?: fallbackLog?.userEmail.orEmpty(),
-        avatarUrl = p?.avatarUrl?.ifBlank { fallbackLog?.userAvatarUrl.orEmpty() }
-          ?: fallbackLog?.userAvatarUrl.orEmpty(),
-        dobIso = p?.dobIso.orEmpty(),
-        ageYears = p?.ageYears ?: 0L,
-        locationLabel = p?.locationLabel.orEmpty(),
-        locationLat = p?.locationLat ?: 0.0,
-        locationLng = p?.locationLng ?: 0.0,
-        locationStatus = p?.locationStatus ?: "pending",
-        isBlockedByAdmin = p?.isBlockedByAdmin == true,
-        firstLoginMs = p?.firstLoginAt?.toDate()?.time ?: 0L,
-        totalRoomSeconds = visits.sumOf { it.durationSeconds.coerceAtLeast(0L) },
-        roomVisits = visits,
-        roomChats = roomChats,
-        inboxLogs = inbox,
-        inboxMediaCount = mediaCount,
-      )
-    }.sortedWith(
-      compareByDescending<AuditUserSummary> {
-        it.totalRoomSeconds + (it.roomChats.size * 10L) + (it.inboxLogs.size * 10L)
-      }.thenByDescending { it.firstLoginMs }
+    consolidateAuditUserSummaries(
+      auditProfiles = auditProfiles,
+      allActivityLogs = activityLogs,
+      dateFilteredLogs = filteredLogs,
     )
   }
 

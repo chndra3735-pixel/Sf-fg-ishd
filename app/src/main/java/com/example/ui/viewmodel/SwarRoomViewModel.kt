@@ -161,6 +161,11 @@ class SwarRoomViewModel(
       flowOf(emptyList())
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
+  private val _isSyncingCanonicalAccount = MutableStateFlow(
+    SwarUserIdentity.isValidNormalizedEmail(currentUserEmail) && isEmailVerified
+  )
+  val isSyncingCanonicalAccount: StateFlow<Boolean> = _isSyncingCanonicalAccount.asStateFlow()
+
   private val _isSubmittingOnboarding = MutableStateFlow(false)
   val isSubmittingOnboarding: StateFlow<Boolean> = _isSubmittingOnboarding.asStateFlow()
 
@@ -652,7 +657,22 @@ class SwarRoomViewModel(
     }
 
     viewModelScope.launch {
-      repository.ensureUserProfile(initialDisplayName, initialAvatarUrl)
+      try {
+        runCatching {
+          repository.ensureCanonicalEmailAccount(
+            userEmail = currentUserEmail,
+            isEmailVerified = isEmailVerified,
+            displayName = initialDisplayName,
+            avatarUrl = initialAvatarUrl,
+          )
+        }
+        repository.ensureUserProfile(initialDisplayName, initialAvatarUrl)
+        if (isAdminUser) {
+          runCatching { repository.consolidateDuplicateEmailAccountsAsAdmin() }
+        }
+      } finally {
+        _isSyncingCanonicalAccount.value = false
+      }
     }
 
     if (isAdminUser) {
@@ -907,7 +927,13 @@ class SwarRoomViewModel(
       userProfile.collect { state ->
         val mine = (state as? UiState.Success)?.data ?: return@collect
         _memberProfiles.update { it + (currentUserId to mine) }
-        runCatching { repository.upsertNumericIdLookup(mine.displayName, mine.avatarUrl) }
+        runCatching {
+          repository.upsertNumericIdLookup(
+            displayName = mine.displayName,
+            avatarUrl = mine.avatarUrl,
+            userEmail = currentUserEmail,
+          )
+        }
         runCatching {
           repository.syncAuditProfileIdentity(
             userEmail = currentUserEmail,
@@ -2067,13 +2093,18 @@ class SwarRoomViewModel(
       return
     }
     viewModelScope.launch {
-      var targetUid = _memberProfiles.value.keys.firstOrNull {
-        SwarUserIdentity.numericIdForUid(it) == cleanId
-      } ?: activeRoomPresence.value.firstOrNull {
-        SwarUserIdentity.numericIdForUid(it.userId) == cleanId
-      }?.userId ?: activeRoomSeats.value.firstOrNull {
-        it.occupantUid.isNotBlank() && SwarUserIdentity.numericIdForUid(it.occupantUid) == cleanId
-      }?.occupantUid
+      val ownCanonicalId = SwarUserIdentity.numericIdForAccount(currentUserId, currentUserEmail)
+      var targetUid = if (cleanId == ownCanonicalId) {
+        currentUserId
+      } else {
+        _memberProfiles.value.keys.firstOrNull {
+          SwarUserIdentity.numericIdForUid(it) == cleanId
+        } ?: activeRoomPresence.value.firstOrNull {
+          SwarUserIdentity.numericIdForUid(it.userId) == cleanId
+        }?.userId ?: activeRoomSeats.value.firstOrNull {
+          it.occupantUid.isNotBlank() && SwarUserIdentity.numericIdForUid(it.occupantUid) == cleanId
+        }?.occupantUid
+      }
 
       var resolvedName = ""
       if (targetUid == null) {
@@ -2436,13 +2467,22 @@ class SwarRoomViewModel(
     viewModelScope.launch {
       _isPurgingExpiredLogs.value = true
       try {
+        val mergedCount = runCatching {
+          repository.consolidateDuplicateEmailAccountsAsAdmin().getOrDefault(0)
+        }.getOrDefault(0)
         repository.purgeExpiredActivityLogs()
           .onSuccess { deletedCount ->
-            if (deletedCount > 0) {
-              _events.tryEmit("7 महीने से पुराने $deletedCount लॉग्स ऑटो-डिलीट किए गए।")
-            } else {
-              _events.tryEmit("7 माह डेटा अपडेटेड है (कोई एक्सपायर लॉग नहीं मिला)।")
+            val msg = when {
+              mergedCount > 0 && deletedCount > 0 ->
+                "$mergedCount डुप्लीकेट खाते एक Gmail ID में मर्ज हुए और $deletedCount एक्सपायर लॉग्स हटाए गए।"
+              mergedCount > 0 ->
+                "$mergedCount डुप्लीकेट खाते एक Gmail ID में मर्ज कर दिए गए।"
+              deletedCount > 0 ->
+                "7 महीने से पुराने $deletedCount लॉग्स ऑटो-डिलीट किए गए।"
+              else ->
+                "7 माह डेटा अपडेटेड है (कोई एक्सपायर लॉग नहीं मिला)।"
             }
+            _events.tryEmit(msg)
           }
           .onFailure { err ->
             _events.tryEmit(err.message ?: "पुराने लॉग हटाने में त्रुटि")
@@ -4065,9 +4105,9 @@ class SwarRoomViewModel(
 
   fun refreshOwnNumericId() {
     val profile = currentProfileOrDefault()
-    val ownId = SwarUserIdentity.numericIdForUid(currentUserId)
+    val ownId = SwarUserIdentity.numericIdForAccount(currentUserId, currentUserEmail)
     viewModelScope.launch {
-      repository.upsertNumericIdLookup(profile.displayName, profile.avatarUrl)
+      repository.upsertNumericIdLookup(profile.displayName, profile.avatarUrl, userEmail = currentUserEmail)
         .onSuccess {
           _events.tryEmit("आपका 10-अंकीय CP ID सिंक व तैयार है: $ownId")
         }
@@ -4087,7 +4127,7 @@ class SwarRoomViewModel(
     viewModelScope.launch {
       _isSubmittingCpAction.value = true
       try {
-        repository.upsertNumericIdLookup(profile.displayName, profile.avatarUrl)
+        repository.upsertNumericIdLookup(profile.displayName, profile.avatarUrl, userEmail = currentUserEmail)
         repository.sendCpRequest(
           senderProfile = profile,
           recipientNumericId = recipientNumericId,
@@ -4111,7 +4151,7 @@ class SwarRoomViewModel(
     viewModelScope.launch {
       _isSubmittingCpAction.value = true
       try {
-        repository.upsertNumericIdLookup(profile.displayName, profile.avatarUrl)
+        repository.upsertNumericIdLookup(profile.displayName, profile.avatarUrl, userEmail = currentUserEmail)
         repository.acceptCpRequest(cp.id, profile)
           .onSuccess {
             val partnerName = cp.partnerNameFor(currentUserId)

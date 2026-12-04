@@ -228,6 +228,7 @@ fun VoiceRoomScreen(
   onShowToast: (String) -> Unit,
   currentUserName: String = "",
   currentUserAvatar: String = "",
+  currentUserEmail: String = "",
   onToggleSeatMute: (RoomSeat, Boolean, () -> Unit) -> Unit = { _, _, _ -> },
   onMinimizeRoom: () -> Unit = {},
   userProfiles: Map<String, UserProfile> = emptyMap(),
@@ -532,6 +533,7 @@ fun VoiceRoomScreen(
         currentUserId = currentUserId,
         currentUserName = currentUserName,
         currentUserAvatar = currentUserAvatar,
+        currentUserEmail = currentUserEmail,
         userHp = effectiveOwnHp,
         userProfiles = userProfiles,
         liveListeners = liveListeners,
@@ -1402,8 +1404,12 @@ fun VoiceRoomScreen(
       else -> remoteProfile?.avatarUrl?.ifBlank { profileTarget.avatarUrl } ?: profileTarget.avatarUrl
     }
     val resolvedClub = remoteProfile?.clubTag?.ifBlank { "" }.orEmpty()
-    val numericId = remember(profileTarget.uid) {
-      SwarUserIdentity.numericIdForUid(profileTarget.uid)
+    val numericId = remember(profileTarget.uid, isSelf, currentUserEmail) {
+      if (isSelf) {
+        SwarUserIdentity.numericIdForAccount(profileTarget.uid, currentUserEmail)
+      } else {
+        SwarUserIdentity.numericIdForUid(profileTarget.uid)
+      }
     }
     val levelInfo = remember(isSelf, effectiveOwnHp, remoteProfile?.coins, remoteProfile?.hp) {
       if (isSelf) SwarUserIdentity.levelForCoins(effectiveOwnHp)
@@ -2251,6 +2257,7 @@ private fun RoomParticipantsDrawerSheet(
   currentUserId: String,
   currentUserName: String,
   currentUserAvatar: String,
+  currentUserEmail: String = "",
   userHp: Long,
   userProfiles: Map<String, UserProfile>,
   liveListeners: List<RoomPresenceMember>,
@@ -2261,7 +2268,9 @@ private fun RoomParticipantsDrawerSheet(
   onLeaveRoom: () -> Unit,
   onClose: () -> Unit,
 ) {
-  val ownNumericId = remember(currentUserId) { SwarUserIdentity.numericIdForUid(currentUserId) }
+  val ownNumericId = remember(currentUserId, currentUserEmail) {
+    SwarUserIdentity.numericIdForAccount(currentUserId, currentUserEmail)
+  }
   val ownLevel = remember(userHp) { SwarUserIdentity.levelForCoins(userHp) }
 
   ModalDrawerSheet(

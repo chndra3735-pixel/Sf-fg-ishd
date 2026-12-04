@@ -107,7 +107,7 @@ fun FirstTimeOnboardingScreen(
   val context = LocalContext.current
   val lifecycleOwner = LocalLifecycleOwner.current
   val scope = rememberCoroutineScope()
-  val numericId = remember(userId) { SwarUserIdentity.numericIdForUid(userId) }
+  val numericId = remember(userId, userEmail) { SwarUserIdentity.numericIdForAccount(userId, userEmail) }
 
   var selectedDobIso by remember(initialDobIso) { mutableStateOf(initialDobIso) }
   var dobInputText by remember(initialDobIso) {
@@ -798,7 +798,7 @@ fun AccountBlockedScreen(
   userEmail: String,
   onSignOut: () -> Unit,
 ) {
-  val numericId = remember(userId) { SwarUserIdentity.numericIdForUid(userId) }
+  val numericId = remember(userId, userEmail) { SwarUserIdentity.numericIdForAccount(userId, userEmail) }
   Box(
     modifier = Modifier
       .fillMaxSize()

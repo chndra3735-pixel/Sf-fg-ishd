@@ -672,9 +672,12 @@ fun CpPartnerDialog(
   onDeclineOrBreak: (CpRelationship) -> Unit,
   onOpenCpLevelCards: (() -> Unit)? = null,
   onDismiss: () -> Unit,
+  currentUserEmail: String = "",
 ) {
   val context = LocalContext.current
-  val ownNumericId = remember(currentUserId) { SwarUserIdentity.numericIdForUid(currentUserId) }
+  val ownNumericId = remember(currentUserId, currentUserEmail) {
+    SwarUserIdentity.numericIdForAccount(currentUserId, currentUserEmail)
+  }
   var partnerIdInput by remember { mutableStateOf("") }
   var selectedBondTitle by remember { mutableStateOf(BOND_TITLE_OPTIONS.first()) }
   var confirmBreakPair by remember { mutableStateOf(false) }
