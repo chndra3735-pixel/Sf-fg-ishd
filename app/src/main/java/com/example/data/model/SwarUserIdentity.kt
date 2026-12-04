@@ -1118,8 +1118,10 @@ object SwarUserIdentity {
 
   /**
    * Computes CP XP and Sender ID HP increments for a gift transaction:
-   * - Other/non-CP gifts: advance ONLY Sender ID HP (cpXpDelta = 0, senderIdHpDelta = gain).
-   * - CP gifts (`LUCKY_CP_CATEGORY`) sent to an accepted CP partner: advance BOTH CP XP and Sender ID HP.
+   * - Other/non-CP gifts: advance neither CP XP nor ID HP (`cpXpDelta = 0, senderIdHpDelta = 0`).
+   * - CP gifts (`LUCKY_CP_CATEGORY`) sent to an accepted CP partner: advance ONLY CP XP (`cpXpDelta = gain, senderIdHpDelta = 0`).
+   * - Sender ID HP (`users/{uid}.hp`) advances strictly from Rocket Blast HP rewards (`rewardHp`), so ID level
+   *   never jumps automatically on gift send and advances only after accumulating required Rocket HP.
    */
   fun computeGiftProgressionDelta(
     giftCategory: String,
@@ -1131,14 +1133,10 @@ object SwarUserIdentity {
     }
     val gain = totalCost.coerceAtLeast(10L)
     val isCpGift = SwarCatalogDefaults.isCpLuckyGiftCategory(giftCategory)
-    return if (isCpGift) {
-      if (hasAcceptedCpPair) {
-        GiftProgressionDelta(cpXpDelta = gain, senderIdHpDelta = gain)
-      } else {
-        GiftProgressionDelta(cpXpDelta = 0L, senderIdHpDelta = 0L)
-      }
+    return if (isCpGift && hasAcceptedCpPair) {
+      GiftProgressionDelta(cpXpDelta = gain, senderIdHpDelta = 0L)
     } else {
-      GiftProgressionDelta(cpXpDelta = 0L, senderIdHpDelta = gain)
+      GiftProgressionDelta(cpXpDelta = 0L, senderIdHpDelta = 0L)
     }
   }
 

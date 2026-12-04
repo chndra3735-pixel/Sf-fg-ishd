@@ -1016,24 +1016,19 @@ class ExampleUnitTest {
   }
 
   @Test
-  fun computeGiftProgressionDelta_onlyAdvancesCpAndIdHpForCpGifts() {
-    // Non-CP / other gift categories MUST NOT advance CP level (cpXpDelta = 0),
-    // while ALWAYS advancing Sender ID HP (senderIdHpDelta = gain)
+  fun computeGiftProgressionDelta_neverAutoJumpsIdHpAndAdvancesStrictlyViaRocketRewards() {
+    // Neither non-CP nor CP gifts must auto-jump Sender ID HP (`senderIdHpDelta = 0L`),
+    // and non-CP gifts must never advance CP XP (`cpXpDelta = 0L`)
     val otherCategories = listOf("हॉट", "लग्ज़री", "वीडियो VIP", "अन्य", "")
     otherCategories.forEach { cat ->
       val unpaired = SwarUserIdentity.computeGiftProgressionDelta(cat, 5_000L, hasAcceptedCpPair = false)
       assertEquals("Category $cat unpaired cpXp must stay 0", 0L, unpaired.cpXpDelta)
-      assertEquals("Category $cat unpaired hp must advance ID level", 5_000L, unpaired.senderIdHpDelta)
+      assertEquals("Category $cat unpaired must not auto-add ID HP", 0L, unpaired.senderIdHpDelta)
 
       val paired = SwarUserIdentity.computeGiftProgressionDelta(cat, 5_000L, hasAcceptedCpPair = true)
       assertEquals("Category $cat paired cpXp must stay 0", 0L, paired.cpXpDelta)
-      assertEquals("Category $cat paired hp must advance ID level", 5_000L, paired.senderIdHpDelta)
+      assertEquals("Category $cat paired must not auto-add ID HP", 0L, paired.senderIdHpDelta)
     }
-
-    // Zero/negative cost non-CP gift yields 0 progression
-    val nonCpZeroCost = SwarUserIdentity.computeGiftProgressionDelta("हॉट", totalCost = 0L, hasAcceptedCpPair = true)
-    assertEquals(0L, nonCpZeroCost.cpXpDelta)
-    assertEquals(0L, nonCpZeroCost.senderIdHpDelta)
 
     // CP gift without an accepted CP partner yields 0 progression
     val cpUnpaired = SwarUserIdentity.computeGiftProgressionDelta(
@@ -1053,16 +1048,15 @@ class ExampleUnitTest {
     assertEquals(0L, cpZeroCost.cpXpDelta)
     assertEquals(0L, cpZeroCost.senderIdHpDelta)
 
-    // ONLY CP gifts sent to an accepted CP partner advance BOTH CP XP and Sender ID HP in 1:10 alignment
+    // CP gifts sent to an accepted CP partner advance CP XP only; ID HP remains 0 until Rocket blasts
     val cpAccepted = SwarUserIdentity.computeGiftProgressionDelta(
       SwarCatalogDefaults.LUCKY_CP_CATEGORY,
       totalCost = 131_559L,
       hasAcceptedCpPair = true,
     )
     assertEquals(131_559L, cpAccepted.cpXpDelta)
-    assertEquals(131_559L, cpAccepted.senderIdHpDelta)
+    assertEquals(0L, cpAccepted.senderIdHpDelta)
     assertEquals(2, SwarUserIdentity.cpLevelInfoFor(cpAccepted.cpXpDelta, System.currentTimeMillis()).level)
-    assertEquals(20, SwarUserIdentity.levelForCoins(cpAccepted.senderIdHpDelta).level)
 
     val cpAcceptedLv10 = SwarUserIdentity.computeGiftProgressionDelta(
       SwarCatalogDefaults.LUCKY_CP_CATEGORY,
@@ -1070,16 +1064,27 @@ class ExampleUnitTest {
       hasAcceptedCpPair = true,
     )
     assertEquals(10, SwarUserIdentity.cpLevelInfoFor(cpAcceptedLv10.cpXpDelta, System.currentTimeMillis()).level)
-    assertEquals(100, SwarUserIdentity.levelForCoins(cpAcceptedLv10.senderIdHpDelta).level)
+    assertEquals(0L, cpAcceptedLv10.senderIdHpDelta)
 
-    // Alias CP category strings also advance both
+    // Alias CP category strings advance CP XP only
     val cpAlias = SwarUserIdentity.computeGiftProgressionDelta(
       "लकी गिफ्ट",
       totalCost = 5L,
       hasAcceptedCpPair = true,
     )
     assertEquals(10L, cpAlias.cpXpDelta)
-    assertEquals(10L, cpAlias.senderIdHpDelta)
+    assertEquals(0L, cpAlias.senderIdHpDelta)
+
+    // ID level advances ONLY when accumulated Rocket blast HP reaches the next level's threshold (829 HP for LV.2)
+    val afterOneRocketRank1 = SwarUserIdentity.podiumShareForRank(rocketLevel = 1, rank = 1).rewardHp // 668 HP
+    val levelBeforeThreshold = SwarUserIdentity.levelForCoins(afterOneRocketRank1)
+    assertEquals(1, levelBeforeThreshold.level)
+    assertEquals(668L, levelBeforeThreshold.intoLevelHp)
+    assertEquals(829L - 668L, levelBeforeThreshold.nextLevelRemainingCoins)
+
+    val afterSecondRocketRank1 = afterOneRocketRank1 + SwarUserIdentity.podiumShareForRank(rocketLevel = 1, rank = 1).rewardHp // 1336 HP
+    val levelAfterThreshold = SwarUserIdentity.levelForCoins(afterSecondRocketRank1)
+    assertEquals(2, levelAfterThreshold.level)
   }
 
   @Test
