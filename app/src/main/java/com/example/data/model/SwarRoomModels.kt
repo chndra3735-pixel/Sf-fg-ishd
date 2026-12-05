@@ -338,6 +338,18 @@ data class EmailAccountLock(
 )
 
 @androidx.annotation.Keep
+@IgnoreExtraProperties
+data class BlockedUserRecord(
+  @DocumentId val id: String = "",
+  val blockerUid: String = "",
+  val blockedUid: String = "",
+  val blockedName: String = "",
+  val blockedAvatarUrl: String = "",
+  val blockedNumericId: String = "",
+  @ServerTimestamp val createdAt: Timestamp? = null,
+)
+
+@androidx.annotation.Keep
 data class AdminCoinGrantSummary(
   val targetUid: String = "",
   val numericId: String = "",

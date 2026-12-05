@@ -60,10 +60,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
+import com.example.data.model.BlockedUserRecord
 import com.example.data.model.GiftEvent
 import com.example.data.model.RoomMessage
 import com.example.data.model.RoomSeat
 import com.example.data.model.SwarCatalogDefaults
+import com.example.data.model.SwarUserIdentity
 import com.example.data.model.UserProfile
 import com.example.data.model.VoiceRoom
 import com.example.ui.auth.attemptAutoSignIn
@@ -482,6 +484,15 @@ fun GuestPreviewSwarRoomApp(
             }
           }
         },
+        blockedUsersList = blockedPreviewUids.map { blockedUid ->
+          BlockedUserRecord(
+            id = "${PREVIEW_GUEST_UID}_$blockedUid",
+            blockerUid = PREVIEW_GUEST_UID,
+            blockedUid = blockedUid,
+            blockedName = "प्रीव्यू यूज़र",
+            blockedNumericId = SwarUserIdentity.numericIdForUid(blockedUid),
+          )
+        },
       )
       SnackbarHost(
         hostState = snackbarHostState,
@@ -661,6 +672,20 @@ fun GuestPreviewSwarRoomApp(
           onOpenConversation = {},
           onCloseConversation = {},
           onSendDirectMessage = { _, _ -> },
+          blockedUserIds = blockedPreviewUids,
+          blockedUsers = blockedPreviewUids.map { blockedUid ->
+            BlockedUserRecord(
+              id = "${PREVIEW_GUEST_UID}_$blockedUid",
+              blockerUid = PREVIEW_GUEST_UID,
+              blockedUid = blockedUid,
+              blockedName = "प्रीव्यू यूज़र",
+              blockedNumericId = SwarUserIdentity.numericIdForUid(blockedUid),
+            )
+          },
+          onUnblockUser = { uid, name ->
+            blockedPreviewUids = blockedPreviewUids - uid
+            scope.launch { snackbarHostState.showSnackbar("$name को अनब्लॉक किया गया।") }
+          },
         )
         BrowseTab.PROFILE -> ProfileScreen(
           profileState = UiState.Success(guestProfile.copy(coins = previewCoins)),
@@ -682,6 +707,19 @@ fun GuestPreviewSwarRoomApp(
           onSignInClick = ::triggerGoogleSignIn,
           onClaimBonusCoins = { previewCoins += 500L },
           giftCatalog = SwarCatalogDefaults.builtInGifts,
+          blockedUsers = blockedPreviewUids.map { blockedUid ->
+            BlockedUserRecord(
+              id = "${PREVIEW_GUEST_UID}_$blockedUid",
+              blockerUid = PREVIEW_GUEST_UID,
+              blockedUid = blockedUid,
+              blockedName = "प्रीव्यू यूज़र",
+              blockedNumericId = SwarUserIdentity.numericIdForUid(blockedUid),
+            )
+          },
+          onUnblockUser = { uid, name ->
+            blockedPreviewUids = blockedPreviewUids - uid
+            scope.launch { snackbarHostState.showSnackbar("$name को अनब्लॉक किया गया।") }
+          },
         )
       }
 

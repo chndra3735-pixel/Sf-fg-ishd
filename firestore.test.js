@@ -769,9 +769,11 @@ test("Host configures theme/PIN/seats/managers; manager can lock/mute/kick non-o
     })
   );
 
-  // Room owner & members can list kick_logs; deleting kick_logs is forbidden
+  // Room owner & members can list kick_logs; manager/kicked user cannot delete, ONLY room owner can remove from kick list
   await assertSucceeds(roomRef.collection("kick_logs").where("isRoomPublic", "==", true).get());
-  await assertFails(roomRef.collection("kick_logs").doc("kick_1").delete());
+  await assertFails(bobRoom.collection("kick_logs").doc("kick_1").delete());
+  await assertFails(charlie.collection("rooms").doc("room_ctrl_1").collection("kick_logs").doc("kick_1").delete());
+  await assertSucceeds(roomRef.collection("kick_logs").doc("kick_1").delete());
 });
 
 // 10. CP / Best-Friend Pair Linking, Agreement Notification, Gift Level XP & Public Joint Visibility
@@ -1608,6 +1610,159 @@ test("Canonical email_accounts enforces 1 Gmail = 1 ID lock, prevents spoofing/b
   // Admin can list and clean up email_accounts
   await assertSucceeds(verifiedAdmin.collection("email_accounts").get());
   await assertSucceeds(verifiedAdmin.collection("email_accounts").doc(emailDoc).delete());
+});
+
+// 15. Cross-Room & Inbox DM User Blocking + Owner/Self Unblock Rules
+test("Blocking a user blocks their entry/seats/chat in blocker's rooms and blocks DM chat box until unblocked", async () => {
+  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bob = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieUid = "charlie_uid_3";
+  const charlie = testEnv.authenticatedContext(charlieUid).firestore();
+
+  // Setup Alice's room + open seat + existing conversation between Alice and Bob
+  const aliceRoomRef = alice.collection("rooms").doc("room_block_1");
+  await assertSucceeds(aliceRoomRef.set(validRoomPayload(ALICE_UID, true)));
+  await assertSucceeds(
+    aliceRoomRef.collection("seats").doc("seat_0").set({
+      roomId: "room_block_1",
+      roomOwnerId: ALICE_UID,
+      isRoomPublic: true,
+      seatIndex: 0,
+      occupantUid: "",
+      occupantName: "",
+      occupantAvatarUrl: "",
+      isLocked: false,
+      isMuted: false,
+      isSpeaking: false,
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  const convoId = [ALICE_UID, BOB_UID].sort().join("_");
+  await assertSucceeds(
+    alice.collection("conversations").doc(convoId).set({
+      participantUids: [ALICE_UID, BOB_UID].sort(),
+      participantNames: { [ALICE_UID]: "Alice", [BOB_UID]: "Bob" },
+      participantAvatars: { [ALICE_UID]: "", [BOB_UID]: "" },
+      lastMessage: "Hi Bob",
+      lastSenderUid: ALICE_UID,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  const blockDocId = `${ALICE_UID}_${BOB_UID}`;
+  const validBlockPayload = {
+    blockerUid: ALICE_UID,
+    blockedUid: BOB_UID,
+    blockedName: "Bob",
+    blockedNumericId: "2222222222",
+    blockedAvatarUrl: "",
+    createdAt: serverTimestamp(),
+  };
+
+  // Spoofed block or wrong doc ID fails
+  await assertFails(bob.collection("user_blocks").doc(blockDocId).set(validBlockPayload));
+  await assertFails(alice.collection("user_blocks").doc("wrong_doc_id").set(validBlockPayload));
+
+  // Alice blocks Bob
+  await assertSucceeds(alice.collection("user_blocks").doc(blockDocId).set(validBlockPayload));
+
+  // Both Alice and Bob can inspect the block doc; Charlie cannot
+  await assertSucceeds(alice.collection("user_blocks").doc(blockDocId).get());
+  await assertSucceeds(bob.collection("user_blocks").doc(blockDocId).get());
+  await assertFails(charlie.collection("user_blocks").doc(blockDocId).get());
+
+  // Blocked Bob CANNOT join presence, send room message, or take seat in Alice's room
+  const bobRoom = bob.collection("rooms").doc("room_block_1");
+  await assertFails(
+    bobRoom.collection("presence").doc(BOB_UID).set({
+      userId: BOB_UID,
+      roomId: "room_block_1",
+      roomOwnerId: ALICE_UID,
+      isRoomPublic: true,
+      displayName: "Bob",
+      avatarUrl: "",
+      clubTag: "UP55",
+      joinedAt: serverTimestamp(),
+      lastSeenAt: serverTimestamp(),
+    })
+  );
+  await assertFails(
+    bobRoom.collection("messages").doc("msg_blocked").set({
+      roomId: "room_block_1",
+      roomOwnerId: ALICE_UID,
+      isRoomPublic: true,
+      senderUid: BOB_UID,
+      senderName: "Bob",
+      senderAvatarUrl: "",
+      text: "Hello",
+      messageType: "text",
+      badgeTag: "LV1",
+      createdAt: serverTimestamp(),
+    })
+  );
+  await assertFails(
+    bobRoom.collection("seats").doc("seat_0").update({
+      occupantUid: BOB_UID,
+      occupantName: "Bob",
+      occupantAvatarUrl: "",
+      isMuted: false,
+      isSpeaking: false,
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Blocked pair CANNOT send DM messages in Inbox chat box
+  await assertFails(
+    bob.collection("conversations").doc(convoId).collection("messages").doc("dm_blocked_bob").set({
+      conversationId: convoId,
+      participantUids: [ALICE_UID, BOB_UID].sort(),
+      senderUid: BOB_UID,
+      senderName: "Bob",
+      text: "Blocked DM",
+      createdAt: serverTimestamp(),
+    })
+  );
+  await assertFails(
+    alice.collection("conversations").doc(convoId).collection("messages").doc("dm_blocked_alice").set({
+      conversationId: convoId,
+      participantUids: [ALICE_UID, BOB_UID].sort(),
+      senderUid: ALICE_UID,
+      senderName: "Alice",
+      text: "Blocked DM from blocker",
+      createdAt: serverTimestamp(),
+    })
+  );
+
+  // Bob CANNOT unblock himself; Alice CAN unblock Bob
+  await assertFails(bob.collection("user_blocks").doc(blockDocId).delete());
+  await assertSucceeds(alice.collection("user_blocks").doc(blockDocId).delete());
+
+  // After unblock, Bob CAN enter Alice's room and send DMs again
+  await assertSucceeds(
+    bobRoom.collection("presence").doc(BOB_UID).set({
+      userId: BOB_UID,
+      roomId: "room_block_1",
+      roomOwnerId: ALICE_UID,
+      isRoomPublic: true,
+      displayName: "Bob",
+      avatarUrl: "",
+      clubTag: "UP55",
+      joinedAt: serverTimestamp(),
+      lastSeenAt: serverTimestamp(),
+    })
+  );
+  await assertSucceeds(
+    bob.collection("conversations").doc(convoId).collection("messages").doc("dm_after_unblock").set({
+      conversationId: convoId,
+      participantUids: [ALICE_UID, BOB_UID].sort(),
+      senderUid: BOB_UID,
+      senderName: "Bob",
+      text: "Unblocked DM!",
+      createdAt: serverTimestamp(),
+    })
+  );
 });
 
 

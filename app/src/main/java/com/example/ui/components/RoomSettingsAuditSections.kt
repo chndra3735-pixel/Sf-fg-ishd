@@ -26,6 +26,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EventSeat
 import androidx.compose.material.icons.filled.FolderOpen
@@ -81,6 +82,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.audio.DeviceMusicScanner
 import com.example.audio.DeviceMusicTrack
 import com.example.audio.RoomMusicState
+import com.example.data.model.BlockedUserRecord
 import com.example.data.model.RoomKickLog
 import com.example.data.model.RoomPresenceMember
 import com.example.data.model.RoomSeat
@@ -255,9 +257,13 @@ internal fun RoomManagersSection(
 }
 
 @Composable
-internal fun RoomKickAuditSection(kickLogs: List<RoomKickLog>) {
+internal fun RoomKickAuditSection(
+  kickLogs: List<RoomKickLog>,
+  isHost: Boolean = false,
+  onRemoveKickLog: (RoomKickLog) -> Unit = {},
+) {
   RoomStudioCard(
-    title = "एडमिन व किक पैनल (${kickLogs.size})",
+    title = "किक आउट क्षेत्र (${kickLogs.size})",
     icon = Icons.Filled.Gavel,
     accent = SwarCoral,
   ) {
@@ -269,32 +275,39 @@ internal fun RoomKickAuditSection(kickLogs: List<RoomKickLog>) {
         modifier = Modifier.testTag("room_settings_kick_logs_empty"),
       )
     } else {
-      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         kickLogs.take(25).forEach { log ->
-          val roleLabel = if (log.actorRole == "owner") "होस्ट" else "मैनेजर"
+          val roleLabel = if (log.actorRole == "owner") "ओनर (मालिक) ने मारा" else "मैनेजर ने मारा"
           val formattedTime = remember(log.kickedAtMs) { formatKickTimestamp(log.kickedAtMs) }
+          val resolvedTargetNumericId = log.targetNumericId.ifBlank {
+            SwarUserIdentity.numericIdForUid(log.targetUid)
+          }
           Surface(
             color = Color(0x22FFFFFF),
             shape = RoundedCornerShape(12.dp),
-            border = BorderStroke(1.dp, SwarCoral.copy(alpha = 0.35f)),
+            border = BorderStroke(1.dp, SwarCoral.copy(alpha = 0.4f)),
             modifier = Modifier
               .fillMaxWidth()
               .testTag("room_settings_kick_log_${log.id}"),
           ) {
             Column(
               modifier = Modifier.padding(10.dp),
-              verticalArrangement = Arrangement.spacedBy(6.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+              // Actor row: Owner vs Manager
               Row(verticalAlignment = Alignment.CenterVertically) {
                 UserAvatar(
                   url = log.actorAvatarUrl,
                   name = log.actorName.ifBlank { roleLabel },
                   size = 32.dp,
-                  borderColor = SwarGold,
+                  borderColor = if (log.actorRole == "owner") SwarGold else SwarViolet,
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                  Row(verticalAlignment = Alignment.CenterVertically) {
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                  ) {
                     Text(
                       text = log.actorName.ifBlank { roleLabel },
                       style = MaterialTheme.typography.labelLarge,
@@ -302,7 +315,6 @@ internal fun RoomKickAuditSection(kickLogs: List<RoomKickLog>) {
                       fontWeight = FontWeight.Bold,
                       maxLines = 1,
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
                     Surface(
                       color = if (log.actorRole == "owner") SwarGold.copy(alpha = 0.25f) else SwarViolet.copy(alpha = 0.45f),
                       shape = RoundedCornerShape(6.dp),
@@ -311,6 +323,7 @@ internal fun RoomKickAuditSection(kickLogs: List<RoomKickLog>) {
                         text = roleLabel,
                         style = MaterialTheme.typography.labelSmall,
                         color = if (log.actorRole == "owner") SwarGold else Color.White,
+                        fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                       )
                     }
@@ -323,34 +336,49 @@ internal fun RoomKickAuditSection(kickLogs: List<RoomKickLog>) {
                 }
               }
 
-              Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                  text = "ने किक किया →",
-                  style = MaterialTheme.typography.labelSmall,
-                  color = SwarCoral,
-                  fontWeight = FontWeight.Bold,
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                UserAvatar(
-                  url = log.targetAvatarUrl,
-                  name = log.targetName.ifBlank { "सदस्य" },
-                  size = 28.dp,
-                  borderColor = SwarCoral,
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Column(modifier = Modifier.weight(1f)) {
+              // Kicked target row: DP, Name & 10-digit ID
+              Surface(
+                color = Color(0x28FF4B6E),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Row(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
                   Text(
-                    text = log.targetName.ifBlank { "सदस्य" },
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color.White,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                  )
-                  Text(
-                    text = "यूज़र ID: ${log.targetNumericId}",
+                    text = "किक किया →",
                     style = MaterialTheme.typography.labelSmall,
-                    color = SwarCyan,
+                    color = SwarCoral,
+                    fontWeight = FontWeight.Bold,
                   )
+                  Spacer(modifier = Modifier.width(8.dp))
+                  UserAvatar(
+                    url = log.targetAvatarUrl,
+                    name = log.targetName.ifBlank { "सदस्य" },
+                    size = 36.dp,
+                    borderColor = SwarCoral,
+                    borderWidth = 1.5.dp,
+                  )
+                  Spacer(modifier = Modifier.width(8.dp))
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                      text = log.targetName.ifBlank { "सदस्य" },
+                      style = MaterialTheme.typography.labelMedium,
+                      color = Color.White,
+                      fontWeight = FontWeight.Bold,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                      text = "ID नंबर: $resolvedTargetNumericId",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = SwarCyan,
+                      fontWeight = FontWeight.SemiBold,
+                    )
+                  }
                 }
               }
 
@@ -359,6 +387,30 @@ internal fun RoomKickAuditSection(kickLogs: List<RoomKickLog>) {
                 style = MaterialTheme.typography.labelSmall,
                 color = Color(0xFFC8C1E8),
               )
+
+              if (isHost) {
+                OutlinedButton(
+                  onClick = { onRemoveKickLog(log) },
+                  border = BorderStroke(1.dp, SwarMint.copy(alpha = 0.7f)),
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .testTag("room_settings_remove_kick_${log.id}"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Filled.LockOpen,
+                    contentDescription = null,
+                    tint = SwarMint,
+                    modifier = Modifier.size(16.dp),
+                  )
+                  Spacer(modifier = Modifier.width(6.dp))
+                  Text(
+                    text = "किक आउट से निकालें (रूम में आने दें)",
+                    color = SwarMint,
+                    fontWeight = FontWeight.Bold,
+                  )
+                }
+              }
             }
           }
         }
@@ -1007,4 +1059,145 @@ private fun formatKickTimestamp(ms: Long): String {
   return runCatching {
     SimpleDateFormat("dd/MM/yyyy HH:mm:ss", Locale.getDefault()).format(Date(ms))
   }.getOrDefault("अभी")
+}
+
+@Composable
+fun BlockedUsersListDialog(
+  blockedUsers: List<BlockedUserRecord>,
+  onUnblock: (uid: String, displayName: String) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false),
+  ) {
+    Surface(
+      shape = RoundedCornerShape(22.dp),
+      color = Color(0xFF150E2A),
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 16.dp, vertical = 20.dp)
+        .border(1.dp, SwarCoral.copy(alpha = 0.55f), RoundedCornerShape(22.dp))
+        .testTag("blocked_users_dialog"),
+    ) {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Icon(
+            imageVector = Icons.Filled.Block,
+            contentDescription = null,
+            tint = SwarCoral,
+            modifier = Modifier.size(22.dp),
+          )
+          Spacer(modifier = Modifier.width(8.dp))
+          Text(
+            text = "ब्लॉक किए गए यूज़र (${blockedUsers.size})",
+            style = MaterialTheme.typography.titleMedium,
+            color = Color.White,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.weight(1f),
+          )
+          IconButton(
+            onClick = onDismiss,
+            modifier = Modifier
+              .minimumInteractiveComponentSize()
+              .testTag("blocked_users_dialog_close"),
+          ) {
+            Icon(Icons.Filled.Close, contentDescription = "बंद करें", tint = Color.White)
+          }
+        }
+
+        if (blockedUsers.isEmpty()) {
+          Surface(
+            color = Color(0x1CFFFFFF),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text(
+              text = "अभी आपकी ब्लॉक लिस्ट खाली है। किसी यूज़र को ब्लॉक करने पर वह आपके रूम व इनबॉक्स चैट में नहीं आ पाएगा।",
+              style = MaterialTheme.typography.bodySmall,
+              color = Color(0xFFD0C9EC),
+              modifier = Modifier
+                .padding(14.dp)
+                .testTag("blocked_users_empty"),
+            )
+          }
+        } else {
+          LazyColumn(
+            modifier = Modifier
+              .fillMaxWidth()
+              .heightIn(max = 360.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            itemsIndexed(blockedUsers, key = { idx, item -> item.blockedUid.ifBlank { "b_$idx" } }) { _, record ->
+              val name = record.blockedName.ifBlank { "यूज़र" }
+              val numericId = record.blockedNumericId.ifBlank {
+                SwarUserIdentity.numericIdForUid(record.blockedUid)
+              }
+              Surface(
+                color = Color(0x24FFFFFF),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, SwarCoral.copy(alpha = 0.3f)),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .testTag("blocked_user_row_${record.blockedUid}"),
+              ) {
+                Row(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  UserAvatar(
+                    url = record.blockedAvatarUrl,
+                    name = name,
+                    size = 42.dp,
+                    borderColor = SwarCoral,
+                    borderWidth = 1.5.dp,
+                  )
+                  Spacer(modifier = Modifier.width(10.dp))
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                      text = name,
+                      style = MaterialTheme.typography.bodyMedium,
+                      color = Color.White,
+                      fontWeight = FontWeight.Bold,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                      text = "ID: $numericId",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = SwarCyan,
+                    )
+                  }
+                  Spacer(modifier = Modifier.width(8.dp))
+                  OutlinedButton(
+                    onClick = { onUnblock(record.blockedUid, name) },
+                    border = BorderStroke(1.dp, SwarMint.copy(alpha = 0.75f)),
+                    modifier = Modifier
+                      .minimumInteractiveComponentSize()
+                      .testTag("unblock_user_button_${record.blockedUid}"),
+                  ) {
+                    Text(
+                      text = "अनब्लॉक",
+                      color = SwarMint,
+                      fontWeight = FontWeight.Bold,
+                    )
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
 }

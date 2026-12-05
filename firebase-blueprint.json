@@ -454,6 +454,20 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["normalizedEmail", "primaryUid", "activeUid", "knownUids", "numericId", "createdAt", "updatedAt"]
+    },
+    "BlockedUserRecord": {
+      "title": "BlockedUserRecord",
+      "description": "User-to-user block record blocking entry to the blocker's rooms and direct inbox messaging between the two users.",
+      "type": "object",
+      "properties": {
+        "blockerUid": { "type": "string" },
+        "blockedUid": { "type": "string" },
+        "blockedName": { "type": "string" },
+        "blockedAvatarUrl": { "type": "string" },
+        "blockedNumericId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["blockerUid", "blockedUid", "blockedName", "blockedAvatarUrl", "blockedNumericId", "createdAt"]
     }
   },
   "firestore": {
@@ -552,6 +566,10 @@
     "/email_accounts/{emailDocId}": {
       "schema": { "$ref": "#/entities/EmailAccountLock" },
       "description": "Canonical 1-Gmail = 1-Account lock consolidating logins and UIDs under one permanent numeric ID per Google account."
+    },
+    "/user_blocks/{blockId}": {
+      "schema": { "$ref": "#/entities/BlockedUserRecord" },
+      "description": "Cross-room and direct inbox user block relationships managed by the blocking user."
     }
   }
 }

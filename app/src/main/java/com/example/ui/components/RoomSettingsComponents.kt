@@ -118,6 +118,8 @@ fun RoomSettingsSheet(
   onPlayNextMusic: () -> Unit = {},
   onPlayPreviousMusic: () -> Unit = {},
   onDismiss: () -> Unit,
+  isManager: Boolean = false,
+  onRemoveKickLog: (RoomKickLog) -> Unit = {},
 ) {
   val context = LocalContext.current
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -217,12 +219,41 @@ fun RoomSettingsSheet(
         )
       }
 
-      // 1. Top Section — Room DP & Room Name
-      RoomStudioCard(
-        title = "रूम DP और नाम",
-        icon = Icons.Filled.CameraAlt,
-        accent = SwarCyan,
-      ) {
+      if (!isHost && isManager) {
+        Surface(
+          color = Color(0x2800E5B4),
+          shape = RoundedCornerShape(14.dp),
+          border = BorderStroke(1.dp, SwarMint.copy(alpha = 0.55f)),
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("room_settings_manager_banner"),
+        ) {
+          Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            Text(
+              text = "रूम मैनेजर कंट्रोल (संगीत व किक ऑडिट)",
+              style = MaterialTheme.typography.titleSmall,
+              color = SwarMint,
+              fontWeight = FontWeight.Bold,
+            )
+            Text(
+              text = "आप अपने मेमोरी कार्ड से रूम संगीत प्ले कर सकते हैं और किक आउट सूची देख सकते हैं।",
+              style = MaterialTheme.typography.bodySmall,
+              color = Color(0xFFE0FFF6),
+            )
+          }
+        }
+      }
+
+      // 1. Top Section — Room DP & Room Name (Host Only)
+      if (isHost) {
+        RoomStudioCard(
+          title = "रूम DP और नाम",
+          icon = Icons.Filled.CameraAlt,
+          accent = SwarCyan,
+        ) {
         Row(
           modifier = Modifier.fillMaxWidth(),
           verticalAlignment = Alignment.CenterVertically,
@@ -325,6 +356,7 @@ fun RoomSettingsSheet(
           }
         }
       }
+      }
 
       // 2. Room Themes (Custom Background Themes for Everyone in Room)
       if (isHost) {
@@ -423,49 +455,83 @@ fun RoomSettingsSheet(
         }
       }
 
-      // 3. Room Managers (Max 5 per room)
-      RoomManagersSection(
-        room = room,
-        isHost = isHost,
-        userProfiles = userProfiles,
-        livePresenceMembers = livePresenceMembers,
-        seats = seats,
-        onAddManagerById = onAddManagerById,
-        onRemoveManager = onRemoveManager,
-      )
-
-      // 4. Admin / Kick Audit Panel
-      RoomKickAuditSection(kickLogs = kickLogs)
-
-      // 5. Auto-Captured Memory Card Music Player
-      RoomMusicSection(
-        roomMusicState = roomMusicState,
-        scannedTracksCount = scannedMusicTracks.size,
-        isScanningMusic = isScanningMusic,
-        onPickMusicClick = {
-          showMusicLibraryDialog = true
-          if (DeviceMusicScanner.hasAudioReadPermission(context)) {
-            onScanMemoryCardMusic()
-          } else {
-            runCatching {
-              audioPermissionLauncher.launch(DeviceMusicScanner.requiredAudioReadPermission())
+      // For appointed Managers (!isHost && isManager), highlight Memory Card Music Player first
+      if (!isHost && isManager) {
+        RoomMusicSection(
+          roomMusicState = roomMusicState,
+          scannedTracksCount = scannedMusicTracks.size,
+          isScanningMusic = isScanningMusic,
+          onPickMusicClick = {
+            showMusicLibraryDialog = true
+            if (DeviceMusicScanner.hasAudioReadPermission(context)) {
+              onScanMemoryCardMusic()
+            } else {
+              runCatching {
+                audioPermissionLauncher.launch(DeviceMusicScanner.requiredAudioReadPermission())
+              }
             }
-          }
-        },
-        onTogglePlayPause = onToggleMusicPlayPause,
-        onStopMusic = onStopMusic,
-        onVolumeChange = onMusicVolumeChange,
-        onNextTrack = onPlayNextMusic,
-        onPreviousTrack = onPlayPreviousMusic,
+          },
+          onTogglePlayPause = onToggleMusicPlayPause,
+          onStopMusic = onStopMusic,
+          onVolumeChange = onMusicVolumeChange,
+          onNextTrack = onPlayNextMusic,
+          onPreviousTrack = onPlayPreviousMusic,
+        )
+      }
+
+      // 3. Room Managers (Host Only — Max 5 per room)
+      if (isHost) {
+        RoomManagersSection(
+          room = room,
+          isHost = true,
+          userProfiles = userProfiles,
+          livePresenceMembers = livePresenceMembers,
+          seats = seats,
+          onAddManagerById = onAddManagerById,
+          onRemoveManager = onRemoveManager,
+        )
+      }
+
+      // 4. Kick Audit Panel (Host sees Remove-from-Kick button; Manager can inspect)
+      RoomKickAuditSection(
+        kickLogs = kickLogs,
+        isHost = isHost,
+        onRemoveKickLog = onRemoveKickLog,
       )
 
-      // 6 & 7. Room PIN Lock & Dynamic Seat Count
-      RoomPinAndSeatCountSections(
-        room = room,
-        isHost = isHost,
-        onUpdateRoomPinLock = onUpdateRoomPinLock,
-        onResizeRoomSeats = onResizeRoomSeats,
-      )
+      // 5. Auto-Captured Memory Card Music Player (for Host in standard studio order)
+      if (isHost) {
+        RoomMusicSection(
+          roomMusicState = roomMusicState,
+          scannedTracksCount = scannedMusicTracks.size,
+          isScanningMusic = isScanningMusic,
+          onPickMusicClick = {
+            showMusicLibraryDialog = true
+            if (DeviceMusicScanner.hasAudioReadPermission(context)) {
+              onScanMemoryCardMusic()
+            } else {
+              runCatching {
+                audioPermissionLauncher.launch(DeviceMusicScanner.requiredAudioReadPermission())
+              }
+            }
+          },
+          onTogglePlayPause = onToggleMusicPlayPause,
+          onStopMusic = onStopMusic,
+          onVolumeChange = onMusicVolumeChange,
+          onNextTrack = onPlayNextMusic,
+          onPreviousTrack = onPlayPreviousMusic,
+        )
+      }
+
+      // 6 & 7. Room PIN Lock & Dynamic Seat Count (Host Only)
+      if (isHost) {
+        RoomPinAndSeatCountSections(
+          room = room,
+          isHost = true,
+          onUpdateRoomPinLock = onUpdateRoomPinLock,
+          onResizeRoomSeats = onResizeRoomSeats,
+        )
+      }
 
       // 8. Agora Voice & Mic Echo Loopback
       RoomStudioCard(

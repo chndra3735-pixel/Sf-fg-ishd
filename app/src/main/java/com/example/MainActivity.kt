@@ -413,6 +413,8 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
   val isRoomMinimized by viewModel.isRoomMinimized.collectAsStateWithLifecycle()
   val memberProfiles by viewModel.memberProfiles.collectAsStateWithLifecycle()
   val blockedUserIds by viewModel.blockedUserIds.collectAsStateWithLifecycle()
+  val blockedByUserIds by viewModel.blockedByUserIds.collectAsStateWithLifecycle()
+  val blockedUsers by viewModel.blockedUsers.collectAsStateWithLifecycle()
   val isAgoraConnected by viewModel.isAgoraConnected.collectAsStateWithLifecycle()
   val agoraStatusText by viewModel.agoraStatusText.collectAsStateWithLifecycle()
   val giftUploadError by viewModel.giftUploadError.collectAsStateWithLifecycle()
@@ -720,7 +722,9 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
         userProfiles = memberProfiles,
         blockedUserIds = blockedUserIds,
         onRequestUserProfile = { uid -> viewModel.loadUserProfile(uid) },
-        onBlockUser = { uid, name -> viewModel.blockUser(uid, name) },
+        onBlockUser = { uid, name ->
+          viewModel.blockUser(uid, name, memberProfiles[uid]?.avatarUrl.orEmpty())
+        },
         onUnblockUser = { uid, name -> viewModel.unblockUser(uid, name) },
         onKickSeatOccupant = { seat -> viewModel.kickSeatOccupant(seat) },
         onSitOnAvailableSeat = { hasPerm, requestPerm ->
@@ -811,6 +815,8 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
         onSaveRocketTierConfig = { lvl, frameLink, frameUri, onDone ->
           viewModel.saveRocketTierConfig(lvl, frameLink, frameUri, onDone)
         },
+        onRemoveKickLog = { log -> viewModel.removeKickLog(log) },
+        blockedUsersList = blockedUsers,
       )
       }
       SnackbarHost(
@@ -940,6 +946,10 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
           onSendDirectMessage = { convo, text -> viewModel.sendDirectMessage(convo, text) },
           isUploadingMedia = isUploadingMedia,
           onSendDirectImage = { convo, uri -> viewModel.sendDirectImageMessage(convo, uri) },
+          blockedUserIds = blockedUserIds,
+          blockedByUserIds = blockedByUserIds,
+          blockedUsers = blockedUsers,
+          onUnblockUser = { uid, name -> viewModel.unblockUser(uid, name) },
         )
         MainTab.PROFILE -> ProfileScreen(
           profileState = profileState,
@@ -1048,6 +1058,8 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
             viewModel.deleteSingleTestUserAsAdmin(targetUid, targetName)
           },
           currentUserEmail = user.email.orEmpty(),
+          blockedUsers = blockedUsers,
+          onUnblockUser = { uid, name -> viewModel.unblockUser(uid, name) },
         )
       }
 

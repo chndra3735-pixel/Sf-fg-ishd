@@ -3717,7 +3717,308 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("seat_emoji_item_emo_up_3", useUnmergedTree = true).assertExists()
     composeTestRule.onNodeWithTag("seat_emoji_item_emo_up_2", useUnmergedTree = true).assertDoesNotExist()
   }
+
+  @Test
+  fun `guest user in another room does not see gear settings icon or drawer settings`() {
+    val room = VoiceRoom(
+      id = "room_guest_check",
+      ownerId = "host_owner_1",
+      ownerName = "मुख्य ओनर",
+      title = "अन्य ओनर रूम",
+      roomCode = "654321",
+      managerUids = listOf("other_manager_uid"),
+    )
+    composeTestRule.setContent {
+      SwarRoomTheme {
+        com.example.ui.screens.VoiceRoomScreen(
+          room = room,
+          seats = emptyList(),
+          messages = emptyList(),
+          currentUserId = "guest_visitor_9",
+          isAdminUser = false,
+          isUploadingMedia = false,
+          userCoins = 500L,
+          emojiCatalog = emptyList(),
+          giftCatalog = emptyList(),
+          latestMarqueeGift = null,
+          activeFullScreenGift = null,
+          isMicMuted = true,
+          isSpeakerOn = true,
+          isMonitorLoopbackOn = false,
+          micAudioLevel = 0f,
+          onLeaveRoom = {},
+          onSeatTapped = { _, _, _ -> },
+          onLeaveSeat = {},
+          onToggleSeatLock = {},
+          onToggleMic = { _, _ -> },
+          onAudioPermissionGranted = {},
+          onToggleSpeaker = {},
+          onToggleMonitorLoopback = {},
+          onSendMessage = { _, _ -> },
+          onSendEmoji = {},
+          onAddCustomEmoji = { _, _, _, _, _, _ -> },
+          onUpdateCustomEmoji = { _, _, _, _, _, _, _, _ -> },
+          onDeleteCustomEmoji = { _, _ -> },
+          onSendGift = { _, _, _, _ -> },
+          onAddCustomGift = { _, _, _, _, _, _, _, _ -> },
+          onUpdateCustomGift = { _, _, _, _, _, _, _, _, _, _, _ -> },
+          onDeleteCustomGift = { _, _ -> },
+          onDismissFullScreenGift = {},
+          onClaimBonusCoins = {},
+          onUpdateRoomSettings = { _, _, _ -> },
+          onStartDirectChat = { _, _, _ -> },
+          onShowToast = {},
+          blockedUsersList = listOf(
+            com.example.data.model.BlockedUserRecord(
+              id = "guest_visitor_9_u_bad",
+              blockerUid = "guest_visitor_9",
+              blockedUid = "u_bad",
+              blockedName = "ब्लॉक यूज़र",
+            )
+          ),
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    // Non-owner, non-manager guest must NOT see gear settings icon
+    composeTestRule.onNodeWithTag("room_settings_button").assertDoesNotExist()
+
+    // Opening drawer via room DP should show Blocked Users button but NOT Settings button
+    composeTestRule.onNodeWithTag("room_dp_menu_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("drawer_settings_button").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("drawer_blocked_users_button").assertIsDisplayed()
+  }
+
+  @Test
+  fun `appointed room manager sees gear icon and opens memory card music without owner identity controls`() {
+    val room = VoiceRoom(
+      id = "room_mgr_music",
+      ownerId = "host_owner_1",
+      ownerName = "मुख्य ओनर",
+      title = "मैनेजर म्यूजिक रूम",
+      roomCode = "112244",
+      managerUids = listOf("mgr_user_2"),
+    )
+    composeTestRule.setContent {
+      SwarRoomTheme {
+        com.example.ui.screens.VoiceRoomScreen(
+          room = room,
+          seats = emptyList(),
+          messages = emptyList(),
+          currentUserId = "mgr_user_2",
+          isAdminUser = false,
+          isUploadingMedia = false,
+          userCoins = 500L,
+          emojiCatalog = emptyList(),
+          giftCatalog = emptyList(),
+          latestMarqueeGift = null,
+          activeFullScreenGift = null,
+          isMicMuted = true,
+          isSpeakerOn = true,
+          isMonitorLoopbackOn = false,
+          micAudioLevel = 0f,
+          onLeaveRoom = {},
+          onSeatTapped = { _, _, _ -> },
+          onLeaveSeat = {},
+          onToggleSeatLock = {},
+          onToggleMic = { _, _ -> },
+          onAudioPermissionGranted = {},
+          onToggleSpeaker = {},
+          onToggleMonitorLoopback = {},
+          onSendMessage = { _, _ -> },
+          onSendEmoji = {},
+          onAddCustomEmoji = { _, _, _, _, _, _ -> },
+          onUpdateCustomEmoji = { _, _, _, _, _, _, _, _ -> },
+          onDeleteCustomEmoji = { _, _ -> },
+          onSendGift = { _, _, _, _ -> },
+          onAddCustomGift = { _, _, _, _, _, _, _, _ -> },
+          onUpdateCustomGift = { _, _, _, _, _, _, _, _, _, _, _ -> },
+          onDeleteCustomGift = { _, _ -> },
+          onDismissFullScreenGift = {},
+          onClaimBonusCoins = {},
+          onUpdateRoomSettings = { _, _, _ -> },
+          onStartDirectChat = { _, _, _ -> },
+          onShowToast = {},
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("room_settings_button").assertIsDisplayed().performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("room_settings_manager_banner").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("room_settings_pick_music_button").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("room_settings_save_identity_button").assertDoesNotExist()
+  }
+
+  @Test
+  fun `kick audit shows owner vs manager labels target details and owner only remove kick button`() {
+    val targetNumericId = SwarUserIdentity.numericIdForUid("u_kicked_9")
+    val mgrKick = com.example.data.model.RoomKickLog(
+      id = "k_mgr_1",
+      roomId = "room_kick_audit",
+      roomOwnerId = "host_1",
+      actorUid = "mgr_2",
+      actorName = "रोहित",
+      actorRole = "manager",
+      targetUid = "u_kicked_9",
+      targetNumericId = targetNumericId,
+      targetName = "किक किया बंदा",
+      kickedAtMs = 1_700_000_000_000L,
+    )
+    val ownerKick = com.example.data.model.RoomKickLog(
+      id = "k_own_2",
+      roomId = "room_kick_audit",
+      roomOwnerId = "host_1",
+      actorUid = "host_1",
+      actorName = "मुख्य मालिक",
+      actorRole = "owner",
+      targetUid = "u_kicked_10",
+      targetNumericId = "9876543210",
+      targetName = "दूसरा बंदा",
+      kickedAtMs = 1_700_000_010_000L,
+    )
+    val room = VoiceRoom(
+      id = "room_kick_audit",
+      ownerId = "host_1",
+      ownerName = "मुख्य मालिक",
+      title = "किक ऑडिट रूम",
+      roomCode = "556677",
+    )
+    var isHostMode by mutableStateOf(true)
+    var removedLogId = ""
+
+    composeTestRule.setContent {
+      SwarRoomTheme {
+        com.example.ui.components.RoomSettingsSheet(
+          room = room,
+          isHost = isHostMode,
+          isManager = !isHostMode,
+          isUploadingMedia = false,
+          isMonitorLoopbackOn = false,
+          isAgoraConnected = true,
+          agoraStatusText = "कनेक्टेड",
+          userProfiles = emptyMap(),
+          livePresenceMembers = emptyList(),
+          seats = emptyList(),
+          kickLogs = listOf(mgrKick, ownerKick),
+          roomMusicState = com.example.audio.RoomMusicState(),
+          scannedMusicTracks = emptyList(),
+          isScanningMusic = false,
+          onToggleMonitorLoopback = {},
+          onUpdateIdentity = { _, _, _, _ -> },
+          onUpdateTheme = { _, _, _ -> },
+          onAddManagerById = {},
+          onRemoveManager = {},
+          onUpdateRoomPinLock = { _, _ -> },
+          onResizeRoomSeats = {},
+          onPickMusicUri = {},
+          onToggleMusicPlayPause = {},
+          onStopMusic = {},
+          onMusicVolumeChange = {},
+          onRemoveKickLog = { log -> removedLogId = log.id },
+          onDismiss = {},
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("room_settings_kick_log_k_mgr_1").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithText("मैनेजर ने मारा", substring = true).assertExists()
+    composeTestRule.onNodeWithText("ओनर (मालिक) ने मारा", substring = true).assertExists()
+    composeTestRule.onNodeWithText("किक किया बंदा", substring = true).assertExists()
+    composeTestRule.onNodeWithText(targetNumericId, substring = true).assertExists()
+
+    // Owner sees remove button and can remove kicked user
+    composeTestRule.onNodeWithTag("room_settings_remove_kick_k_mgr_1").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    assertEquals("k_mgr_1", removedLogId)
+
+    // Switch to Manager view -> remove kick button must be hidden (Owner only)
+    isHostMode = false
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("room_settings_kick_log_k_mgr_1").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("room_settings_remove_kick_k_mgr_1").assertDoesNotExist()
+  }
+
+  @Test
+  fun `messages screen disables composer when blocked and profile screen unblocks from blocked list`() {
+    val blockedUid = "u_blocked_1"
+    val blockedRecord = com.example.data.model.BlockedUserRecord(
+      id = "me_$blockedUid",
+      blockerUid = "me_1",
+      blockedUid = blockedUid,
+      blockedName = "ब्लॉक यूज़र",
+      blockedNumericId = "1234567890",
+    )
+    val convo = com.example.data.model.Conversation(
+      id = "me_1_$blockedUid",
+      participantUids = listOf("me_1", blockedUid),
+      participantNames = mapOf("me_1" to "मैं", blockedUid to "ब्लॉक यूज़र"),
+      lastMessage = "नमस्ते",
+      lastSenderUid = "me_1",
+    )
+    var unblockedUid = ""
+    var showProfileMode by mutableStateOf(false)
+
+    composeTestRule.setContent {
+      SwarRoomTheme {
+        if (!showProfileMode) {
+          com.example.ui.screens.MessagesScreen(
+            conversationsState = com.example.ui.viewmodel.UiState.Success(listOf(convo)),
+            activeConversationId = convo.id,
+            directMessages = emptyList(),
+            currentUserId = "me_1",
+            onOpenConversation = {},
+            onCloseConversation = {},
+            onSendDirectMessage = { _, _ -> },
+            blockedUserIds = setOf(blockedUid),
+            blockedByUserIds = emptySet(),
+            blockedUsers = listOf(blockedRecord),
+            onUnblockUser = { uid, _ -> unblockedUid = uid },
+          )
+        } else {
+          com.example.ui.screens.ProfileScreen(
+            profileState = com.example.ui.viewmodel.UiState.Success(
+              com.example.data.model.UserProfile(userId = "me_1", displayName = "मैं", coins = 500L)
+            ),
+            isUploadingMedia = false,
+            isSupabaseConfigured = true,
+            onUploadAvatarDp = {},
+            onUpdateProfile = { _, _, _, _, _ -> },
+            onSignOut = {},
+            blockedUsers = listOf(blockedRecord),
+            onUnblockUser = { uid, _ -> unblockedUid = uid },
+          )
+        }
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    // In DM chat box with blocked user: input & send are hidden and unblock banner works
+    composeTestRule.onNodeWithTag("dm_blocked_banner").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("dm_input").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("dm_send_button").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("dm_unblock_button").assertIsDisplayed().performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(blockedUid, unblockedUid)
+
+    // In Profile screen: any user can open Blocked Users dialog and tap Unblock
+    unblockedUid = ""
+    showProfileMode = true
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("profile_blocked_users_row").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("blocked_user_row_$blockedUid").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("unblock_user_button_$blockedUid").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(blockedUid, unblockedUid)
+  }
 }
+
 
 
 

@@ -34,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Backpack
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -92,6 +93,7 @@ import coil.compose.AsyncImage
 import com.example.BuildConfig
 import com.example.data.model.AdminCoinGrantSummary
 import com.example.data.model.AdminLevelUpdateSummary
+import com.example.data.model.BlockedUserRecord
 import com.example.data.model.CpLevelTierConfig
 import com.example.data.model.CpRelationship
 import com.example.data.model.GiftCatalogItem
@@ -105,6 +107,7 @@ import com.example.data.repository.AppUpdateInfo
 import com.example.data.repository.LocalCacheStats
 import com.example.ui.components.AdminUserAuditDialog
 import com.example.ui.components.AppUpdateCenterDialog
+import com.example.ui.components.BlockedUsersListDialog
 import com.example.ui.components.CpLevelCardsShowcaseDialog
 import com.example.ui.components.CpPartnerDialog
 import com.example.ui.components.FamilyCrestEmblem
@@ -228,6 +231,8 @@ fun ProfileScreen(
   onResetAllTestData: () -> Unit = {},
   onDeleteSingleUser: (targetUid: String, targetName: String) -> Unit = { _, _ -> },
   currentUserEmail: String = "",
+  blockedUsers: List<BlockedUserRecord> = emptyList(),
+  onUnblockUser: (uid: String, displayName: String) -> Unit = { _, _ -> },
 ) {
   var showEditDialog by remember { mutableStateOf(false) }
   var showWalletDialog by remember { mutableStateOf(false) }
@@ -239,6 +244,7 @@ fun ProfileScreen(
   var showCpLevelCardsDialog by remember { mutableStateOf(false) }
   var showLoveHouseDialog by remember { mutableStateOf(false) }
   var showLanguageDialog by remember { mutableStateOf(false) }
+  var showBlockedUsersDialog by remember { mutableStateOf(false) }
   var showUpdateCenterDialog by remember { mutableStateOf(false) }
   var showAdminAuditDialog by remember { mutableStateOf(false) }
   var selectedLanguage by remember { mutableStateOf("हिंदी (डिफ़ॉल्ट)") }
@@ -904,6 +910,16 @@ fun ProfileScreen(
           onClick = { showUpdateCenterDialog = true },
           modifier = Modifier.testTag("profile_app_update_row"),
         )
+        MenuHairlineDivider()
+        ProfileMenuRow(
+          title = "ब्लॉक किए गए यूज़र",
+          icon = Icons.Filled.Block,
+          iconTint = SwarCoral,
+          iconBgColor = Color(0xFFFFEBEE),
+          trailingText = "${blockedUsers.size}",
+          onClick = { showBlockedUsersDialog = true },
+          modifier = Modifier.testTag("profile_blocked_users_row"),
+        )
         if (isAdminUser) {
           MenuHairlineDivider()
           ProfileMenuRow(
@@ -1051,6 +1067,14 @@ fun ProfileScreen(
         showLanguageDialog = false
       },
       onDismiss = { showLanguageDialog = false },
+    )
+  }
+
+  if (showBlockedUsersDialog) {
+    BlockedUsersListDialog(
+      blockedUsers = blockedUsers,
+      onUnblock = onUnblockUser,
+      onDismiss = { showBlockedUsersDialog = false },
     )
   }
 

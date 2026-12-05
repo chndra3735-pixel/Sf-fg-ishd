@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -30,16 +31,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -56,11 +61,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.data.model.BlockedUserRecord
 import com.example.data.model.Conversation
 import com.example.data.model.DirectMessage
+import com.example.ui.components.BlockedUsersListDialog
 import com.example.ui.components.UserAvatar
+import com.example.ui.theme.SwarCoral
 import com.example.ui.theme.SwarCyan
 import com.example.ui.theme.SwarDeepNight
+import com.example.ui.theme.SwarMint
 import com.example.ui.viewmodel.UiState
 
 @Composable
@@ -74,16 +83,26 @@ fun MessagesScreen(
   onSendDirectMessage: (Conversation, String) -> Unit,
   isUploadingMedia: Boolean = false,
   onSendDirectImage: (Conversation, Uri) -> Unit = { _, _ -> },
+  blockedUserIds: Set<String> = emptySet(),
+  blockedByUserIds: Set<String> = emptySet(),
+  blockedUsers: List<BlockedUserRecord> = emptyList(),
+  onUnblockUser: (uid: String, displayName: String) -> Unit = { _, _ -> },
 ) {
   val conversations = (conversationsState as? UiState.Success)?.data.orEmpty()
   val activeConversation = conversations.firstOrNull { it.id == activeConversationId }
+  var showBlockedUsersDialog by remember { mutableStateOf(false) }
 
   if (activeConversation != null) {
+    val otherUid = activeConversation.participantUids.firstOrNull { it != currentUserId }.orEmpty()
+    val otherName = activeConversation.participantNames[otherUid].orEmpty().ifBlank { "Swar Friend" }
     DirectChatThreadView(
       conversation = activeConversation,
       messages = directMessages,
       currentUserId = currentUserId,
       isUploadingMedia = isUploadingMedia,
+      isBlockedByMe = otherUid in blockedUserIds,
+      isBlockedByOther = otherUid in blockedByUserIds,
+      onUnblock = { onUnblockUser(otherUid, otherName) },
       onBack = onCloseConversation,
       onSend = { text -> onSendDirectMessage(activeConversation, text) },
       onSendImage = { uri -> onSendDirectImage(activeConversation, uri) },
@@ -96,17 +115,46 @@ fun MessagesScreen(
       .fillMaxSize()
       .background(MaterialTheme.colorScheme.background),
   ) {
-    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-      Text(
-        text = "रीयल-टाइम संदेश",
-        style = MaterialTheme.typography.titleLarge,
-        fontWeight = FontWeight.Bold,
-      )
-      Text(
-        text = "वॉइस रूम दोस्तों के साथ सीधे टेक्स्ट चैट करें",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 16.dp, vertical = 12.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = "रीयल-टाइम संदेश",
+          style = MaterialTheme.typography.titleLarge,
+          fontWeight = FontWeight.Bold,
+        )
+        Text(
+          text = "वॉइस रूम दोस्तों के साथ सीधे टेक्स्ट चैट करें",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+      Spacer(modifier = Modifier.width(8.dp))
+      OutlinedButton(
+        onClick = { showBlockedUsersDialog = true },
+        border = BorderStroke(1.dp, SwarCoral.copy(alpha = 0.55f)),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = SwarCoral),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+        modifier = Modifier
+          .minimumInteractiveComponentSize()
+          .testTag("messages_blocked_users_button"),
+      ) {
+        Icon(
+          imageVector = Icons.Filled.Block,
+          contentDescription = "ब्लॉक लिस्ट",
+          modifier = Modifier.size(16.dp),
+        )
+        Spacer(modifier = Modifier.width(4.dp))
+        Text(
+          text = "ब्लॉक (${blockedUsers.size})",
+          style = MaterialTheme.typography.labelMedium,
+          fontWeight = FontWeight.Bold,
+        )
+      }
     }
 
     when (conversationsState) {
@@ -179,11 +227,30 @@ fun MessagesScreen(
                   )
                   Spacer(modifier = Modifier.width(12.dp))
                   Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                      text = otherName,
-                      style = MaterialTheme.typography.titleSmall,
-                      fontWeight = FontWeight.Bold,
-                    )
+                    Row(
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                      Text(
+                        text = otherName,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                      )
+                      if (otherUid in blockedUserIds || otherUid in blockedByUserIds) {
+                        Surface(
+                          color = SwarCoral.copy(alpha = 0.14f),
+                          shape = RoundedCornerShape(8.dp),
+                        ) {
+                          Text(
+                            text = if (otherUid in blockedUserIds) "ब्लॉक किया" else "ब्लॉक्ड",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SwarCoral,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                          )
+                        }
+                      }
+                    }
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                       text = convo.lastMessage,
@@ -201,6 +268,14 @@ fun MessagesScreen(
       }
     }
   }
+
+  if (showBlockedUsersDialog) {
+    BlockedUsersListDialog(
+      blockedUsers = blockedUsers,
+      onUnblock = onUnblockUser,
+      onDismiss = { showBlockedUsersDialog = false },
+    )
+  }
 }
 
 @Composable
@@ -209,6 +284,9 @@ private fun DirectChatThreadView(
   messages: List<DirectMessage>,
   currentUserId: String,
   isUploadingMedia: Boolean,
+  isBlockedByMe: Boolean,
+  isBlockedByOther: Boolean,
+  onUnblock: () -> Unit,
   onBack: () -> Unit,
   onSend: (String) -> Unit,
   onSendImage: (Uri) -> Unit,
@@ -310,59 +388,106 @@ private fun DirectChatThreadView(
       }
     }
 
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .background(MaterialTheme.colorScheme.surface)
-        .padding(horizontal = 10.dp, vertical = 8.dp),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      IconButton(
-        onClick = {
-          photoPicker.launch(
-            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-          )
-        },
-        enabled = !isUploadingMedia,
+    if (isBlockedByMe || isBlockedByOther) {
+      Surface(
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 2.dp,
         modifier = Modifier
-          .size(48.dp)
-          .testTag("dm_pick_image_button"),
+          .fillMaxWidth()
+          .testTag("dm_blocked_banner"),
       ) {
-        if (isUploadingMedia) {
-          CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = SwarCyan)
-        } else {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
           Icon(
-            imageVector = Icons.Filled.PhotoLibrary,
-            contentDescription = "DP / फ़ोटो भेजें",
-            tint = Color(0xFF006CB5),
+            imageVector = Icons.Filled.Block,
+            contentDescription = "ब्लॉक स्थिति",
+            tint = SwarCoral,
+            modifier = Modifier.size(22.dp),
           )
+          Text(
+            text = if (isBlockedByMe) {
+              "आपने इस यूज़र को ब्लॉक किया है। मैसेज भेजने के लिए अनब्लॉक करें।"
+            } else {
+              "इस यूज़र ने आपको ब्लॉक किया है। आप यहाँ मैसेज या फ़ोटो नहीं भेज सकते।"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = SwarCoral,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.weight(1f),
+          )
+          if (isBlockedByMe) {
+            OutlinedButton(
+              onClick = onUnblock,
+              border = BorderStroke(1.dp, SwarMint.copy(alpha = 0.8f)),
+              modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .testTag("dm_unblock_button"),
+            ) {
+              Text("अनब्लॉक करें", color = Color(0xFF0A8754), fontWeight = FontWeight.Bold)
+            }
+          }
         }
       }
-      OutlinedTextField(
-        value = inputText,
-        onValueChange = { inputText = it.take(1000) },
-        placeholder = { Text("संदेश लिखें...") },
-        singleLine = true,
-        shape = RoundedCornerShape(24.dp),
+    } else {
+      Row(
         modifier = Modifier
-          .weight(1f)
-          .testTag("dm_input"),
-      )
-      Spacer(modifier = Modifier.width(8.dp))
-      IconButton(
-        onClick = {
-          if (inputText.isNotBlank()) {
-            onSend(inputText)
-            inputText = ""
-          }
-        },
-        modifier = Modifier
-          .size(48.dp)
-          .clip(CircleShape)
-          .background(SwarCyan)
-          .testTag("dm_send_button"),
+          .fillMaxWidth()
+          .background(MaterialTheme.colorScheme.surface)
+          .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
       ) {
-        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "भेजें", tint = SwarDeepNight)
+        IconButton(
+          onClick = {
+            photoPicker.launch(
+              PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+            )
+          },
+          enabled = !isUploadingMedia,
+          modifier = Modifier
+            .size(48.dp)
+            .testTag("dm_pick_image_button"),
+        ) {
+          if (isUploadingMedia) {
+            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = SwarCyan)
+          } else {
+            Icon(
+              imageVector = Icons.Filled.PhotoLibrary,
+              contentDescription = "DP / फ़ोटो भेजें",
+              tint = Color(0xFF006CB5),
+            )
+          }
+        }
+        OutlinedTextField(
+          value = inputText,
+          onValueChange = { inputText = it.take(1000) },
+          placeholder = { Text("संदेश लिखें...") },
+          singleLine = true,
+          shape = RoundedCornerShape(24.dp),
+          modifier = Modifier
+            .weight(1f)
+            .testTag("dm_input"),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        IconButton(
+          onClick = {
+            if (inputText.isNotBlank()) {
+              onSend(inputText)
+              inputText = ""
+            }
+          },
+          modifier = Modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .background(SwarCyan)
+            .testTag("dm_send_button"),
+        ) {
+          Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "भेजें", tint = SwarDeepNight)
+        }
       }
     }
   }

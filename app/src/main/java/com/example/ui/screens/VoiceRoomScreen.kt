@@ -130,6 +130,7 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.audio.DeviceMusicTrack
 import com.example.audio.RoomMusicState
+import com.example.data.model.BlockedUserRecord
 import com.example.data.model.CpLevelTierConfig
 import com.example.data.model.CpRelationship
 import com.example.data.model.EmojiCatalogItem
@@ -148,6 +149,7 @@ import com.example.data.model.UserProfile
 import com.example.data.model.VoiceRoom
 import com.example.ui.components.AdjacentCpFloatingCrest
 import com.example.ui.components.AdjacentCpSeatBridgeCanvas
+import com.example.ui.components.BlockedUsersListDialog
 import com.example.ui.components.CpLevelCardsShowcaseDialog
 import com.example.ui.components.CrossRoomGiftMarqueeStrip
 import com.example.ui.components.EmojiPanelSheet
@@ -380,6 +382,8 @@ fun VoiceRoomScreen(
     frameUri: Uri?,
     onDone: () -> Unit,
   ) -> Unit = { _, _, _, onDone -> onDone() },
+  onRemoveKickLog: (RoomKickLog) -> Unit = {},
+  blockedUsersList: List<BlockedUserRecord> = emptyList(),
 ) {
   val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
   val coroutineScope = rememberCoroutineScope()
@@ -416,6 +420,7 @@ fun VoiceRoomScreen(
   var showEmojiPanel by remember { mutableStateOf(false) }
   var showGiftPanel by remember { mutableStateOf(false) }
   var showSettingsDialog by remember { mutableStateOf(false) }
+  var showBlockedUsersDialog by remember { mutableStateOf(false) }
   var showRocketDetailsDialog by remember { mutableStateOf(false) }
   var selectedSeatForSheet by remember { mutableStateOf<RoomSeat?>(null) }
   var selectedProfileTarget by remember { mutableStateOf<RoomProfileTarget?>(null) }
@@ -593,9 +598,17 @@ fun VoiceRoomScreen(
             seat = seatedMembers.firstOrNull { it.occupantUid == uid },
           )
         },
+        isModerator = isModerator,
+        blockedUsersCount = blockedUsersList.size,
+        onOpenBlockedUsers = {
+          coroutineScope.launch { drawerState.close() }
+          showBlockedUsersDialog = true
+        },
         onOpenSettings = {
           coroutineScope.launch { drawerState.close() }
-          showSettingsDialog = true
+          if (isModerator) {
+            showSettingsDialog = true
+          }
         },
         onLeaveRoom = {
           coroutineScope.launch { drawerState.close() }
@@ -775,7 +788,13 @@ fun VoiceRoomScreen(
 
         if (roomMusicState.isPrepared) {
           Surface(
-            onClick = { showSettingsDialog = true },
+            onClick = {
+              if (isModerator) {
+                showSettingsDialog = true
+              } else {
+                onShowToast("रूम संगीत: ${roomMusicState.trackTitle.ifBlank { "चल रहा है" }}")
+              }
+            },
             color = Color(0x5500E5B4),
             shape = RoundedCornerShape(10.dp),
             modifier = Modifier
@@ -811,11 +830,13 @@ fun VoiceRoomScreen(
           Spacer(modifier = Modifier.width(6.dp))
         }
 
-        IconButton(
-          onClick = { showSettingsDialog = true },
-          modifier = Modifier.testTag("room_settings_button"),
-        ) {
-          Icon(Icons.Filled.Settings, contentDescription = "रूम सेटिंग्स", tint = Color.White)
+        if (isModerator) {
+          IconButton(
+            onClick = { showSettingsDialog = true },
+            modifier = Modifier.testTag("room_settings_button"),
+          ) {
+            Icon(Icons.Filled.Settings, contentDescription = "रूम सेटिंग्स", tint = Color.White)
+          }
         }
         IconButton(onClick = { onShowToast("रूम ID कॉपी हो गई: ${room.roomCode}") }) {
           Icon(Icons.Filled.Share, contentDescription = "रूम साझा करें", tint = Color.White)
@@ -2097,11 +2118,12 @@ fun VoiceRoomScreen(
     }
   }
 
-  // Room Control Studio Sheet (DP/Name, Themes, Managers, Kick Audit, Memory Music, PIN Lock, Seat Count, Audio)
-  if (showSettingsDialog) {
+  // Room Control Studio Sheet (Owner: Full Studio; Manager: Memory Card Music + Kick Audit + Audio)
+  if (showSettingsDialog && isModerator) {
     RoomSettingsSheet(
       room = room,
       isHost = isHost,
+      isManager = isManager,
       isUploadingMedia = isUploadingMedia,
       isMonitorLoopbackOn = isMonitorLoopbackOn,
       isAgoraConnected = isAgoraConnected,
@@ -2118,6 +2140,7 @@ fun VoiceRoomScreen(
       onUpdateTheme = onUpdateRoomTheme,
       onAddManagerById = onAddRoomManagerById,
       onRemoveManager = onRemoveRoomManager,
+      onRemoveKickLog = onRemoveKickLog,
       onUpdateRoomPinLock = onUpdateRoomPinLock,
       onResizeRoomSeats = onResizeRoomSeats,
       onPickMusicUri = onPickRoomMusic,
@@ -2130,6 +2153,14 @@ fun VoiceRoomScreen(
       onPlayNextMusic = onPlayNextMusic,
       onPlayPreviousMusic = onPlayPreviousMusic,
       onDismiss = { showSettingsDialog = false },
+    )
+  }
+
+  if (showBlockedUsersDialog) {
+    BlockedUsersListDialog(
+      blockedUsers = blockedUsersList,
+      onUnblock = onUnblockUser,
+      onDismiss = { showBlockedUsersDialog = false },
     )
   }
 
@@ -2303,6 +2334,9 @@ private fun RoomParticipantsDrawerSheet(
   onOwnProfileClick: () -> Unit,
   onSeatMemberClick: (RoomSeat) -> Unit,
   onListenerMemberClick: (uid: String, name: String, avatar: String) -> Unit,
+  isModerator: Boolean = false,
+  blockedUsersCount: Int = 0,
+  onOpenBlockedUsers: () -> Unit = {},
   onOpenSettings: () -> Unit,
   onLeaveRoom: () -> Unit,
   onClose: () -> Unit,
@@ -2581,15 +2615,33 @@ private fun RoomParticipantsDrawerSheet(
       Spacer(modifier = Modifier.weight(1f))
       HorizontalDivider(color = Color(0x28FFFFFF))
 
+      if (blockedUsersCount > 0) {
+        OutlinedButton(
+          onClick = onOpenBlockedUsers,
+          modifier = Modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .testTag("drawer_blocked_users_button"),
+        ) {
+          Icon(Icons.Filled.Block, contentDescription = null, tint = SwarCoral, modifier = Modifier.size(18.dp))
+          Spacer(modifier = Modifier.width(6.dp))
+          Text("ब्लॉक लिस्ट ($blockedUsersCount) • अनब्लॉक करें", color = Color.White)
+        }
+      }
+
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        OutlinedButton(
-          onClick = onOpenSettings,
-          modifier = Modifier.weight(1f),
-        ) {
-          Text("सेटिंग्स", color = Color.White)
+        if (isModerator) {
+          OutlinedButton(
+            onClick = onOpenSettings,
+            modifier = Modifier
+              .weight(1f)
+              .testTag("drawer_settings_button"),
+          ) {
+            Text("सेटिंग्स", color = Color.White)
+          }
         }
         Button(
           onClick = onLeaveRoom,

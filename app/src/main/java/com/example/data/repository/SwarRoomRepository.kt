@@ -5,6 +5,7 @@ import com.example.R
 import com.example.data.model.AdminCoinGrantSummary
 import com.example.data.model.AdminLevelUpdateSummary
 import com.example.data.model.AdminTestResetSummary
+import com.example.data.model.BlockedUserRecord
 import com.example.data.model.Conversation
 import com.example.data.model.CpLevelTierConfig
 import com.example.data.model.CpRelationship
@@ -1145,6 +1146,175 @@ class SwarRoomRepository(
     } catch (e: Exception) {
       handleFirestoreError(e, OperationType.CREATE, docRef.path)
       throw e
+    }
+  }
+
+  suspend fun isUserKickedFromRoom(
+    roomId: String,
+    targetUid: String = "",
+  ): Boolean {
+    val uid = targetUid.trim().ifBlank { requireUserId() }
+    if (roomId.isBlank() || uid.isBlank()) return false
+    val colRef = db.collection("rooms").document(roomId).collection("kick_logs")
+    return try {
+      val snap = colRef
+        .whereEqualTo("targetUid", uid)
+        .limit(1)
+        .get()
+        .await()
+      !snap.isEmpty
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.LIST, colRef.path)
+      false
+    }
+  }
+
+  suspend fun removeUserFromRoomKickList(
+    roomId: String,
+    logId: String,
+    targetUid: String,
+  ): Result<Int> = runCatching {
+    requireUserId()
+    val kickCol = db.collection("rooms").document(roomId).collection("kick_logs")
+    val refsToDelete = LinkedHashMap<String, DocumentReference>()
+    if (logId.isNotBlank()) {
+      val specificRef = kickCol.document(logId)
+      val snap = try {
+        specificRef.get().await()
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        null
+      }
+      if (snap?.exists() == true) {
+        refsToDelete[specificRef.id] = specificRef
+      }
+    }
+    if (targetUid.isNotBlank()) {
+      val matching = try {
+        kickCol.whereEqualTo("targetUid", targetUid).get().await()
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.LIST, kickCol.path)
+        throw e
+      }
+      matching.documents.forEach { doc ->
+        refsToDelete[doc.id] = doc.reference
+      }
+    }
+    if (refsToDelete.isEmpty()) return@runCatching 0
+    deleteRefsInBatches(refsToDelete.values.toList(), kickCol.path)
+  }
+
+  // --- Cloud Cross-Room & Direct Inbox User Blocks ---
+
+  fun observeMyBlockedUsers(): Flow<List<BlockedUserRecord>> = flow {
+    val uid = requireUserId()
+    val query = db.collection("user_blocks").whereEqualTo("blockerUid", uid)
+    emitAll(
+      query.snapshots()
+        .map { snapshot ->
+          snapshot.toObjects(BlockedUserRecord::class.java, ServerTimestampBehavior.ESTIMATE)
+            .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+        }
+        .catch { error -> handleFlowError(error, OperationType.LIST, "user_blocks", uid); throw error }
+    )
+  }
+
+  fun observeUsersBlockingMe(): Flow<Set<String>> = flow {
+    val uid = requireUserId()
+    val query = db.collection("user_blocks").whereEqualTo("blockedUid", uid)
+    emitAll(
+      query.snapshots()
+        .map { snapshot ->
+          snapshot.toObjects(BlockedUserRecord::class.java, ServerTimestampBehavior.ESTIMATE)
+            .mapNotNull { it.blockerUid.trim().takeIf(String::isNotBlank) }
+            .toSet()
+        }
+        .catch { error -> handleFlowError(error, OperationType.LIST, "user_blocks", uid); throw error }
+    )
+  }
+
+  suspend fun blockUser(
+    blockedUid: String,
+    blockedName: String,
+    blockedAvatarUrl: String,
+    blockedNumericId: String = "",
+  ): Result<Unit> = runCatching {
+    val uid = requireUserId()
+    val cleanTarget = blockedUid.trim().take(128)
+    require(cleanTarget.isNotBlank() && cleanTarget != uid) { "Invalid block target" }
+    val blockId = "${uid}_${cleanTarget}"
+    val docRef = db.collection("user_blocks").document(blockId)
+    val safeName = blockedName.trim().take(40).ifBlank { "यूज़र" }
+    val safeAvatar = blockedAvatarUrl.trim().take(600)
+    val safeNumeric = blockedNumericId.trim().ifBlank {
+      SwarUserIdentity.numericIdForUid(cleanTarget)
+    }.take(20)
+    try {
+      val existing = docRef.get().await()
+      if (existing.exists()) {
+        docRef.update(
+          mapOf(
+            "blockedName" to safeName,
+            "blockedAvatarUrl" to safeAvatar,
+            "blockedNumericId" to safeNumeric,
+          )
+        ).await()
+      } else {
+        docRef.set(
+          mapOf(
+            "blockerUid" to uid,
+            "blockedUid" to cleanTarget,
+            "blockedName" to safeName,
+            "blockedAvatarUrl" to safeAvatar,
+            "blockedNumericId" to safeNumeric,
+            "createdAt" to FieldValue.serverTimestamp(),
+          )
+        ).await()
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, docRef.path)
+      throw e
+    }
+  }
+
+  suspend fun unblockUser(blockedUid: String): Result<Unit> = runCatching {
+    val uid = requireUserId()
+    val cleanTarget = blockedUid.trim().take(128)
+    if (cleanTarget.isBlank() || cleanTarget == uid) return@runCatching
+    val docRef = db.collection("user_blocks").document("${uid}_${cleanTarget}")
+    try {
+      val snap = docRef.get().await()
+      if (snap.exists()) {
+        docRef.delete().await()
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.DELETE, docRef.path)
+      throw e
+    }
+  }
+
+  suspend fun isBlockedBetween(uidA: String, uidB: String): Boolean {
+    val cleanA = uidA.trim().take(128)
+    val cleanB = uidB.trim().take(128)
+    if (cleanA.isBlank() || cleanB.isBlank() || cleanA == cleanB) return false
+    return try {
+      val forward = db.collection("user_blocks").document("${cleanA}_${cleanB}").get().await()
+      if (forward.exists()) return true
+      val reverse = db.collection("user_blocks").document("${cleanB}_${cleanA}").get().await()
+      reverse.exists()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      false
     }
   }
 

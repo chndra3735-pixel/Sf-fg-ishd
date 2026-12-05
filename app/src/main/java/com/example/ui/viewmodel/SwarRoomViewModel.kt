@@ -22,6 +22,7 @@ import com.example.audio.VoiceAudioEngine
 import com.example.data.model.AdminCoinGrantSummary
 import com.example.data.model.AdminLevelUpdateSummary
 import com.example.data.model.AdminTestResetSummary
+import com.example.data.model.BlockedUserRecord
 import com.example.data.model.Conversation
 import com.example.data.model.CpLevelTierConfig
 import com.example.data.model.CpRelationship
@@ -248,22 +249,65 @@ class SwarRoomViewModel(
     appContext?.applicationContext?.getSharedPreferences("swarroom_blocks_$currentUserId", Context.MODE_PRIVATE)
   }
 
-  private val _blockedUserIds = MutableStateFlow(
+  private val _localBlockedUserIds = MutableStateFlow(
     appContext?.applicationContext
       ?.getSharedPreferences("swarroom_blocks_$currentUserId", Context.MODE_PRIVATE)
       ?.getStringSet(KEY_BLOCKED_UIDS, emptySet())
       ?.toSet()
       ?: emptySet()
   )
-  val blockedUserIds: StateFlow<Set<String>> = _blockedUserIds.asStateFlow()
+
+  private val firestoreBlockedUsers: StateFlow<List<BlockedUserRecord>> =
+    repository.observeMyBlockedUsers()
+      .catch { emit(emptyList()) }
+      .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+  val blockedUserIds: StateFlow<Set<String>> =
+    combine(_localBlockedUserIds, firestoreBlockedUsers) { local, remote ->
+      local + remote.mapNotNull { it.blockedUid.takeIf(String::isNotBlank) }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, _localBlockedUserIds.value)
+
+  val blockedByUserIds: StateFlow<Set<String>> =
+    repository.observeUsersBlockingMe()
+      .catch { emit(emptySet()) }
+      .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
 
   private val _memberProfiles = MutableStateFlow<Map<String, UserProfile>>(emptyMap())
   val memberProfiles: StateFlow<Map<String, UserProfile>> = _memberProfiles.asStateFlow()
 
+  val blockedUsers: StateFlow<List<BlockedUserRecord>> =
+    combine(firestoreBlockedUsers, _localBlockedUserIds, _memberProfiles) { remote, localIds, profiles ->
+      val byUid = LinkedHashMap<String, BlockedUserRecord>()
+      remote.forEach { rec ->
+        if (rec.blockedUid.isNotBlank()) {
+          val prof = profiles[rec.blockedUid]
+          byUid[rec.blockedUid] = rec.copy(
+            blockedName = rec.blockedName.ifBlank { prof?.displayName.orEmpty().ifBlank { "यूज़र" } },
+            blockedAvatarUrl = rec.blockedAvatarUrl.ifBlank { prof?.avatarUrl.orEmpty() },
+            blockedNumericId = rec.blockedNumericId.ifBlank { SwarUserIdentity.numericIdForUid(rec.blockedUid) },
+          )
+        }
+      }
+      localIds.forEach { uid ->
+        if (uid.isNotBlank() && uid !in byUid) {
+          val prof = profiles[uid]
+          byUid[uid] = BlockedUserRecord(
+            id = "${currentUserId}_$uid",
+            blockerUid = currentUserId,
+            blockedUid = uid,
+            blockedName = prof?.displayName.orEmpty().ifBlank { "यूज़र" },
+            blockedAvatarUrl = prof?.avatarUrl.orEmpty(),
+            blockedNumericId = SwarUserIdentity.numericIdForUid(uid),
+          )
+        }
+      }
+      byUid.values.toList()
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
   val conversations: StateFlow<UiState<List<Conversation>>> =
     combine(
       repository.observeConversations(),
-      _blockedUserIds,
+      blockedUserIds,
     ) { list, blocked ->
       list.filter { convo ->
         val otherUids = convo.participantUids.filter { it != currentUserId }
@@ -441,7 +485,7 @@ class SwarRoomViewModel(
     combine(
       rawRoomPresenceSnapshot,
       _presenceClockMs,
-      _blockedUserIds,
+      blockedUserIds,
       _activeRoomId,
       _presenceReadyForVisitToken,
     ) { presSnap, clockNow, blocked, activeId, readyToken ->
@@ -491,7 +535,7 @@ class SwarRoomViewModel(
         if (roomId == null) flowOf(RoomMessagesSnapshot())
         else repository.observeRoomMessagesSnapshot(roomId).catch { emit(RoomMessagesSnapshot(roomId = roomId)) }
       },
-      _blockedUserIds,
+      blockedUserIds,
       activeRoomPresence,
       activeRoomSeats,
       roomSessionClockState,
@@ -943,7 +987,38 @@ class SwarRoomViewModel(
         }
       }
     }
-    // Prefetch manager profiles and auto-eject kicked user if a live kick log targets currentUserId
+    // Keep local block cache synced with Firestore blocked list & auto-eject if active room owner blocks/is blocked
+    viewModelScope.launch {
+      firestoreBlockedUsers.collect { records ->
+        val remoteUids = records.mapNotNull { it.blockedUid.takeIf(String::isNotBlank) }.toSet()
+        if (remoteUids.isNotEmpty()) {
+          val merged = _localBlockedUserIds.value + remoteUids
+          if (merged != _localBlockedUserIds.value) {
+            _localBlockedUserIds.value = merged
+            blockPrefs?.edit()?.putStringSet(KEY_BLOCKED_UIDS, merged)?.apply()
+          }
+        }
+      }
+    }
+    viewModelScope.launch {
+      combine(activeRoom, blockedByUserIds, blockedUserIds) { room, blockedBy, blocked ->
+        Triple(room, blockedBy, blocked)
+      }.collect { (room, blockedBy, blocked) ->
+        if (room != null && room.id == _activeRoomId.value && room.ownerId != currentUserId) {
+          when {
+            room.ownerId in blockedBy -> {
+              leaveActiveRoom()
+              _events.tryEmit("रूम मालिक ने आपको ब्लॉक कर दिया है — आप इस रूम से बाहर कर दिए गए हैं।")
+            }
+            room.ownerId in blocked -> {
+              leaveActiveRoom()
+              _events.tryEmit("आपने इस रूम के मालिक को ब्लॉक किया हुआ है — रूम से बाहर कर दिया गया।")
+            }
+          }
+        }
+      }
+    }
+    // Prefetch manager profiles and auto-eject kicked user whenever an active kick log targets currentUserId
     viewModelScope.launch {
       activeRoom.collect { room ->
         room?.managerUids.orEmpty()
@@ -956,19 +1031,18 @@ class SwarRoomViewModel(
         val room = activeRoom.value ?: return@collect
         val activeId = _activeRoomId.value ?: return@collect
         if (room.id != activeId || room.ownerId == currentUserId) return@collect
-        val joinedAt = _roomJoinedAtMs.value
         val kickLog = logs.firstOrNull { log ->
           log.id.isNotBlank() &&
             log.roomId == activeId &&
             log.targetUid == currentUserId &&
-            log.actorUid != currentUserId &&
-            seenKickLogIds.add(log.id) &&
-            (joinedAt <= 0L || log.kickedAtMs >= joinedAt - 2_000L)
+            log.actorUid != currentUserId
         }
         if (kickLog != null) {
-          val actorLabel = kickLog.actorName.ifBlank { "मैनेजर" }
+          seenKickLogIds.add(kickLog.id)
+          val rolePrefix = if (kickLog.actorRole == "owner") "ओनर (मालिक)" else "मैनेजर"
+          val actorLabel = kickLog.actorName.ifBlank { rolePrefix }
           leaveActiveRoom()
-          _events.tryEmit("आपको $actorLabel द्वारा रूम से किक आउट किया गया है।")
+          _events.tryEmit("आपको $rolePrefix ($actorLabel) ने रूम से किक आउट किया है — मालिक द्वारा निकाले जाने तक आप प्रवेश नहीं कर सकते।")
         }
       }
     }
@@ -1292,6 +1366,16 @@ class SwarRoomViewModel(
     }
     val cachedRoom = (rooms.value as? UiState.Success)?.data?.firstOrNull { it.id == roomId }
       ?: activeRoom.value?.takeIf { it.id == roomId }
+    if (cachedRoom != null && cachedRoom.ownerId != currentUserId) {
+      if (cachedRoom.ownerId in blockedByUserIds.value) {
+        _events.tryEmit("इस रूम के मालिक ने आपको ब्लॉक कर दिया है — आप उनके किसी भी रूम में प्रवेश नहीं कर सकते।")
+        return
+      }
+      if (cachedRoom.ownerId in blockedUserIds.value) {
+        _events.tryEmit("आपने इस रूम के मालिक को ब्लॉक किया हुआ है — रूम में जाने के लिए पहले अनब्लॉक करें।")
+        return
+      }
+    }
     if (cachedRoom != null &&
       cachedRoom.isPinLocked &&
       cachedRoom.roomPin.isNotBlank() &&
@@ -1337,7 +1421,7 @@ class SwarRoomViewModel(
       context = appContext,
       userId = currentUserId,
       roomId = roomId,
-      listenerCounted = incrementListenerCount,
+      listenerCounted = false,
     )
     appContext?.let { ctx ->
       runCatching { ctx.startService(Intent(ctx, SeatCleanupService::class.java)) }
@@ -1361,11 +1445,39 @@ class SwarRoomViewModel(
         room.ownerId != currentUserId &&
         enteredPin != room.roomPin
       ) {
-        leaveActiveRoom()
+        leaveActiveRoom(skipListenerDecrement = true)
         _events.tryEmit("गलत पिन कोड! यह रूम लॉक है।")
         return@launch
       }
+      if (room != null && room.ownerId != currentUserId) {
+        val isBlockedOwner = room.ownerId in blockedByUserIds.value ||
+          room.ownerId in blockedUserIds.value ||
+          repository.isBlockedBetween(currentUserId, room.ownerId)
+        if (isBlockedOwner) {
+          val msg = if (room.ownerId in blockedUserIds.value) {
+            "आपने इस रूम के मालिक को ब्लॉक किया हुआ है — रूम में जाने के लिए पहले अनब्लॉक करें।"
+          } else {
+            "इस रूम के मालिक ने आपको ब्लॉक कर दिया है — आप उनके किसी भी रूम में प्रवेश नहीं कर सकते।"
+          }
+          leaveActiveRoom(skipListenerDecrement = true)
+          _events.tryEmit(msg)
+          return@launch
+        }
+        val isKicked = repository.isUserKickedFromRoom(room.id, currentUserId)
+        if (isKicked) {
+          leaveActiveRoom(skipListenerDecrement = true)
+          _events.tryEmit("आपको इस रूम से किक आउट किया गया है — जब तक रूम मालिक आपको किक आउट से नहीं निकालते, आप प्रवेश नहीं कर सकते।")
+          return@launch
+        }
+      }
+      if (_activeRoomId.value != roomId || activeRoomVisitToken != visitToken) return@launch
       if (incrementListenerCount) {
+        SeatPresenceTracker.recordEnteredRoom(
+          context = appContext,
+          userId = currentUserId,
+          roomId = roomId,
+          listenerCounted = true,
+        )
         repository.adjustListenerCount(roomId, 1L)
       }
       val profile = currentProfileOrDefault()
@@ -1439,7 +1551,10 @@ class SwarRoomViewModel(
     }
   }
 
-  fun leaveActiveRoom(onComplete: (() -> Unit)? = null) {
+  fun leaveActiveRoom(
+    skipListenerDecrement: Boolean = false,
+    onComplete: (() -> Unit)? = null,
+  ) {
     val roomId = _activeRoomId.value
     // Immediately cancel any full-screen gift / rocket launch playing for this room
     _activeFullScreenGift.value = null
@@ -1466,7 +1581,7 @@ class SwarRoomViewModel(
         userId = currentUserId,
         roomId = roomId,
         seatIndex = seatHint,
-        listenerCounted = true,
+        listenerCounted = !skipListenerDecrement,
       ),
     )
     appContext?.let { ctx ->
@@ -1480,7 +1595,7 @@ class SwarRoomViewModel(
     viewModelScope.launch {
       try {
         flushActiveRoomVisitDuration()
-        if (vacateRoomPresence(roomId, seatHint)) {
+        if (vacateRoomPresence(roomId, seatHint, adjustListenerCount = !skipListenerDecrement)) {
           SeatPresenceTracker.clearPendingCleanup(appContext)
         }
       } finally {
@@ -1587,7 +1702,11 @@ class SwarRoomViewModel(
     runCatching { repository.updateRoomVisitDuration(logId, exitedMs, durSec) }
   }
 
-  private suspend fun vacateRoomPresence(roomId: String, seatHint: Int?): Boolean {
+  private suspend fun vacateRoomPresence(
+    roomId: String,
+    seatHint: Int?,
+    adjustListenerCount: Boolean = true,
+  ): Boolean {
     var ok = true
     runCatching { repository.vacateUserSeatsInRoom(roomId, seatHint).getOrThrow() }
       .onFailure { err ->
@@ -1600,11 +1719,13 @@ class SwarRoomViewModel(
         Log.w(TAG, "Remove presence error in $roomId", err)
       }
     runCatching { repository.deleteUserJoinMessagesInRoom(roomId, currentUserId) }
-    runCatching { repository.adjustListenerCount(roomId, -1L).getOrThrow() }
-      .onFailure { err ->
-        ok = false
-        Log.w(TAG, "Decrement listenerCount error in $roomId", err)
-      }
+    if (adjustListenerCount) {
+      runCatching { repository.adjustListenerCount(roomId, -1L).getOrThrow() }
+        .onFailure { err ->
+          ok = false
+          Log.w(TAG, "Decrement listenerCount error in $roomId", err)
+        }
+    }
     return ok
   }
 
@@ -1844,6 +1965,26 @@ class SwarRoomViewModel(
     }
   }
 
+  fun removeKickLog(log: RoomKickLog) {
+    val room = activeRoom.value ?: return
+    if (room.ownerId != currentUserId) {
+      _events.tryEmit("सिर्फ़ रूम के मुख्य मालिक (ओनर) ही किक आउट लिस्ट से हटा सकते हैं।")
+      return
+    }
+    viewModelScope.launch {
+      repository.removeUserFromRoomKickList(
+        roomId = room.id,
+        logId = log.id,
+        targetUid = log.targetUid,
+      ).onSuccess {
+        val name = log.targetName.ifBlank { "यूज़र" }
+        _events.tryEmit("$name को किक आउट से हटा दिया गया — अब वे रूम में वापस आ सकते हैं।")
+      }.onFailure { err ->
+        _events.tryEmit("किक आउट हटाने में त्रुटि: ${err.message}")
+      }
+    }
+  }
+
   fun sitOnFirstAvailableSeat(hasAudioPermission: Boolean, onNeedAudioPermission: () -> Unit) {
     val firstOpenSeat = activeRoomSeats.value.firstOrNull { it.occupantUid.isBlank() && !it.isLocked }
     if (firstOpenSeat == null) {
@@ -1861,30 +2002,46 @@ class SwarRoomViewModel(
     }
   }
 
-  fun blockUser(uid: String, displayName: String) {
+  fun blockUser(
+    uid: String,
+    displayName: String,
+    avatarUrl: String = "",
+  ) {
     if (uid.isBlank() || uid == currentUserId) return
-    val updated = _blockedUserIds.value + uid
-    _blockedUserIds.value = updated
+    val resolvedName = displayName.ifBlank { _memberProfiles.value[uid]?.displayName.orEmpty().ifBlank { "यूज़र" } }
+    val resolvedAvatar = avatarUrl.ifBlank { _memberProfiles.value[uid]?.avatarUrl.orEmpty() }
+    val updated = _localBlockedUserIds.value + uid
+    _localBlockedUserIds.value = updated
     blockPrefs?.edit()?.putStringSet(KEY_BLOCKED_UIDS, updated)?.apply()
     val room = activeRoom.value
-    if (room != null && room.ownerId == currentUserId) {
-      val seat = activeRoomSeats.value.firstOrNull { it.occupantUid == uid }
-      if (seat != null) {
-        viewModelScope.launch {
-          runCatching { repository.leaveSeat(room.id, seat.seatIndex.toInt()) }
+    val seatHint = activeRoomSeats.value.firstOrNull { it.occupantUid == uid }?.seatIndex?.toInt()
+    viewModelScope.launch {
+      repository.blockUser(
+        blockedUid = uid,
+        blockedName = resolvedName,
+        blockedAvatarUrl = resolvedAvatar,
+        blockedNumericId = SwarUserIdentity.numericIdForUid(uid),
+      )
+      if (room != null && room.ownerId == currentUserId) {
+        if (seatHint != null) {
+          runCatching { repository.leaveSeat(room.id, seatHint) }
         }
+        runCatching { repository.removeRoomPresence(room.id, uid) }
+        runCatching { repository.deleteUserJoinMessagesInRoom(room.id, uid) }
       }
     }
-    val safeName = displayName.ifBlank { "यूज़र" }
-    _events.tryEmit("$safeName को ब्लॉक किया गया।")
+    _events.tryEmit("$resolvedName को ब्लॉक किया गया — अब वे आपके रूम और इनबॉक्स चैट में नहीं आ पाएंगे।")
   }
 
   fun unblockUser(uid: String, displayName: String) {
     if (uid.isBlank()) return
-    val updated = _blockedUserIds.value - uid
-    _blockedUserIds.value = updated
+    val updated = _localBlockedUserIds.value - uid
+    _localBlockedUserIds.value = updated
     blockPrefs?.edit()?.putStringSet(KEY_BLOCKED_UIDS, updated)?.apply()
-    val safeName = displayName.ifBlank { "यूज़र" }
+    viewModelScope.launch {
+      repository.unblockUser(uid)
+    }
+    val safeName = displayName.ifBlank { _memberProfiles.value[uid]?.displayName.orEmpty().ifBlank { "यूज़र" } }
     _events.tryEmit("$safeName को अनब्लॉक किया गया।")
   }
 
@@ -2299,7 +2456,19 @@ class SwarRoomViewModel(
     onReady: (String) -> Unit,
   ) {
     if (otherUid.isBlank() || otherUid == currentUserId) return
+    if (otherUid in blockedUserIds.value) {
+      _events.tryEmit("आपने इस यूज़र को ब्लॉक किया हुआ है — चैट करने के लिए पहले अनब्लॉक करें।")
+      return
+    }
+    if (otherUid in blockedByUserIds.value) {
+      _events.tryEmit("इस यूज़र ने आपको ब्लॉक कर दिया है — आप उन्हें मैसेज नहीं कर सकते।")
+      return
+    }
     viewModelScope.launch {
+      if (repository.isBlockedBetween(currentUserId, otherUid)) {
+        _events.tryEmit("ब्लॉक होने के कारण इनबॉक्स चैट शुरू नहीं हो सकती।")
+        return@launch
+      }
       repository.startOrGetConversation(
         currentUser = currentProfileOrDefault(),
         otherUid = otherUid,
@@ -2318,9 +2487,22 @@ class SwarRoomViewModel(
     if (text.isBlank()) return
     val profile = currentProfileOrDefault()
     val targetUid = conversation.participantUids.firstOrNull { it != currentUserId }.orEmpty()
+    if (targetUid in blockedUserIds.value || targetUid in blockedByUserIds.value) {
+      val msg = if (targetUid in blockedUserIds.value) {
+        "आपने इस यूज़र को ब्लॉक किया हुआ है — मैसेज भेजने के लिए पहले अनब्लॉक करें।"
+      } else {
+        "इस यूज़र ने आपको ब्लॉक कर दिया है — आप मैसेज नहीं भेज सकते।"
+      }
+      _events.tryEmit(msg)
+      return
+    }
     val targetName = conversation.participantNames[targetUid].orEmpty().ifBlank { "Swar Friend" }
     val targetNumericId = if (targetUid.isNotBlank()) SwarUserIdentity.numericIdForUid(targetUid) else ""
     viewModelScope.launch {
+      if (repository.isBlockedBetween(currentUserId, targetUid)) {
+        _events.tryEmit("ब्लॉक होने के कारण मैसेज नहीं भेजा जा सकता।")
+        return@launch
+      }
       repository.sendDirectMessage(
         conversationId = conversation.id,
         participantUids = conversation.participantUids,
@@ -2350,9 +2532,17 @@ class SwarRoomViewModel(
   fun sendDirectImageMessage(conversation: Conversation, imageUri: Uri) {
     val profile = currentProfileOrDefault()
     val targetUid = conversation.participantUids.firstOrNull { it != currentUserId }.orEmpty()
+    if (targetUid in blockedUserIds.value || targetUid in blockedByUserIds.value) {
+      _events.tryEmit("ब्लॉक होने के कारण फ़ोटो / चैट नहीं भेजी जा सकती।")
+      return
+    }
     val targetName = conversation.participantNames[targetUid].orEmpty().ifBlank { "Swar Friend" }
     val targetNumericId = if (targetUid.isNotBlank()) SwarUserIdentity.numericIdForUid(targetUid) else ""
     viewModelScope.launch {
+      if (repository.isBlockedBetween(currentUserId, targetUid)) {
+        _events.tryEmit("ब्लॉक होने के कारण फ़ोटो नहीं भेजी जा सकती।")
+        return@launch
+      }
       _isUploadingMedia.value = true
       val upload = supabaseStorage.uploadMediaFromUri(
         uri = imageUri,

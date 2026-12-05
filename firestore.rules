@@ -28,6 +28,19 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidBlockId(id) {
+      return id is string && id.size() >= 3 && id.size() <= 260 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isBlockedPair(uidA, uidB) {
+      return uidA is string &&
+             uidB is string &&
+             uidA != uidB && (
+               exists(/databases/$(database)/documents/user_blocks/$(uidA + '_' + uidB)) ||
+               exists(/databases/$(database)/documents/user_blocks/$(uidB + '_' + uidA))
+             );
+    }
+
     function isValidEmailDocId(emailDocId) {
       return emailDocId is string &&
              emailDocId.size() >= 3 &&
@@ -461,9 +474,10 @@ service cloud.firestore {
                             existing().isLocked == false &&
                             existing().occupantUid == '' &&
                             incoming().occupantUid == request.auth.uid &&
+                            !isBlockedPair(request.auth.uid, existing().roomOwnerId) &&
                             incoming().diff(existing()).affectedKeys().hasOnly(['occupantUid', 'occupantName', 'occupantAvatarUrl', 'isMuted', 'isSpeaking', 'updatedAt'])) ||
                            (existing().occupantUid == request.auth.uid &&
-                            (incoming().occupantUid == request.auth.uid || incoming().occupantUid == '') &&
+                            (incoming().occupantUid == '' || (incoming().occupantUid == request.auth.uid && !isBlockedPair(request.auth.uid, existing().roomOwnerId))) &&
                             incoming().diff(existing()).affectedKeys().hasOnly(['occupantUid', 'occupantName', 'occupantAvatarUrl', 'isMuted', 'isSpeaking', 'updatedAt']))
                          );
 
@@ -490,7 +504,8 @@ service cloud.firestore {
                          incoming().keys().hasAll(['roomId', 'roomOwnerId', 'isRoomPublic', 'senderUid', 'senderName', 'senderAvatarUrl', 'text', 'messageType', 'badgeTag', 'createdAt']) &&
                          incoming().keys().hasOnly(['roomId', 'roomOwnerId', 'isRoomPublic', 'senderUid', 'senderName', 'senderAvatarUrl', 'text', 'messageType', 'badgeTag', 'createdAt', 'emojiId', 'emojiImageUrl', 'emojiSymbol']) &&
                          isValidRoomMessage(incoming()) &&
-                         exists(/databases/$(database)/documents/rooms/$(roomId));
+                         exists(/databases/$(database)/documents/rooms/$(roomId)) &&
+                         !isBlockedPair(request.auth.uid, roomDocData(roomId).ownerId);
 
         allow update: if false;
         allow delete: if isSignedIn() &&
@@ -518,7 +533,8 @@ service cloud.firestore {
                          incoming().keys().hasAll(['userId', 'roomId', 'roomOwnerId', 'isRoomPublic', 'displayName', 'avatarUrl', 'clubTag', 'joinedAt', 'lastSeenAt']) &&
                          incoming().keys().hasOnly(['userId', 'roomId', 'roomOwnerId', 'isRoomPublic', 'displayName', 'avatarUrl', 'clubTag', 'joinedAt', 'lastSeenAt']) &&
                          isValidRoomPresence(incoming()) &&
-                         exists(/databases/$(database)/documents/rooms/$(roomId));
+                         exists(/databases/$(database)/documents/rooms/$(roomId)) &&
+                         !isBlockedPair(request.auth.uid, roomDocData(roomId).ownerId);
 
         allow update: if isSignedIn() &&
                          isValidId(roomId) &&
@@ -563,7 +579,13 @@ service cloud.firestore {
                           (isRoomManager(roomId) && incoming().actorRole == 'manager'));
 
         allow update: if false;
-        allow delete: if isAdmin() && isValidId(roomId) && isValidId(logId);
+        allow delete: if isSignedIn() &&
+                         isValidId(roomId) &&
+                         isValidId(logId) &&
+                         (isAdmin() ||
+                          existing().roomOwnerId == request.auth.uid ||
+                          (exists(/databases/$(database)/documents/rooms/$(roomId)) &&
+                           roomDocData(roomId).ownerId == request.auth.uid));
       }
     }
 
@@ -579,7 +601,8 @@ service cloud.firestore {
                        request.auth.uid in incoming().participantUids &&
                        incoming().keys().hasAll(['participantUids', 'participantNames', 'participantAvatars', 'lastMessage', 'lastSenderUid', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['participantUids', 'participantNames', 'participantAvatars', 'lastMessage', 'lastSenderUid', 'createdAt', 'updatedAt']) &&
-                       isValidConversation(incoming());
+                       isValidConversation(incoming()) &&
+                       !isBlockedPair(incoming().participantUids[0], incoming().participantUids[1]);
 
       allow update: if isSignedIn() &&
                        isValidId(conversationId) &&
@@ -606,7 +629,11 @@ service cloud.firestore {
                          incoming().keys().hasAll(['conversationId', 'participantUids', 'senderUid', 'senderName', 'text', 'createdAt']) &&
                          incoming().keys().hasOnly(['conversationId', 'participantUids', 'senderUid', 'senderName', 'text', 'mediaUrl', 'mediaType', 'createdAt']) &&
                          isValidDirectMessage(incoming()) &&
-                         request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantUids;
+                         request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantUids &&
+                         !isBlockedPair(
+                           get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantUids[0],
+                           get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantUids[1]
+                         );
 
         allow update: if false;
         allow delete: if isAdmin() && isValidId(conversationId) && isValidId(messageId);
@@ -1122,6 +1149,44 @@ service cloud.firestore {
                        );
 
       allow delete: if isAdmin() && isValidEmailDocId(emailDocId);
+    }
+
+    // 19. Cross-Room & Direct Inbox User Blocks
+    function isValidUserBlock(data) {
+      return data.blockerUid is string && data.blockerUid.size() >= 1 && data.blockerUid.size() <= 128 &&
+             data.blockedUid is string && data.blockedUid.size() >= 1 && data.blockedUid.size() <= 128 &&
+             data.blockerUid != data.blockedUid &&
+             data.blockedName is string && data.blockedName.size() >= 1 && data.blockedName.size() <= 40 &&
+             data.blockedAvatarUrl is string && data.blockedAvatarUrl.size() <= 600 &&
+             data.blockedNumericId is string && data.blockedNumericId.size() <= 20 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    match /user_blocks/{blockId} {
+      allow get: if isSignedIn() && isValidBlockId(blockId) &&
+                    (isAdmin() || resource == null || resource.data.blockerUid == request.auth.uid || resource.data.blockedUid == request.auth.uid);
+      allow list: if isSignedIn() &&
+                     (isAdmin() || resource.data.blockerUid == request.auth.uid || resource.data.blockedUid == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidBlockId(blockId) &&
+                       blockId == (incoming().blockerUid + '_' + incoming().blockedUid) &&
+                       incoming().blockerUid == request.auth.uid &&
+                       incoming().keys().hasAll(['blockerUid', 'blockedUid', 'blockedName', 'blockedAvatarUrl', 'blockedNumericId', 'createdAt']) &&
+                       incoming().keys().hasOnly(['blockerUid', 'blockedUid', 'blockedName', 'blockedAvatarUrl', 'blockedNumericId', 'createdAt']) &&
+                       isValidUserBlock(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidBlockId(blockId) &&
+                       existing().blockerUid == request.auth.uid &&
+                       incoming().blockerUid == existing().blockerUid &&
+                       incoming().blockedUid == existing().blockedUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['blockedName', 'blockedAvatarUrl', 'blockedNumericId']) &&
+                       isValidUserBlock(incoming());
+
+      allow delete: if isSignedIn() && isValidBlockId(blockId) &&
+                       (isAdmin() || existing().blockerUid == request.auth.uid);
     }
   }
 }
