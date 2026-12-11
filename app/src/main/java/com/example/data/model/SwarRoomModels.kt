@@ -27,6 +27,13 @@ data class UserProfile(
   val equippedCpCollisionLevel: Long = -1L,
   val awardedRocketFrames: Map<String, String> = emptyMap(),
   val equippedRocketFrameLevel: Long = 0L,
+  val svipLevel: Long = 0L,
+  val svipCycleRechargeInr: Long = 0L,
+  val svipCycleStartMs: Long = 0L,
+  val svipCycleEndMs: Long = 0L,
+  val svipTotalRechargeInr: Long = 0L,
+  val svipClaimedRewardLevel: Long = 0L,
+  val svipClaimedRewardCycleMs: Long = 0L,
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,
 )
@@ -360,6 +367,27 @@ data class AdminCoinGrantSummary(
   val newBalance: Long = 0L,
   val currentHp: Long = 0L,
   val currentLevel: Int = 1,
+  val svipLevel: Int = 0,
+  val svipCycleRechargeInr: Long = 0L,
+  val addedInr: Long = 0L,
+)
+
+@androidx.annotation.Keep
+@IgnoreExtraProperties
+data class SvipRechargeRecord(
+  @DocumentId val id: String = "",
+  val userId: String = "",
+  val numericId: String = "",
+  val displayName: String = "",
+  val amountInr: Long = 0L,
+  val bonusCoinsGranted: Long = 0L,
+  val previousSvipLevel: Long = 0L,
+  val newSvipLevel: Long = 0L,
+  val cycleStartMs: Long = 0L,
+  val cycleEndMs: Long = 0L,
+  val actorUid: String = "",
+  val note: String = "",
+  @ServerTimestamp val createdAt: Timestamp? = null,
 )
 
 @androidx.annotation.Keep

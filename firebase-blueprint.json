@@ -23,6 +23,13 @@
         "equippedCpCollisionLevel": { "type": "integer", "description": "Chosen unlocked CP adjacent-seat heart collision level (-1=auto, 0=none, 1..20)." },
         "awardedRocketFrames": { "type": "object", "description": "Map of rocket tier level (1..5) to won DP frame URL." },
         "equippedRocketFrameLevel": { "type": "integer", "description": "Equipped rocket reward frame level (0=none, 1..5=tier)." },
+        "svipLevel": { "type": "integer", "description": "Active SVIP tier level (0=none, 1..5)." },
+        "svipCycleRechargeInr": { "type": "integer", "description": "INR recharge accumulated in the current 30-day SVIP cycle." },
+        "svipCycleStartMs": { "type": "integer", "description": "Current 30-day SVIP cycle start epoch milliseconds." },
+        "svipCycleEndMs": { "type": "integer", "description": "Current 30-day SVIP cycle expiry epoch milliseconds." },
+        "svipTotalRechargeInr": { "type": "integer", "description": "Lifetime verified INR recharge amount." },
+        "svipClaimedRewardLevel": { "type": "integer", "description": "SVIP tier whose cycle gold coin reward was claimed." },
+        "svipClaimedRewardCycleMs": { "type": "integer", "description": "Cycle start epoch ms for which SVIP gold reward was claimed." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
       },
@@ -468,6 +475,26 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["blockerUid", "blockedUid", "blockedName", "blockedAvatarUrl", "blockedNumericId", "createdAt"]
+    },
+    "SvipRechargeRecord": {
+      "title": "SvipRechargeRecord",
+      "description": "Verified INR recharge audit record credited to a user for SVIP 1-5 progression.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "numericId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "amountInr": { "type": "integer" },
+        "bonusCoinsGranted": { "type": "integer" },
+        "previousSvipLevel": { "type": "integer" },
+        "newSvipLevel": { "type": "integer" },
+        "cycleStartMs": { "type": "integer" },
+        "cycleEndMs": { "type": "integer" },
+        "actorUid": { "type": "string" },
+        "note": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "numericId", "displayName", "amountInr", "bonusCoinsGranted", "previousSvipLevel", "newSvipLevel", "cycleStartMs", "cycleEndMs", "actorUid", "note", "createdAt"]
     }
   },
   "firestore": {
@@ -570,6 +597,10 @@
     "/user_blocks/{blockId}": {
       "schema": { "$ref": "#/entities/BlockedUserRecord" },
       "description": "Cross-room and direct inbox user block relationships managed by the blocking user."
+    },
+    "/svip_recharges/{rechargeId}": {
+      "schema": { "$ref": "#/entities/SvipRechargeRecord" },
+      "description": "Verified INR recharge audit log driving user SVIP 1-5 tiers and 30-day cycles."
     }
   }
 }

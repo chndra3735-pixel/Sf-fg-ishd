@@ -1,14 +1,17 @@
 package com.example
 
 import android.Manifest
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -16,6 +19,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.lifecycleScope
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -61,6 +68,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -81,8 +89,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -94,6 +106,7 @@ import coil.decode.ImageDecoderDecoder
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.example.audio.VoiceAudioEngine
+import com.example.data.model.SvipSystem
 import com.example.data.model.SwarUserIdentity
 import com.example.data.repository.LocalMediaCacheManager
 import com.example.data.repository.SupabaseNetworkClient
@@ -159,25 +172,19 @@ class MainActivity : ComponentActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
-    val cleanupIntent = Intent(this, SeatCleanupService::class.java)
-    isSeatServiceBound = runCatching {
-      bindService(cleanupIntent, seatServiceConnection, Context.BIND_AUTO_CREATE)
-    }.getOrDefault(false)
-
-    SupabaseNetworkClient.initialize(applicationContext.cacheDir)
-
+    val appCtx = applicationContext
     Coil.setImageLoader {
-      ImageLoader.Builder(applicationContext)
+      ImageLoader.Builder(appCtx)
         .okHttpClient { SupabaseNetworkClient.sharedOkHttpClient }
         .respectCacheHeaders(false)
         .memoryCache {
-          MemoryCache.Builder(applicationContext)
+          MemoryCache.Builder(appCtx)
             .maxSizePercent(0.22)
             .build()
         }
         .diskCache {
           DiskCache.Builder()
-            .directory(File(applicationContext.cacheDir, LocalMediaCacheManager.IMAGE_CACHE_DIR_NAME))
+            .directory(File(appCtx.cacheDir, LocalMediaCacheManager.IMAGE_CACHE_DIR_NAME))
             .maxSizeBytes(200L * 1024L * 1024L)
             .build()
         }
@@ -189,6 +196,19 @@ class MainActivity : ComponentActivity() {
           }
         }
         .build()
+    }
+    lifecycleScope.launch(Dispatchers.IO) {
+      runCatching {
+        SupabaseNetworkClient.initialize(appCtx.cacheDir)
+        Coil.imageLoader(appCtx)
+      }
+    }
+    lifecycleScope.launch {
+      yield()
+      val cleanupIntent = Intent(this@MainActivity, SeatCleanupService::class.java)
+      isSeatServiceBound = runCatching {
+        bindService(cleanupIntent, seatServiceConnection, Context.BIND_AUTO_CREATE)
+      }.getOrDefault(false)
     }
     enableEdgeToEdge(
       statusBarStyle = SystemBarStyle.light(
@@ -221,11 +241,58 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun SwarRoomAppRoot(
-  firebaseAuthProvider: (Context) -> FirebaseAuth? = ::ensureFirebaseAuth,
+  firebaseAuthProvider: ((Context) -> FirebaseAuth?)? = null,
 ) {
   val context = LocalContext.current
   var retryCount by remember { mutableIntStateOf(0) }
-  val auth = remember(context, retryCount, firebaseAuthProvider) { firebaseAuthProvider(context) }
+
+  val auth: FirebaseAuth? = if (firebaseAuthProvider != null) {
+    remember(context, retryCount, firebaseAuthProvider) { firebaseAuthProvider(context) }
+  } else {
+    var isBootstrapping by remember(retryCount) { mutableStateOf(true) }
+    var asyncAuth by remember(retryCount) { mutableStateOf<FirebaseAuth?>(null) }
+
+    LaunchedEffect(context, retryCount) {
+      isBootstrapping = true
+      val appCtx = context.applicationContext
+      asyncAuth = withContext(Dispatchers.IO) {
+        val resolved = ensureFirebaseAuth(appCtx)
+        val user = resolved?.currentUser
+        if (user != null) {
+          runCatching {
+            val databaseId = appCtx.getString(R.string.firestore_database_id)
+            FirebaseFirestore.getInstance(databaseId)
+          }
+          runCatching {
+            LocalMediaCacheManager.isEntryVideoMuted(appCtx)
+            appCtx.getSharedPreferences("swarroom_updates", Context.MODE_PRIVATE)
+            appCtx.getSharedPreferences("swarroom_music_trees", Context.MODE_PRIVATE)
+            appCtx.getSharedPreferences("swarroom_blocks_${user.uid}", Context.MODE_PRIVATE)
+            appCtx.getSharedPreferences("swarroom_catalog_hidden_${user.uid}", Context.MODE_PRIVATE)
+          }
+        }
+        resolved
+      }
+      isBootstrapping = false
+    }
+
+    if (isBootstrapping) {
+      Box(
+        modifier = Modifier
+          .fillMaxSize()
+          .background(
+            Brush.verticalGradient(
+              colors = listOf(SwarDeepNight, SwarStageIndigo, Color(0xFF0E0820)),
+            ),
+          ),
+        contentAlignment = Alignment.Center,
+      ) {
+        androidx.compose.material3.CircularProgressIndicator(color = SwarCyan)
+      }
+      return
+    }
+    asyncAuth
+  }
 
   if (auth == null) {
     FirebaseSetupRequiredScreen(onRetry = { retryCount++ })
@@ -364,8 +431,8 @@ private fun FirebaseSetupRequiredScreen(
 private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
-  val credentialManager = remember(context) {
-    runCatching { CredentialManager.create(context) }.getOrNull()
+  val credentialManagerDelegate = remember(context) {
+    lazy { runCatching { CredentialManager.create(context) }.getOrNull() }
   }
 
   val viewModel: SwarRoomViewModel = viewModel(
@@ -453,6 +520,9 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
   val incomingCpRequests by viewModel.incomingCpRequests.collectAsStateWithLifecycle()
   val outgoingCpRequests by viewModel.outgoingCpRequests.collectAsStateWithLifecycle()
   val isSubmittingCpAction by viewModel.isSubmittingCpAction.collectAsStateWithLifecycle()
+  val svipRecharges by viewModel.svipRecharges.collectAsStateWithLifecycle()
+  val isRecordingSvipRecharge by viewModel.isRecordingSvipRecharge.collectAsStateWithLifecycle()
+  val isClaimingSvipReward by viewModel.isClaimingSvipReward.collectAsStateWithLifecycle()
 
   var currentTab by remember { mutableStateOf(MainTab.ROOMS) }
   var showCreateRoomDialog by remember { mutableStateOf(false) }
@@ -474,10 +544,46 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
     }
   }
 
+  val lifecycleOwner = LocalLifecycleOwner.current
+  DisposableEffect(context, lifecycleOwner, viewModel) {
+    val observer = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_STOP) {
+        val activity = context as? ComponentActivity
+        if (activity?.isChangingConfigurations != true) {
+          val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+          val isScreenOff = powerManager != null && !powerManager.isInteractive
+          viewModel.onAppBackgroundedOrScreenLocked(isScreenLocked = isScreenOff)
+        }
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+
+    val screenOffReceiver = object : BroadcastReceiver() {
+      override fun onReceive(ctx: Context?, intent: Intent?) {
+        if (intent?.action == Intent.ACTION_SCREEN_OFF) {
+          viewModel.onAppBackgroundedOrScreenLocked(isScreenLocked = true)
+        }
+      }
+    }
+    runCatching {
+      ContextCompat.registerReceiver(
+        context,
+        screenOffReceiver,
+        IntentFilter(Intent.ACTION_SCREEN_OFF),
+        ContextCompat.RECEIVER_NOT_EXPORTED,
+      )
+    }
+
+    onDispose {
+      lifecycleOwner.lifecycle.removeObserver(observer)
+      runCatching { context.unregisterReceiver(screenOffReceiver) }
+    }
+  }
+
   val auditProfile = (ownAuditProfileState as? UiState.Success)?.data
   val signOutAction = {
     viewModel.leaveActiveRoom {
-      signOut(credentialManager, scope)
+      signOut(credentialManagerDelegate.value, scope)
     }
   }
 
@@ -600,24 +706,26 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
 
   val currentRoom = activeRoom
   val inVoiceRoom = currentRoom != null && !isRoomMinimized
+  var appliedDarkSystemBars by remember { mutableStateOf(false) }
   LaunchedEffect(inVoiceRoom, context) {
+    if (inVoiceRoom == appliedDarkSystemBars) return@LaunchedEffect
     val activity = context as? ComponentActivity ?: return@LaunchedEffect
-    if (inVoiceRoom) {
-      activity.enableEdgeToEdge(
-        statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-        navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-      )
-    } else {
-      activity.enableEdgeToEdge(
-        statusBarStyle = SystemBarStyle.light(
-          android.graphics.Color.TRANSPARENT,
-          android.graphics.Color.TRANSPARENT,
-        ),
-        navigationBarStyle = SystemBarStyle.light(
-          android.graphics.Color.TRANSPARENT,
-          android.graphics.Color.TRANSPARENT,
-        ),
-      )
+    val window = activity.window ?: return@LaunchedEffect
+    val controller = WindowCompat.getInsetsController(window, window.decorView)
+    val useLightBars = !inVoiceRoom
+    controller.isAppearanceLightStatusBars = useLightBars
+    controller.isAppearanceLightNavigationBars = useLightBars
+    appliedDarkSystemBars = inVoiceRoom
+  }
+  DisposableEffect(context) {
+    onDispose {
+      if (appliedDarkSystemBars) {
+        val activity = context as? ComponentActivity ?: return@onDispose
+        val window = activity.window ?: return@onDispose
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.isAppearanceLightStatusBars = true
+        controller.isAppearanceLightNavigationBars = true
+      }
     }
   }
 
@@ -817,6 +925,8 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
         },
         onRemoveKickLog = { log -> viewModel.removeKickLog(log) },
         blockedUsersList = blockedUsers,
+        ownSvipLevel = SvipSystem.statusForProfile(userProfile).activeLevel,
+        onUserRoomActivity = { viewModel.recordRoomUserActivity() },
       )
       }
       SnackbarHost(
@@ -964,7 +1074,7 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
           },
           onSignOut = {
             viewModel.leaveActiveRoom {
-              signOut(credentialManager, scope)
+              signOut(credentialManagerDelegate.value, scope)
             }
           },
           onClaimBonusCoins = { viewModel.claimDailyBonusCoins() },
@@ -1060,6 +1170,13 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
           currentUserEmail = user.email.orEmpty(),
           blockedUsers = blockedUsers,
           onUnblockUser = { uid, name -> viewModel.unblockUser(uid, name) },
+          svipRecharges = svipRecharges,
+          isRecordingSvipRecharge = isRecordingSvipRecharge,
+          isClaimingSvipReward = isClaimingSvipReward,
+          onRecordSvipRechargeById = { targetNumericId, amountInrText, bonusCoinsText ->
+            viewModel.recordSvipRechargeByNumericId(targetNumericId, amountInrText, bonusCoinsText)
+          },
+          onClaimSvipReward = { viewModel.claimSvipGoldReward() },
         )
       }
 

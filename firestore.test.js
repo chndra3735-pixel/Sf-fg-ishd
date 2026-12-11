@@ -1765,5 +1765,152 @@ test("Blocking a user blocks their entry/seats/chat in blocker's rooms and block
   );
 });
 
+// 21. SVIP 1-5 INR Recharge, Gold Coin Reward Claim & Cycle Demotion Rules
+test("Only verified admin can credit SVIP recharges; user can claim exact tier reward once and settle cycle demotion", async () => {
+  const verifiedAdmin = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const alice = testEnv.authenticatedContext(ALICE_UID, {
+    email: "alice@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const bob = testEnv.authenticatedContext(BOB_UID, {
+    email: "bob@gmail.com",
+    email_verified: true,
+  }).firestore();
+
+  // Alice creates a normal user profile (no SVIP privileges)
+  await assertSucceeds(alice.collection("users").doc(ALICE_UID).set(validUserPayload(ALICE_UID)));
+
+  // Non-admin CANNOT self-promote svipLevel or create svip_recharges
+  await assertFails(
+    alice.collection("users").doc(ALICE_UID).update({
+      svipLevel: 1,
+      svipCycleRechargeInr: 5000,
+      svipCycleStartMs: 1700000000000,
+      svipCycleEndMs: 1702592000000,
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertFails(
+    alice.collection("svip_recharges").doc("rec_spoof_1").set({
+      userId: ALICE_UID,
+      numericId: "1234567890",
+      displayName: "Aarav Sharma",
+      amountInr: 5000,
+      bonusCoinsGranted: 0,
+      previousSvipLevel: 0,
+      newSvipLevel: 1,
+      cycleStartMs: 1700000000000,
+      cycleEndMs: 1702592000000,
+      actorUid: ALICE_UID,
+      note: "Self spoof",
+      createdAt: serverTimestamp(),
+    })
+  );
+
+  const cycleStart = 1700000000000;
+  const cycleEnd = cycleStart + 30 * 24 * 60 * 60 * 1000;
+
+  // Verified admin CAN upgrade Alice to SVIP 1 on ₹5,000 recharge and log immutable svip_recharges doc
+  await assertSucceeds(
+    verifiedAdmin.collection("users").doc(ALICE_UID).update({
+      svipLevel: 1,
+      svipCycleRechargeInr: 0,
+      svipCycleStartMs: cycleStart,
+      svipCycleEndMs: cycleEnd,
+      svipTotalRechargeInr: 5000,
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertSucceeds(
+    verifiedAdmin.collection("svip_recharges").doc("rec_admin_1").set({
+      userId: ALICE_UID,
+      numericId: "1234567890",
+      displayName: "Aarav Sharma",
+      amountInr: 5000,
+      bonusCoinsGranted: 0,
+      previousSvipLevel: 0,
+      newSvipLevel: 1,
+      cycleStartMs: cycleStart,
+      cycleEndMs: cycleEnd,
+      actorUid: ADMIN_UID,
+      note: "Admin verified ₹5,000 recharge",
+      createdAt: serverTimestamp(),
+    })
+  );
+
+  // svip_recharges is immutable; Alice can read hers, Bob cannot
+  await assertFails(verifiedAdmin.collection("svip_recharges").doc("rec_admin_1").update({ amountInr: 10000 }));
+  await assertSucceeds(alice.collection("svip_recharges").doc("rec_admin_1").get());
+  await assertFails(bob.collection("svip_recharges").doc("rec_admin_1").get());
+
+  // Inflated SVIP gold coin reward claim MUST fail
+  await assertFails(
+    alice.collection("users").doc(ALICE_UID).update({
+      coins: 500 + 500000,
+      svipClaimedRewardLevel: 1,
+      svipClaimedRewardCycleMs: cycleStart,
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Wrong level or wrong cycle reward claim MUST fail
+  await assertFails(
+    alice.collection("users").doc(ALICE_UID).update({
+      coins: 500 + 280000,
+      svipClaimedRewardLevel: 2,
+      svipClaimedRewardCycleMs: cycleStart,
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Exact SVIP 1 reward claim (+280,000 coins) SUCCEEDS, and resetting or spoofing cycle claim FAILS
+  await assertSucceeds(
+    alice.collection("users").doc(ALICE_UID).update({
+      coins: 500 + 280000,
+      svipClaimedRewardLevel: 1,
+      svipClaimedRewardCycleMs: cycleStart,
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertFails(
+    alice.collection("users").doc(ALICE_UID).update({
+      coins: 500 + 280000 + 280000,
+      svipClaimedRewardLevel: 1,
+      svipClaimedRewardCycleMs: cycleStart + 1000,
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertFails(
+    alice.collection("users").doc(ALICE_UID).update({
+      svipClaimedRewardLevel: 0,
+      svipClaimedRewardCycleMs: 0,
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Alice CANNOT self-upgrade via cycle settlement, but CAN persist Star Neeche demotion (1 -> 0)
+  await assertFails(
+    alice.collection("users").doc(ALICE_UID).update({
+      svipLevel: 2,
+      svipCycleRechargeInr: 0,
+      svipCycleStartMs: cycleEnd,
+      svipCycleEndMs: cycleEnd + 30 * 24 * 60 * 60 * 1000,
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertSucceeds(
+    alice.collection("users").doc(ALICE_UID).update({
+      svipLevel: 0,
+      svipCycleRechargeInr: 0,
+      svipCycleStartMs: 0,
+      svipCycleEndMs: 0,
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
 
 

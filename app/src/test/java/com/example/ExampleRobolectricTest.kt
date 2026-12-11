@@ -12,10 +12,12 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
@@ -163,9 +165,7 @@ class ExampleRobolectricTest {
     }
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("profile_unlocked_badges_line").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("profile_level_hp_card").assertIsDisplayed()
-    composeTestRule.onAllNodesWithText("वर्तमान HP:", substring = true).onFirst().assertIsDisplayed()
-    composeTestRule.onAllNodesWithText("HP चाहिए", substring = true).onFirst().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("profile_level_hp_card").assertDoesNotExist()
     composeTestRule.onNodeWithTag("profile_level_row").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("level_cards_showcase_dialog").assertIsDisplayed()
@@ -2288,9 +2288,14 @@ class ExampleRobolectricTest {
       }
     }
     composeTestRule.waitForIdle()
-    composeTestRule.onAllNodesWithText("LV.1 • नया स्वर", substring = true).onFirst().assertIsDisplayed()
-    composeTestRule.onAllNodesWithText("वर्तमान HP: 0 HP", substring = true).onFirst().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("profile_level_hp_card").assertDoesNotExist()
     assertEquals(0, composeTestRule.onAllNodesWithText("LV.120", substring = true).fetchSemanticsNodes().size)
+    composeTestRule.onNodeWithTag("profile_level_row").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("level_cards_showcase_dialog").assertIsDisplayed()
+    composeTestRule.onAllNodesWithText("LV.1", substring = true).onFirst().assertIsDisplayed()
+    composeTestRule.onAllNodesWithText("नया स्वर", substring = true).onFirst().assertIsDisplayed()
+    composeTestRule.onAllNodesWithText("वर्तमान HP: 0", substring = true).onFirst().assertIsDisplayed()
 
     // Earn Rocket HP -> Level converts strictly from HP
     profileState.value = com.example.ui.viewmodel.UiState.Success(
@@ -2304,7 +2309,7 @@ class ExampleRobolectricTest {
     )
     composeTestRule.waitForIdle()
     composeTestRule.onAllNodesWithText("LV.10", substring = true).onFirst().assertIsDisplayed()
-    composeTestRule.onAllNodesWithText("31,149 HP", substring = true).onFirst().assertIsDisplayed()
+    composeTestRule.onAllNodesWithText("31,149", substring = true).onFirst().assertIsDisplayed()
   }
 
   @Test
@@ -2450,7 +2455,12 @@ class ExampleRobolectricTest {
     }
     composeTestRule.waitForIdle()
 
-    composeTestRule.onNodeWithTag("profile_cosmetic_customizer_button").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("profile_cosmetic_customizer_button").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("profile_level_hp_card").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("change_dp_button").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("profile_style_customizer_row").assertDoesNotExist()
+    assertTrue(composeTestRule.onAllNodesWithText("प्रोफ़ाइल संपादित करें").fetchSemanticsNodes().isEmpty())
+    composeTestRule.onNodeWithTag("edit_profile_switch_button").assertIsDisplayed()
     composeTestRule.onNodeWithTag("profile_local_storage_card").assertDoesNotExist()
     composeTestRule.onNodeWithTag("profile_entry_mute_toggle").assertDoesNotExist()
     composeTestRule.onNodeWithTag("server_saver_toggle").assertDoesNotExist()
@@ -3582,7 +3592,11 @@ class ExampleRobolectricTest {
     assertEquals("SWAR", submittedClub)
     composeTestRule.onNodeWithTag("edit_profile_dialog").assertDoesNotExist()
 
-    // Also verify tapping pencil/edit button reopens the same unified dialog
+    // Also verify camera overlay, level HP card, style row, and lower edit row are absent, while tapping top pencil opens the unified dialog
+    composeTestRule.onNodeWithTag("change_dp_button").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("profile_level_hp_card").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("profile_style_customizer_row").assertDoesNotExist()
+    assertTrue(composeTestRule.onAllNodesWithText("प्रोफ़ाइल संपादित करें").fetchSemanticsNodes().isEmpty())
     composeTestRule.onNodeWithTag("edit_profile_switch_button").performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("edit_profile_dialog").assertIsDisplayed()
@@ -4017,8 +4031,165 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
     assertEquals(blockedUid, unblockedUid)
   }
+
+  @Test
+  fun `profile opens full-screen SVIP dialog with tier arc perks locks claim reward and niyam rules`() {
+    val nowMs = System.currentTimeMillis()
+    val svip1Profile = com.example.data.model.UserProfile(
+      id = "svip_u_1",
+      userId = "svip_u_1",
+      displayName = "राहुल शर्मा",
+      coins = 50_000L,
+      svipLevel = 1L,
+      svipCycleRechargeInr = 4_000L,
+      svipCycleStartMs = nowMs - 3L * com.example.data.model.SvipSystem.DAY_MS,
+      svipCycleEndMs = nowMs + 27L * com.example.data.model.SvipSystem.DAY_MS,
+      svipTotalRechargeInr = 9_000L,
+    )
+    var claimedReward = false
+
+    composeTestRule.setContent {
+      SwarRoomTheme {
+        com.example.ui.screens.ProfileScreen(
+          profileState = com.example.ui.viewmodel.UiState.Success(svip1Profile),
+          isUploadingMedia = false,
+          isSupabaseConfigured = true,
+          onUploadAvatarDp = {},
+          onUpdateProfile = { _, _, _, _, _ -> },
+          onSignOut = {},
+          onClaimSvipReward = { claimedReward = true },
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    // Active SVIP badge visible on Profile header & SVIP menu row opens dialog
+    composeTestRule.onAllNodesWithTag("svip_badge_pill_1").onFirst().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("profile_svip_row").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("svip_screen_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("svip_hero_tier_title").assertTextContains("SVIP 1")
+    // 3x3 perks grid (top & bottom rows) matches screenshot layout above the fold
+    composeTestRule.onNodeWithTag("svip_perks_grid").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("svip_perk_wealth_hierarchy").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("svip_perk_gold_coin_reward").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("svip_perk_server_wide_gift_news").assertIsDisplayed()
+    // At SVIP 1: dynamic_mic (tier 2) & server_wide_gift_news (tier 5) are locked
+    composeTestRule.onNodeWithTag("svip_perk_lock_dynamic_mic", useUnmergedTree = true).assertExists()
+    composeTestRule.onNodeWithTag("svip_perk_lock_server_wide_gift_news", useUnmergedTree = true).assertExists()
+
+    // Select SVIP 2 -> dynamic_mic lock disappears
+    composeTestRule.onNodeWithTag("svip_tier_tab_2").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("svip_hero_tier_title").assertTextContains("SVIP 2")
+    composeTestRule.onNodeWithTag("svip_perk_lock_dynamic_mic", useUnmergedTree = true).assertDoesNotExist()
+    composeTestRule.onNodeWithTag("svip_perk_lock_server_wide_gift_news", useUnmergedTree = true).assertExists()
+
+    // Select SVIP 5 -> all 9 perks unlocked
+    composeTestRule.onNodeWithTag("svip_tier_tab_5").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("svip_hero_tier_title").assertTextContains("SVIP 5")
+    composeTestRule.onNodeWithTag("svip_perk_lock_server_wide_gift_news", useUnmergedTree = true).assertDoesNotExist()
+
+    // Claim Gold Coin Reward button works
+    composeTestRule.onNodeWithTag("svip_claim_reward_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    assertTrue(claimedReward)
+
+    // Niyam (Rules: Upgrades, Rakhen, Star Neeche) are displayed clearly
+    composeTestRule.onNodeWithTag("svip_rule_upgrades").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("svip_rule_rakhen").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("svip_rule_star_neeche").performScrollTo().assertIsDisplayed()
+  }
+
+  @Test
+  fun `voice audio engine stays disconnected before joining room and cleans up on leave`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val engine = com.example.audio.VoiceAudioEngine(context)
+    try {
+      org.junit.Assert.assertFalse(engine.hasActiveSession())
+      org.junit.Assert.assertFalse(engine.isAgoraConnected.value)
+      org.junit.Assert.assertFalse(engine.isCapturing.value)
+
+      // Muted broadcaster stops transmitting microphone packets when no music is playing
+      val mutedPolicy = com.example.audio.VoiceAudioEngine.resolveAudioPublishPolicy(
+        isSeated = true,
+        isMuted = true,
+        musicMixingActive = false,
+      )
+      org.junit.Assert.assertFalse(mutedPolicy.publishMicrophoneTrack)
+      org.junit.Assert.assertFalse(mutedPolicy.enableLocalAudio)
+      assertTrue(mutedPolicy.muteLocalAudioStream)
+
+      engine.leaveRoomVoice()
+      org.junit.Assert.assertFalse(engine.hasActiveSession())
+      org.junit.Assert.assertFalse(engine.isAgoraConnected.value)
+    } finally {
+      engine.release()
+    }
+  }
+
+  @Test
+  fun `voice room passive touch observer notifies idle timer without blocking room clicks`() {
+    val room = com.example.data.model.VoiceRoom(
+      id = "room_idle_touch",
+      ownerId = "host_1",
+      ownerName = "होस्ट",
+      title = "आइडल टेस्ट रूम",
+      roomCode = "112233",
+    )
+    var activityCount = 0
+    var speakerClicked = false
+    composeTestRule.setContent {
+      SwarRoomTheme {
+        com.example.ui.screens.VoiceRoomScreen(
+          room = room,
+          seats = emptyList(),
+          messages = emptyList(),
+          currentUserId = "listener_1",
+          isAdminUser = false,
+          isUploadingMedia = false,
+          userCoins = 1000L,
+          emojiCatalog = emptyList(),
+          giftCatalog = emptyList(),
+          latestMarqueeGift = null,
+          activeFullScreenGift = null,
+          isMicMuted = true,
+          isSpeakerOn = true,
+          isMonitorLoopbackOn = false,
+          micAudioLevel = 0f,
+          onLeaveRoom = {},
+          onSeatTapped = { _, _, _ -> },
+          onLeaveSeat = {},
+          onToggleSeatLock = {},
+          onToggleMic = { _, _ -> },
+          onAudioPermissionGranted = {},
+          onToggleSpeaker = { speakerClicked = true },
+          onToggleMonitorLoopback = {},
+          onSendMessage = { _, _ -> },
+          onSendEmoji = {},
+          onAddCustomEmoji = { _, _, _, _, _, onDone -> onDone() },
+          onUpdateCustomEmoji = { _, _, _, _, _, _, _, onDone -> onDone() },
+          onDeleteCustomEmoji = { _, onDone -> onDone() },
+          onSendGift = { _, _, _, _ -> },
+          onAddCustomGift = { _, _, _, _, _, _, _, onDone -> onDone() },
+          onUpdateCustomGift = { _, _, _, _, _, _, _, _, _, _, onDone -> onDone() },
+          onDeleteCustomGift = { _, onDone -> onDone() },
+          onDismissFullScreenGift = {},
+          onClaimBonusCoins = {},
+          onUpdateRoomSettings = { _, _, _ -> },
+          onStartDirectChat = { _, _, _ -> },
+          onShowToast = {},
+          onUserRoomActivity = { activityCount++ },
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("room_speaker_toggle").performClick()
+    composeTestRule.waitForIdle()
+    assertTrue("Speaker button click must still fire normally", speakerClicked)
+    assertTrue("Touch inside room must reset idle activity timer", activityCount > 0)
+  }
 }
-
-
-
-

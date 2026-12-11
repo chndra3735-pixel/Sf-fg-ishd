@@ -39,6 +39,8 @@ import com.example.data.model.RoomMessage
 import com.example.data.model.RoomPresenceMember
 import com.example.data.model.RoomRocketState
 import com.example.data.model.RoomSeat
+import com.example.data.model.SvipRechargeRecord
+import com.example.data.model.SvipSystem
 import com.example.data.model.SwarCatalogDefaults
 import com.example.data.model.SwarUserIdentity
 import com.example.data.model.UserActivityLog
@@ -185,15 +187,26 @@ class SwarRoomViewModel(
   private val _lastAdminLevelUpdate = MutableStateFlow<AdminLevelUpdateSummary?>(null)
   val lastAdminLevelUpdate: StateFlow<AdminLevelUpdateSummary?> = _lastAdminLevelUpdate.asStateFlow()
 
+  private val _isRecordingSvipRecharge = MutableStateFlow(false)
+  val isRecordingSvipRecharge: StateFlow<Boolean> = _isRecordingSvipRecharge.asStateFlow()
+
+  private val _isClaimingSvipReward = MutableStateFlow(false)
+  val isClaimingSvipReward: StateFlow<Boolean> = _isClaimingSvipReward.asStateFlow()
+
+  private var lastSettledSvipTuple: Triple<Long, Long, Long>? = null
+
+  val svipRecharges: StateFlow<List<SvipRechargeRecord>> =
+    repository.observeMySvipRecharges()
+      .catch { emit(emptyList()) }
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
   private val _isResettingTestData = MutableStateFlow(false)
   val isResettingTestData: StateFlow<Boolean> = _isResettingTestData.asStateFlow()
 
   private val _lastAdminResetSummary = MutableStateFlow<AdminTestResetSummary?>(null)
   val lastAdminResetSummary: StateFlow<AdminTestResetSummary?> = _lastAdminResetSummary.asStateFlow()
 
-  private val _isEntryVideoMuted = MutableStateFlow(
-    appContext?.let { LocalMediaCacheManager.isEntryVideoMuted(it) } ?: false
-  )
+  private val _isEntryVideoMuted = MutableStateFlow(false)
   val isEntryVideoMuted: StateFlow<Boolean> = _isEntryVideoMuted.asStateFlow()
 
   private val _isServerSaverEnabled = MutableStateFlow(true)
@@ -249,13 +262,7 @@ class SwarRoomViewModel(
     appContext?.applicationContext?.getSharedPreferences("swarroom_blocks_$currentUserId", Context.MODE_PRIVATE)
   }
 
-  private val _localBlockedUserIds = MutableStateFlow(
-    appContext?.applicationContext
-      ?.getSharedPreferences("swarroom_blocks_$currentUserId", Context.MODE_PRIVATE)
-      ?.getStringSet(KEY_BLOCKED_UIDS, emptySet())
-      ?.toSet()
-      ?: emptySet()
-  )
+  private val _localBlockedUserIds = MutableStateFlow<Set<String>>(emptySet())
 
   private val firestoreBlockedUsers: StateFlow<List<BlockedUserRecord>> =
     repository.observeMyBlockedUsers()
@@ -265,7 +272,7 @@ class SwarRoomViewModel(
   val blockedUserIds: StateFlow<Set<String>> =
     combine(_localBlockedUserIds, firestoreBlockedUsers) { local, remote ->
       local + remote.mapNotNull { it.blockedUid.takeIf(String::isNotBlank) }
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, _localBlockedUserIds.value)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
 
   val blockedByUserIds: StateFlow<Set<String>> =
     repository.observeUsersBlockingMe()
@@ -322,21 +329,9 @@ class SwarRoomViewModel(
     appContext?.applicationContext?.getSharedPreferences("swarroom_catalog_hidden_$currentUserId", Context.MODE_PRIVATE)
   }
 
-  private val _hiddenEmojiIds = MutableStateFlow(
-    appContext?.applicationContext
-      ?.getSharedPreferences("swarroom_catalog_hidden_$currentUserId", Context.MODE_PRIVATE)
-      ?.getStringSet(KEY_HIDDEN_EMOJIS, emptySet())
-      ?.toSet()
-      ?: emptySet()
-  )
+  private val _hiddenEmojiIds = MutableStateFlow<Set<String>>(emptySet())
 
-  private val _hiddenGiftIds = MutableStateFlow(
-    appContext?.applicationContext
-      ?.getSharedPreferences("swarroom_catalog_hidden_$currentUserId", Context.MODE_PRIVATE)
-      ?.getStringSet(KEY_HIDDEN_GIFTS, emptySet())
-      ?.toSet()
-      ?: emptySet()
-  )
+  private val _hiddenGiftIds = MutableStateFlow<Set<String>>(emptySet())
 
   // --- Emoji & Gift Catalogs (built-in 4 categories + admin-uploaded Firestore items) ---
   val emojiCatalog: StateFlow<List<EmojiCatalogItem>> =
@@ -387,13 +382,7 @@ class SwarRoomViewModel(
   }
 
   private val _configuredGithubRepo = MutableStateFlow(
-    GitHubUpdateChecker.extractRepoSlug(
-      appContext?.applicationContext
-        ?.getSharedPreferences("swarroom_updates", Context.MODE_PRIVATE)
-        ?.getString(KEY_GITHUB_REPO, "")
-        .orEmpty()
-        .ifBlank { BuildConfig.GITHUB_REPO }
-    ).orEmpty()
+    GitHubUpdateChecker.extractRepoSlug(BuildConfig.GITHUB_REPO).orEmpty()
   )
   val configuredGithubRepo: StateFlow<String> = _configuredGithubRepo.asStateFlow()
 
@@ -635,11 +624,40 @@ class SwarRoomViewModel(
   private val _isMonitorLoopbackOn = MutableStateFlow(false)
   val isMonitorLoopbackOn: StateFlow<Boolean> = _isMonitorLoopbackOn.asStateFlow()
 
+  @Volatile
+  private var lastRoomActivityAtMs: Long = 0L
+
+  val hasActiveVoiceSession: Boolean
+    get() = _activeRoomId.value != null || audioEngine.hasActiveSession()
+
   init {
     SeatPresenceTracker.registerAudioDisconnect { audioEngine.leaveRoomVoice() }
     appContext?.let { ctx ->
-      registerNetworkMonitor(ctx)
       viewModelScope.launch(Dispatchers.IO) {
+        runCatching {
+          registerNetworkMonitor(ctx)
+        }
+        runCatching {
+          _isEntryVideoMuted.value = LocalMediaCacheManager.isEntryVideoMuted(ctx)
+          val blockedSet = blockPrefs?.getStringSet(KEY_BLOCKED_UIDS, emptySet())?.toSet().orEmpty()
+          if (blockedSet.isNotEmpty()) {
+            _localBlockedUserIds.update { it + blockedSet }
+          }
+          val hiddenEmojis = catalogHiddenPrefs?.getStringSet(KEY_HIDDEN_EMOJIS, emptySet())?.toSet().orEmpty()
+          if (hiddenEmojis.isNotEmpty()) {
+            _hiddenEmojiIds.update { it + hiddenEmojis }
+          }
+          val hiddenGifts = catalogHiddenPrefs?.getStringSet(KEY_HIDDEN_GIFTS, emptySet())?.toSet().orEmpty()
+          if (hiddenGifts.isNotEmpty()) {
+            _hiddenGiftIds.update { it + hiddenGifts }
+          }
+          val savedSlug = GitHubUpdateChecker.extractRepoSlug(
+            updatePrefs?.getString(KEY_GITHUB_REPO, "").orEmpty().ifBlank { BuildConfig.GITHUB_REPO }
+          ).orEmpty()
+          if (savedSlug.isNotBlank()) {
+            _configuredGithubRepo.value = savedSlug
+          }
+        }
         SeatPresenceTracker.flushPendingCleanup(ctx, currentUserId, _activeRoomId.value)
       }
     }
@@ -657,6 +675,11 @@ class SwarRoomViewModel(
           _presenceClockMs.value = nowMs
           if (!isNetworkConnected()) {
             leaveRoomOnNetworkLoss()
+            break
+          }
+          if (audioEngine.isSpeaking.value) {
+            recordRoomUserActivity(nowMs)
+          } else if (checkIdleAutoDisconnectNow(nowMs)) {
             break
           }
           val profile = currentProfileOrDefault()
@@ -805,9 +828,13 @@ class SwarRoomViewModel(
         }
     }
 
-    if (_configuredGithubRepo.value.isNotBlank()) {
-      lastAutoCheckedRepo = _configuredGithubRepo.value
-      checkForAppUpdate(manual = false)
+    viewModelScope.launch {
+      delay(400L)
+      val repo = _configuredGithubRepo.value
+      if (repo.isNotBlank() && lastAutoCheckedRepo.isBlank()) {
+        lastAutoCheckedRepo = repo
+        checkForAppUpdate(manual = false)
+      }
     }
 
     // Watch remote gift catalog deletions so deleted gift videos/links disappear globally in real time
@@ -952,6 +979,9 @@ class SwarRoomViewModel(
     viewModelScope.launch {
       audioEngine.isSpeaking
         .collectLatest { speaking ->
+          if (speaking) {
+            recordRoomUserActivity()
+          }
           val roomId = _activeRoomId.value ?: return@collectLatest
           val mySeat = activeRoomSeats.value.firstOrNull { it.occupantUid == currentUserId }
             ?: return@collectLatest
@@ -984,6 +1014,22 @@ class SwarRoomViewModel(
             displayName = mine.displayName,
             avatarUrl = mine.avatarUrl,
           )
+        }
+        val svipCheckKey = Triple(mine.svipLevel, mine.svipCycleEndMs, mine.svipCycleRechargeInr)
+        if (svipCheckKey != lastSettledSvipTuple) {
+          val settledCheck = SvipSystem.settleExpiredCycles(
+            currentLevel = mine.svipLevel,
+            cycleRechargeInr = mine.svipCycleRechargeInr,
+            cycleStartMs = mine.svipCycleStartMs,
+            cycleEndMs = mine.svipCycleEndMs,
+            totalRechargeInr = mine.svipTotalRechargeInr,
+          )
+          if (settledCheck.wasChanged) {
+            lastSettledSvipTuple = svipCheckKey
+            launch {
+              repository.settleSvipCycleIfNeeded(currentUserId)
+            }
+          }
         }
       }
     }
@@ -1344,12 +1390,14 @@ class SwarRoomViewModel(
 
   fun minimizeActiveRoom() {
     if (_activeRoomId.value != null) {
+      recordRoomUserActivity()
       _isRoomMinimized.value = true
     }
   }
 
   fun expandActiveRoom() {
     if (_activeRoomId.value != null) {
+      recordRoomUserActivity()
       _isRoomMinimized.value = false
     }
   }
@@ -1387,6 +1435,7 @@ class SwarRoomViewModel(
     }
     val prevRoomId = _activeRoomId.value
     if (prevRoomId == roomId) {
+      recordRoomUserActivity()
       _isRoomMinimized.value = false
       return
     }
@@ -1414,6 +1463,7 @@ class SwarRoomViewModel(
       audioEngine.leaveRoomVoice()
     }
     val nowMs = System.currentTimeMillis()
+    lastRoomActivityAtMs = nowMs
     _roomJoinedAtMs.value = nowMs
     _presenceClockMs.value = nowMs
     _activeRoomId.value = roomId
@@ -1426,13 +1476,6 @@ class SwarRoomViewModel(
     appContext?.let { ctx ->
       runCatching { ctx.startService(Intent(ctx, SeatCleanupService::class.java)) }
     }
-    audioEngine.setSpeakerphone(_isSpeakerOn.value)
-    roomMusicPlayer.setSpeakerMuted(!_isSpeakerOn.value)
-    audioEngine.joinRoomVoice(
-      roomId = roomId,
-      isBroadcaster = false,
-      isMuted = true,
-    )
     viewModelScope.launch {
       if (prevRoomId != null) {
         flushActiveRoomVisitDuration()
@@ -1471,6 +1514,13 @@ class SwarRoomViewModel(
         }
       }
       if (_activeRoomId.value != roomId || activeRoomVisitToken != visitToken) return@launch
+      audioEngine.setSpeakerphone(_isSpeakerOn.value)
+      roomMusicPlayer.setSpeakerMuted(!_isSpeakerOn.value)
+      audioEngine.joinRoomVoice(
+        roomId = roomId,
+        isBroadcaster = false,
+        isMuted = true,
+      )
       if (incrementListenerCount) {
         SeatPresenceTracker.recordEnteredRoom(
           context = appContext,
@@ -1568,8 +1618,10 @@ class SwarRoomViewModel(
     hasServerClockCalibration = false
     serverClockOffsetMs = 0L
     _roomJoinedAtMs.value = 0L
+    lastRoomActivityAtMs = 0L
     if (roomId == null) {
       _isRoomMinimized.value = false
+      audioEngine.leaveRoomVoice()
       SeatPresenceTracker.clearSession(appContext)
       onComplete?.invoke()
       return
@@ -1601,6 +1653,47 @@ class SwarRoomViewModel(
       } finally {
         onComplete?.invoke()
       }
+    }
+  }
+
+  fun recordRoomUserActivity(nowMs: Long = System.currentTimeMillis()) {
+    if (_activeRoomId.value != null) {
+      lastRoomActivityAtMs = nowMs
+    }
+  }
+
+  internal fun checkIdleAutoDisconnectNow(
+    nowMs: Long = System.currentTimeMillis(),
+    idleTimeoutMs: Long = IDLE_AUTO_DISCONNECT_MS,
+  ): Boolean {
+    if (_activeRoomId.value == null) return false
+    if (audioEngine.isSpeaking.value) {
+      recordRoomUserActivity(nowMs)
+      return false
+    }
+    if (shouldAutoDisconnectForInactivity(lastRoomActivityAtMs, nowMs, idleTimeoutMs)) {
+      leaveActiveRoom()
+      _events.tryEmit("15 मिनट तक कोई गतिविधि या आवाज़ न होने के कारण आपको वॉइस रूम से अपने आप बाहर कर दिया गया है।")
+      return true
+    }
+    return false
+  }
+
+  fun onAppBackgroundedOrScreenLocked(isScreenLocked: Boolean) {
+    val hadActiveRoom = _activeRoomId.value != null
+    val wasAgoraActive = audioEngine.isAgoraConnected.value || audioEngine.hasActiveSession()
+    if (!hadActiveRoom && !wasAgoraActive) return
+    if (hadActiveRoom) {
+      leaveActiveRoom()
+      _events.tryEmit(
+        if (isScreenLocked) {
+          "स्क्रीन लॉक होने पर वॉइस सेशन बंद कर दिया गया ताकि मिनट्स न कटें।"
+        } else {
+          "ऐप बैकग्राउंड में जाने पर वॉइस सेशन बंद कर दिया गया ताकि मिनट्स न कटें।"
+        }
+      )
+    } else {
+      audioEngine.leaveRoomVoice()
     }
   }
 
@@ -1652,6 +1745,7 @@ class SwarRoomViewModel(
     hasServerClockCalibration = false
     serverClockOffsetMs = 0L
     _roomJoinedAtMs.value = 0L
+    lastRoomActivityAtMs = 0L
     _isRoomMinimized.value = false
     _activeRoomId.value = null
     _events.tryEmit("नेटवर्क कनेक्शन कट गया — आप रूम से बाहर आ गए हैं।")
@@ -1843,6 +1937,7 @@ class SwarRoomViewModel(
 
   fun onSeatTapped(seat: RoomSeat, hasAudioPermission: Boolean, onNeedAudioPermission: () -> Unit) {
     val room = activeRoom.value ?: return
+    recordRoomUserActivity()
     val canModerate = isModerator(room)
     viewModelScope.launch {
       when {
@@ -1887,6 +1982,7 @@ class SwarRoomViewModel(
 
   fun leaveMySeat() {
     val roomId = _activeRoomId.value ?: return
+    recordRoomUserActivity()
     val seatHint = activeRoomSeats.value.firstOrNull { it.occupantUid == currentUserId }?.seatIndex?.toInt()
     stopMicEngine()
     viewModelScope.launch {
@@ -1896,6 +1992,7 @@ class SwarRoomViewModel(
 
   fun toggleSeatLock(seat: RoomSeat) {
     val room = activeRoom.value ?: return
+    recordRoomUserActivity()
     if (!isModerator(room)) return
     viewModelScope.launch {
       repository.toggleSeatLock(room.id, seat.seatIndex.toInt(), !seat.isLocked)
@@ -1904,6 +2001,7 @@ class SwarRoomViewModel(
 
   fun toggleSeatMute(seat: RoomSeat, hasAudioPermission: Boolean, onNeedAudioPermission: () -> Unit) {
     val room = activeRoom.value ?: return
+    recordRoomUserActivity()
     if (seat.occupantUid == currentUserId) {
       toggleMic(hasAudioPermission, onNeedAudioPermission)
       return
@@ -1922,6 +2020,7 @@ class SwarRoomViewModel(
 
   fun kickSeatOccupant(seat: RoomSeat) {
     if (seat.occupantUid.isBlank()) return
+    recordRoomUserActivity()
     kickRoomMember(
       targetUid = seat.occupantUid,
       targetName = seat.occupantName,
@@ -1936,6 +2035,7 @@ class SwarRoomViewModel(
     reason: String = "रूम नियम उल्लंघन",
   ) {
     val room = activeRoom.value ?: return
+    recordRoomUserActivity()
     if (!isModerator(room) || targetUid.isBlank() || targetUid == currentUserId) return
     if (targetUid == room.ownerId) {
       _events.tryEmit("रूम होस्ट को किक आउट नहीं किया जा सकता।")
@@ -2047,6 +2147,7 @@ class SwarRoomViewModel(
 
   fun toggleMic(hasAudioPermission: Boolean, onNeedAudioPermission: () -> Unit) {
     val room = activeRoom.value ?: return
+    recordRoomUserActivity()
     val mySeat = activeRoomSeats.value.firstOrNull { it.occupantUid == currentUserId }
     if (mySeat == null) {
       _events.tryEmit("बोलने के लिए पहले किसी खाली सीट पर बैठें।")
@@ -2074,6 +2175,7 @@ class SwarRoomViewModel(
 
   fun onAudioPermissionGranted() {
     val room = activeRoom.value ?: return
+    recordRoomUserActivity()
     val mySeat = activeRoomSeats.value.firstOrNull { it.occupantUid == currentUserId } ?: return
     _isMicMuted.value = false
     audioEngine.updateSeatPublishState(isSeated = true, isMuted = false)
@@ -2083,6 +2185,7 @@ class SwarRoomViewModel(
   }
 
   fun toggleSpeaker() {
+    recordRoomUserActivity()
     val next = !_isSpeakerOn.value
     _isSpeakerOn.value = next
     audioEngine.setSpeakerphone(next)
@@ -2090,6 +2193,7 @@ class SwarRoomViewModel(
   }
 
   fun toggleMonitorLoopback() {
+    recordRoomUserActivity()
     val next = !_isMonitorLoopbackOn.value
     _isMonitorLoopbackOn.value = next
     audioEngine.monitorLoopbackEnabled = next
@@ -2110,6 +2214,7 @@ class SwarRoomViewModel(
     emojiSymbol: String = "",
   ) {
     val room = activeRoom.value ?: return
+    recordRoomUserActivity()
     if (text.isBlank()) return
     val profile = currentProfileOrDefault()
     viewModelScope.launch {
@@ -2145,6 +2250,7 @@ class SwarRoomViewModel(
 
   fun updateRoomSettings(title: String, backgroundTheme: String, welcomeNotice: String) {
     val room = activeRoom.value ?: return
+    recordRoomUserActivity()
     viewModelScope.launch {
       repository.updateRoomSettings(room.id, title, backgroundTheme, welcomeNotice)
         .onSuccess { _events.tryEmit("रूम सेटिंग्स अपडेट हो गईं") }
@@ -2248,6 +2354,7 @@ class SwarRoomViewModel(
 
   fun addRoomManagerByNumericId(numericIdInput: String) {
     val room = activeRoom.value ?: return
+    recordRoomUserActivity()
     if (room.ownerId != currentUserId) return
     val cleanId = numericIdInput.filter { it.isDigit() }
     if (cleanId.length != 10) {
@@ -2320,6 +2427,7 @@ class SwarRoomViewModel(
 
   fun removeRoomManager(targetUid: String) {
     val room = activeRoom.value ?: return
+    recordRoomUserActivity()
     if (room.ownerId != currentUserId || targetUid.isBlank()) return
     val nextList = room.managerUids.filterNot { it == targetUid }
     viewModelScope.launch {
@@ -2331,6 +2439,7 @@ class SwarRoomViewModel(
 
   fun updateRoomPinLock(enabled: Boolean, pin: String) {
     val room = activeRoom.value ?: return
+    recordRoomUserActivity()
     if (room.ownerId != currentUserId) return
     val cleanPin = pin.filter { it.isDigit() }.take(8)
     if (enabled && cleanPin.length !in 4..8) {
@@ -2350,6 +2459,7 @@ class SwarRoomViewModel(
 
   fun resizeRoomSeats(targetCount: Int) {
     val room = activeRoom.value ?: return
+    recordRoomUserActivity()
     if (room.ownerId != currentUserId) return
     val clamped = targetCount.coerceIn(1, 22)
     viewModelScope.launch {
@@ -2361,6 +2471,7 @@ class SwarRoomViewModel(
 
   fun scanAllMemoryCardMusic() {
     val ctx = appContext?.applicationContext ?: return
+    recordRoomUserActivity()
     if (_isScanningMusic.value) return
     viewModelScope.launch {
       _isScanningMusic.value = true
@@ -2379,6 +2490,7 @@ class SwarRoomViewModel(
 
   fun addAndScanMusicFolderTree(treeUri: Uri) {
     val ctx = appContext?.applicationContext ?: return
+    recordRoomUserActivity()
     DeviceMusicScanner.takePersistableFolderPermission(ctx, treeUri)
     val existing = musicTreePrefs?.getStringSet("tree_uris", emptySet()).orEmpty().toSet()
     musicTreePrefs?.edit()?.putStringSet("tree_uris", existing + treeUri.toString())?.apply()
@@ -2386,6 +2498,7 @@ class SwarRoomViewModel(
   }
 
   fun playScannedMusicTrack(track: DeviceMusicTrack) {
+    recordRoomUserActivity()
     viewModelScope.launch {
       roomMusicPlayer.playFromUri(track.uri, preferredTitle = track.title)
         .onSuccess { title ->
@@ -2398,6 +2511,7 @@ class SwarRoomViewModel(
   }
 
   fun playNextScannedTrack() {
+    recordRoomUserActivity()
     val list = _scannedMusicTracks.value
     if (list.isEmpty()) return
     val currentUri = roomMusicPlayer.state.value.activeTrackUri
@@ -2407,6 +2521,7 @@ class SwarRoomViewModel(
   }
 
   fun playPreviousScannedTrack() {
+    recordRoomUserActivity()
     val list = _scannedMusicTracks.value
     if (list.isEmpty()) return
     val currentUri = roomMusicPlayer.state.value.activeTrackUri
@@ -2416,6 +2531,7 @@ class SwarRoomViewModel(
   }
 
   fun pickAndPlayRoomMusic(uri: Uri) {
+    recordRoomUserActivity()
     viewModelScope.launch {
       roomMusicPlayer.playFromUri(uri)
         .onSuccess { title ->
@@ -2428,14 +2544,17 @@ class SwarRoomViewModel(
   }
 
   fun toggleRoomMusicPlayPause() {
+    recordRoomUserActivity()
     roomMusicPlayer.togglePlayPause()
   }
 
   fun stopRoomMusic() {
+    recordRoomUserActivity()
     roomMusicPlayer.stop()
   }
 
   fun setRoomMusicVolume(percent: Int) {
+    recordRoomUserActivity()
     roomMusicPlayer.setVolume(percent)
   }
 
@@ -2716,6 +2835,7 @@ class SwarRoomViewModel(
         hasServerClockCalibration = false
         serverClockOffsetMs = 0L
         _roomJoinedAtMs.value = 0L
+        lastRoomActivityAtMs = 0L
         _isRoomMinimized.value = false
         _activeRoomId.value = null
         _activeConversationId.value = null
@@ -2888,6 +3008,73 @@ class SwarRoomViewModel(
           }
       } finally {
         _isUpdatingAdminLevel.value = false
+      }
+    }
+  }
+
+  fun recordSvipRechargeByNumericId(
+    numericId: String,
+    rawAmountInr: String,
+    rawBonusCoins: String = "0",
+    note: String = "",
+  ) {
+    if (!isAdminUser) {
+      _events.tryEmit("केवल एडमिन ही असली ₹ रीचार्ज (SVIP) क्रेडिट कर सकते हैं।")
+      return
+    }
+    val cleanId = numericId.filter { it.isDigit() }
+    if (cleanId.length != 10) {
+      _events.tryEmit("कृपया सही 10 अंकों की ID दर्ज करें।")
+      return
+    }
+    val amountInr = rawAmountInr.filter { it.isDigit() }.toLongOrNull()
+    if (amountInr == null || amountInr !in 1L..99_999_999L) {
+      _events.tryEmit("कृपया ₹1 से ₹9,99,99,999 के बीच सही ₹ राशि दर्ज करें।")
+      return
+    }
+    val bonusCoins = rawBonusCoins.filter { it.isDigit() }.toLongOrNull() ?: 0L
+    if (_isRecordingSvipRecharge.value) return
+    viewModelScope.launch {
+      _isRecordingSvipRecharge.value = true
+      try {
+        repository.recordInrRechargeByNumericId(
+          numericId = cleanId,
+          amountInr = amountInr,
+          bonusCoins = bonusCoins.coerceIn(0L, 999_999_999_999L),
+          note = note,
+        )
+          .onSuccess { summary ->
+            _lastAdminCoinGrant.value = summary
+            val safeName = summary.displayName.ifBlank { "यूज़र" }
+            val svipLabel = if (summary.svipLevel > 0L) "SVIP ${summary.svipLevel}" else "SVIP 0"
+            val coinsSuffix = if (summary.addedCoins > 0L) " + ${summary.addedCoins} कॉइंस" else ""
+            _events.tryEmit(
+              "$safeName (ID: ${summary.numericId}) के खाते में ${SvipSystem.formatInr(summary.addedInr)}$coinsSuffix रीचार्ज किया गया • सक्रिय स्तर: $svipLabel"
+            )
+          }
+          .onFailure { err ->
+            _events.tryEmit(err.message ?: "₹ रीचार्ज क्रेडिट करने में त्रुटि हुई।")
+          }
+      } finally {
+        _isRecordingSvipRecharge.value = false
+      }
+    }
+  }
+
+  fun claimSvipGoldReward() {
+    if (_isClaimingSvipReward.value) return
+    viewModelScope.launch {
+      _isClaimingSvipReward.value = true
+      try {
+        repository.claimSvipGoldReward()
+          .onSuccess { rewardCoins ->
+            _events.tryEmit("बधाई हो! ${SwarUserIdentity.formatIndianNumber(rewardCoins)} सोने के सिक्के इनाम वॉलेट में जुड़ गए!")
+          }
+          .onFailure { err ->
+            _events.tryEmit(err.message ?: "SVIP सोने का सिक्का इनाम क्लेम नहीं हो सका।")
+          }
+      } finally {
+        _isClaimingSvipReward.value = false
       }
     }
   }
@@ -4194,6 +4381,7 @@ class SwarRoomViewModel(
   }
 
   fun sendEmojiReaction(item: EmojiCatalogItem) {
+    recordRoomUserActivity()
     if (SwarCatalogDefaults.isCpLoveEmojiCategory(item.category)) {
       val ownCp = SwarUserIdentity.findAcceptedCpForUser(currentUserId, acceptedCpLinks.value)
       if (ownCp == null) {
@@ -4221,6 +4409,7 @@ class SwarRoomViewModel(
     quantity: Int,
   ) {
     val room = activeRoom.value ?: return
+    recordRoomUserActivity()
     if (SwarCatalogDefaults.isCpLuckyGiftCategory(gift.category)) {
       val cpPartnerMatch = SwarUserIdentity.areAcceptedCpPartners(
         currentUserId,
@@ -4491,6 +4680,16 @@ class SwarRoomViewModel(
     const val HEARTBEAT_INTERVAL_MS = 7_000L
     const val PRESENCE_STALE_MS = 25_000L
     const val SEAT_STALE_MS = 28_000L
+    const val IDLE_AUTO_DISCONNECT_MS = 15L * 60L * 1000L
+
+    fun shouldAutoDisconnectForInactivity(
+      lastActivityAtMs: Long,
+      nowMs: Long,
+      idleTimeoutMs: Long = IDLE_AUTO_DISCONNECT_MS,
+    ): Boolean {
+      if (lastActivityAtMs <= 0L || idleTimeoutMs <= 0L) return false
+      return (nowMs - lastActivityAtMs) >= idleTimeoutMs
+    }
 
     fun isTimestampFresh(
       tsMillis: Long?,

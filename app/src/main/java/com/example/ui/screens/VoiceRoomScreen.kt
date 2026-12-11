@@ -111,6 +111,9 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -144,6 +147,7 @@ import com.example.data.model.RoomMessage
 import com.example.data.model.RoomPresenceMember
 import com.example.data.model.RoomRocketState
 import com.example.data.model.RoomSeat
+import com.example.data.model.SvipSystem
 import com.example.data.model.SwarUserIdentity
 import com.example.data.model.UserProfile
 import com.example.data.model.VoiceRoom
@@ -164,6 +168,7 @@ import com.example.ui.components.ProfileSideBadgesShowcaseCard
 import com.example.ui.components.RocketDetailsDialog
 import com.example.ui.components.RoomRocketCompactWidget
 import com.example.ui.components.RoomSettingsSheet
+import com.example.ui.components.SvipBadgePill
 import com.example.ui.components.TypingBannerChatBubble
 import com.example.ui.components.UserAvatar
 import androidx.compose.material.icons.filled.Favorite
@@ -384,6 +389,8 @@ fun VoiceRoomScreen(
   ) -> Unit = { _, _, _, onDone -> onDone() },
   onRemoveKickLog: (RoomKickLog) -> Unit = {},
   blockedUsersList: List<BlockedUserRecord> = emptyList(),
+  ownSvipLevel: Int = 0,
+  onUserRoomActivity: () -> Unit = {},
 ) {
   val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
   val coroutineScope = rememberCoroutineScope()
@@ -573,6 +580,7 @@ fun VoiceRoomScreen(
         currentUserAvatar = currentUserAvatar,
         currentUserEmail = currentUserEmail,
         userHp = effectiveOwnHp,
+        ownSvipLevel = ownSvipLevel,
         userProfiles = userProfiles,
         liveListeners = liveListeners,
         onOwnProfileClick = {
@@ -618,7 +626,20 @@ fun VoiceRoomScreen(
       )
     },
   ) {
-  Box(modifier = Modifier.fillMaxSize()) {
+  Box(
+    modifier = Modifier
+      .fillMaxSize()
+      .pointerInput(room.id) {
+        awaitPointerEventScope {
+          while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            if (event.changes.any { it.changedToDownIgnoreConsumed() }) {
+              onUserRoomActivity()
+            }
+          }
+        }
+      },
+  ) {
     // Full-bleed atmospheric background (Preset themes OR Host Custom Theme Background visible to everyone)
     when {
       room.themeBackgroundUrl.isNotBlank() -> {
@@ -960,6 +981,13 @@ fun VoiceRoomScreen(
                 baseEquippedFrame = occEquippedFrame,
               )
             } else ""
+            val occSvipLevel = if (occUid.isBlank()) {
+              0
+            } else if (occUid == currentUserId) {
+              maxOf(ownSvipLevel, SvipSystem.statusForProfile(userProfiles[occUid]).activeLevel)
+            } else {
+              SvipSystem.statusForProfile(userProfiles[occUid]).activeLevel
+            }
             val isCpPartnerSeated = SwarUserIdentity.findAcceptedCpForUser(occUid, acceptedCpLinks) != null
             HostSeatBadge(
               seat = topSeat,
@@ -968,6 +996,7 @@ fun VoiceRoomScreen(
               frameUrl = occFrameUrl,
               activeEmoji = topSeat.occupantUid.takeIf { it.isNotBlank() }?.let { activeSeatReactions[it] },
               isCpLinked = isCpPartnerSeated,
+              svipLevel = occSvipLevel,
               onClick = { openSeatOrProfileSheet(topSeat) },
             )
           }
@@ -1067,6 +1096,13 @@ fun VoiceRoomScreen(
                       baseEquippedFrame = occEquippedFrame,
                     )
                   } else ""
+                  val occSvipLevel = if (occUid.isBlank()) {
+                    0
+                  } else if (occUid == currentUserId) {
+                    maxOf(ownSvipLevel, SvipSystem.statusForProfile(userProfiles[occUid]).activeLevel)
+                  } else {
+                    SvipSystem.statusForProfile(userProfiles[occUid]).activeLevel
+                  }
                   val isCpPartnerSeated = SwarUserIdentity.findAcceptedCpForUser(occUid, acceptedCpLinks) != null
                   Box(
                     modifier = Modifier.weight(1f),
@@ -1078,6 +1114,7 @@ fun VoiceRoomScreen(
                       frameUrl = occFrameUrl,
                       activeEmoji = seat.occupantUid.takeIf { it.isNotBlank() }?.let { activeSeatReactions[it] },
                       isCpLinked = isCpPartnerSeated,
+                      svipLevel = occSvipLevel,
                       onClick = { openSeatOrProfileSheet(seat) },
                     )
                   }
@@ -1158,10 +1195,16 @@ fun VoiceRoomScreen(
             } else {
               ""
             }
+            val senderSvipLevel = if (msg.senderUid == currentUserId) {
+              maxOf(ownSvipLevel, SvipSystem.statusForProfile(userProfiles[msg.senderUid]).activeLevel)
+            } else {
+              SvipSystem.statusForProfile(userProfiles[msg.senderUid]).activeLevel
+            }
             RoomMessageBubble(
               message = msg,
               typingBannerUrl = senderTypingBannerUrl,
               emojiImageUrl = resolvedEmojiThumbUrl,
+              svipLevel = senderSvipLevel,
               onClick = if (msg.senderUid.isNotBlank()) {
                 {
                   selectedProfileTarget = RoomProfileTarget(
@@ -1533,7 +1576,12 @@ fun VoiceRoomScreen(
           borderWidth = 2.5.dp,
         )
 
-        // 2. Below DP: Name (+ Club Tag)
+        // 2. Below DP: Name (+ SVIP + Role + Club Tag)
+        val targetSvipLevel = if (isSelf) {
+          maxOf(ownSvipLevel, SvipSystem.statusForProfile(remoteProfile).activeLevel)
+        } else {
+          SvipSystem.statusForProfile(remoteProfile).activeLevel
+        }
         Row(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1546,6 +1594,9 @@ fun VoiceRoomScreen(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
+          if (targetSvipLevel > 0) {
+            SvipBadgePill(svipLevel = targetSvipLevel)
+          }
           if (profileTarget.uid == room.ownerId || profileTarget.uid in room.managerUids) {
             val roleLabel = if (profileTarget.uid == room.ownerId) "होस्ट" else "मैनेजर"
             Surface(
@@ -2329,6 +2380,7 @@ private fun RoomParticipantsDrawerSheet(
   currentUserAvatar: String,
   currentUserEmail: String = "",
   userHp: Long,
+  ownSvipLevel: Int = 0,
   userProfiles: Map<String, UserProfile>,
   liveListeners: List<RoomPresenceMember>,
   onOwnProfileClick: () -> Unit,
@@ -2345,6 +2397,23 @@ private fun RoomParticipantsDrawerSheet(
     SwarUserIdentity.numericIdForAccount(currentUserId, currentUserEmail)
   }
   val ownLevel = remember(userHp) { SwarUserIdentity.levelForCoins(userHp) }
+  fun memberSvip(uid: String): Int = if (uid == currentUserId) {
+    maxOf(ownSvipLevel, SvipSystem.statusForProfile(userProfiles[uid]).activeLevel)
+  } else {
+    SvipSystem.statusForProfile(userProfiles[uid]).activeLevel
+  }
+  val prioritizedSeatedMembers = remember(seatedMembers, userProfiles, ownSvipLevel) {
+    seatedMembers.sortedByDescending { seat ->
+      val lvl = memberSvip(seat.occupantUid)
+      if (lvl >= 3) lvl * 100 else 0
+    }
+  }
+  val prioritizedLiveListeners = remember(liveListeners, userProfiles, ownSvipLevel) {
+    liveListeners.sortedByDescending { participant ->
+      val lvl = memberSvip(participant.userId)
+      if (lvl >= 3) lvl * 100 else 0
+    }
+  }
 
   ModalDrawerSheet(
     drawerContainerColor = Color(0xFF140C29),
@@ -2488,16 +2557,17 @@ private fun RoomParticipantsDrawerSheet(
         )
       }
 
-      if (seatedMembers.isEmpty()) {
+      if (prioritizedSeatedMembers.isEmpty()) {
         Text(
           text = "अभी कोई सीट पर नहीं बैठा है।",
           style = MaterialTheme.typography.bodySmall,
           color = Color(0xFFB5ACDA),
         )
       } else {
-        seatedMembers.forEach { memberSeat ->
+        prioritizedSeatedMembers.forEach { memberSeat ->
           val isSelf = memberSeat.occupantUid == currentUserId
           val memberLevel = if (isSelf) ownLevel else SwarUserIdentity.levelForProfile(userProfiles[memberSeat.occupantUid])
+          val seatSvip = memberSvip(memberSeat.occupantUid)
           val seatLabel = when (memberSeat.seatIndex) {
             0L -> "होस्ट सीट 1"
             1L -> "होस्ट सीट 2"
@@ -2505,9 +2575,15 @@ private fun RoomParticipantsDrawerSheet(
           }
           Surface(
             onClick = { onSeatMemberClick(memberSeat) },
-            color = Color(0xFF211642),
+            color = if (seatSvip >= 3) Color(0xFF2B1C59) else Color(0xFF211642),
             shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+              .fillMaxWidth()
+              .then(
+                if (seatSvip >= 3) {
+                  Modifier.border(1.dp, SvipSystem.tierForLevel(seatSvip).rimColor.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+                } else Modifier
+              ),
           ) {
             Row(
               modifier = Modifier
@@ -2524,14 +2600,20 @@ private fun RoomParticipantsDrawerSheet(
               )
               Spacer(modifier = Modifier.width(10.dp))
               Column(modifier = Modifier.weight(1f)) {
-                Text(
-                  text = if (isSelf) "${memberSeat.occupantName} (आप)" else memberSeat.occupantName.ifBlank { "सदस्य" },
-                  style = MaterialTheme.typography.bodyMedium,
-                  color = Color.White,
-                  fontWeight = FontWeight.SemiBold,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                  Text(
+                    text = if (isSelf) "${memberSeat.occupantName} (आप)" else memberSeat.occupantName.ifBlank { "सदस्य" },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                  )
+                  if (seatSvip > 0) {
+                    SvipBadgePill(svipLevel = seatSvip)
+                  }
+                }
                 Text(
                   text = "$seatLabel • Lv.${memberLevel.level}",
                   style = MaterialTheme.typography.labelSmall,
@@ -2576,15 +2658,18 @@ private fun RoomParticipantsDrawerSheet(
             name = currentUserName.ifBlank { "आप" },
             avatarUrl = currentUserAvatar,
             subtitle = "लिसनर (आप) • Lv.${ownLevel.level}",
+            svipLevel = ownSvipLevel,
             onClick = onOwnProfileClick,
           )
         }
-        liveListeners.forEach { participant ->
+        prioritizedLiveListeners.forEach { participant ->
           val listenerLevel = SwarUserIdentity.levelForProfile(userProfiles[participant.userId])
+          val listenerSvip = memberSvip(participant.userId)
           DrawerListenerRow(
             name = participant.displayName.ifBlank { "श्रोता" },
             avatarUrl = participant.avatarUrl,
             subtitle = "लिसनर • Lv.${listenerLevel.level}",
+            svipLevel = listenerSvip,
             onClick = {
               onListenerMemberClick(
                 participant.userId,
@@ -2691,13 +2776,20 @@ private fun DrawerListenerRow(
   name: String,
   avatarUrl: String,
   subtitle: String,
+  svipLevel: Int = 0,
   onClick: () -> Unit = {},
 ) {
   Surface(
     onClick = onClick,
-    color = Color(0xFF1D1338),
+    color = if (svipLevel >= 3) Color(0xFF281A4E) else Color(0xFF1D1338),
     shape = RoundedCornerShape(12.dp),
-    modifier = Modifier.fillMaxWidth(),
+    modifier = Modifier
+      .fillMaxWidth()
+      .then(
+        if (svipLevel >= 3) {
+          Modifier.border(1.dp, SvipSystem.tierForLevel(svipLevel).rimColor.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+        } else Modifier
+      ),
   ) {
     Row(
       modifier = Modifier
@@ -2709,19 +2801,25 @@ private fun DrawerListenerRow(
         url = avatarUrl,
         name = name,
         size = 34.dp,
-        borderColor = SwarMint,
-        borderWidth = 1.dp,
+        borderColor = if (svipLevel >= 4) SvipSystem.tierForLevel(svipLevel).rimColor else SwarMint,
+        borderWidth = if (svipLevel >= 4) 1.8.dp else 1.dp,
       )
       Spacer(modifier = Modifier.width(10.dp))
       Column(modifier = Modifier.weight(1f)) {
-        Text(
-          text = name,
-          style = MaterialTheme.typography.bodyMedium,
-          color = Color.White,
-          fontWeight = FontWeight.Medium,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+          Text(
+            text = name,
+            style = MaterialTheme.typography.bodyMedium,
+            color = Color.White,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+          )
+          if (svipLevel > 0) {
+            SvipBadgePill(svipLevel = svipLevel)
+          }
+        }
         Text(
           text = subtitle,
           style = MaterialTheme.typography.labelSmall,
@@ -2746,11 +2844,14 @@ private fun HostSeatBadge(
   frameUrl: String = "",
   activeEmoji: ActiveSeatEmoji? = null,
   isCpLinked: Boolean = false,
+  svipLevel: Int = 0,
   onClick: () -> Unit,
 ) {
   val isOccupied = seat?.occupantUid?.isNotBlank() == true
   val isLocked = seat?.isLocked == true
   val speaking = isOccupied && (seat?.isSpeaking == true || localLevel > 0.08f)
+  val hasDynamicMic = isOccupied && svipLevel >= 2 && seat?.isMuted != true
+  val svipSpec = remember(svipLevel) { if (svipLevel > 0) SvipSystem.tierForLevel(svipLevel) else null }
   val pulseTransition = rememberInfiniteTransition(label = "hostPulse")
   val pulse by pulseTransition.animateFloat(
     initialValue = 1.0f,
@@ -2768,16 +2869,17 @@ private fun HostSeatBadge(
   ) {
     Box(contentAlignment = Alignment.Center) {
       if (isOccupied) {
-        if (speaking) {
+        if (speaking || hasDynamicMic) {
+          val ringColor = if (hasDynamicMic && svipSpec != null) svipSpec.wingGlow else SwarCyan
           Box(
             modifier = Modifier
               .size(56.dp)
               .graphicsLayer {
-                scaleX = pulse
-                scaleY = pulse
+                scaleX = if (speaking) pulse else (1f + (pulse - 1f) * 0.5f)
+                scaleY = if (speaking) pulse else (1f + (pulse - 1f) * 0.5f)
               }
               .clip(CircleShape)
-              .border(2.5.dp, SwarCyan, CircleShape)
+              .border(if (hasDynamicMic) 2.8.dp else 2.5.dp, ringColor, CircleShape)
           )
         }
         FramedUserAvatar(
@@ -2786,11 +2888,12 @@ private fun HostSeatBadge(
           avatarSize = 48.dp,
           frameUrl = frameUrl,
           borderColor = when {
+            svipLevel >= 4 && svipSpec != null -> svipSpec.rimColor
             isCpLinked -> Color(0xFFFF4081)
             speaking -> SwarMint
             else -> SwarGold
           },
-          borderWidth = if (isCpLinked) 2.2.dp else 1.8.dp,
+          borderWidth = if (svipLevel >= 4 || isCpLinked) 2.3.dp else 1.8.dp,
         )
         if (activeEmoji != null) {
           key(activeEmoji.messageId, activeEmoji.emojiId, activeEmoji.imageUrl, activeEmoji.symbol) {
@@ -2873,10 +2976,13 @@ private fun GuestSeatTile(
   frameUrl: String = "",
   activeEmoji: ActiveSeatEmoji? = null,
   isCpLinked: Boolean = false,
+  svipLevel: Int = 0,
   onClick: () -> Unit,
 ) {
   val isOccupied = seat.occupantUid.isNotBlank()
   val isSpeaking = seat.isSpeaking || localLevel > 0.08f
+  val hasDynamicMic = isOccupied && svipLevel >= 2 && !seat.isMuted
+  val svipSpec = remember(svipLevel) { if (svipLevel > 0) SvipSystem.tierForLevel(svipLevel) else null }
 
   Column(
     horizontalAlignment = Alignment.CenterHorizontally,
@@ -2886,17 +2992,37 @@ private fun GuestSeatTile(
   ) {
     Box(contentAlignment = Alignment.Center) {
       if (isOccupied) {
+        if ((isSpeaking || hasDynamicMic) && svipSpec != null) {
+          val pulseTransition = rememberInfiniteTransition(label = "guestMicPulse")
+          val auraScale by pulseTransition.animateFloat(
+            initialValue = 1.0f,
+            targetValue = 1.14f,
+            animationSpec = infiniteRepeatable(tween(580), RepeatMode.Reverse),
+            label = "guestAura",
+          )
+          Box(
+            modifier = Modifier
+              .size(52.dp)
+              .graphicsLayer {
+                scaleX = auraScale
+                scaleY = auraScale
+              }
+              .clip(CircleShape)
+              .border(2.2.dp, svipSpec.wingGlow, CircleShape),
+          )
+        }
         FramedUserAvatar(
           url = seat.occupantAvatarUrl,
           name = seat.occupantName,
           avatarSize = 46.dp,
           frameUrl = frameUrl,
           borderColor = when {
+            svipLevel >= 4 && svipSpec != null -> svipSpec.rimColor
             isCpLinked -> Color(0xFFFF4081)
             isSpeaking -> SwarCyan
             else -> Color(0x88FFFFFF)
           },
-          borderWidth = if (isCpLinked || isSpeaking) 2.2.dp else 1.dp,
+          borderWidth = if (svipLevel >= 4 || isCpLinked || isSpeaking) 2.2.dp else 1.dp,
         )
         if (activeEmoji != null) {
           key(activeEmoji.messageId, activeEmoji.emojiId, activeEmoji.imageUrl, activeEmoji.symbol) {
@@ -3027,6 +3153,7 @@ private fun RoomMessageBubble(
   message: RoomMessage,
   typingBannerUrl: String = "",
   emojiImageUrl: String = "",
+  svipLevel: Int = 0,
   onClick: (() -> Unit)? = null,
 ) {
   val tag = if (typingBannerUrl.isNotBlank()) {
@@ -3034,14 +3161,33 @@ private fun RoomMessageBubble(
   } else {
     "room_message_bubble_${message.id}"
   }
+  val combinedBadgeTag = remember(message.badgeTag, svipLevel) {
+    if (svipLevel > 0) {
+      listOf("SVIP$svipLevel", message.badgeTag.trim()).filter { it.isNotBlank() }.joinToString(" • ")
+    } else {
+      message.badgeTag
+    }
+  }
+  val svipBubbleModifier = if (svipLevel > 0 && typingBannerUrl.isBlank()) {
+    val spec = SvipSystem.tierForLevel(svipLevel)
+    Modifier
+      .border(
+        width = 1.2.dp,
+        brush = Brush.horizontalGradient(listOf(spec.shieldPrimary, spec.rimColor, spec.shieldSecondary)),
+        shape = RoundedCornerShape(14.dp),
+      )
+      .testTag(tag)
+  } else {
+    Modifier.testTag(tag)
+  }
   TypingBannerChatBubble(
     senderName = message.senderName,
     messageText = message.text,
-    badgeTag = message.badgeTag,
+    badgeTag = combinedBadgeTag,
     bannerUrl = typingBannerUrl,
     messageType = message.messageType,
     emojiImageUrl = emojiImageUrl,
-    modifier = Modifier.testTag(tag),
+    modifier = svipBubbleModifier,
     onClick = onClick,
   )
 }

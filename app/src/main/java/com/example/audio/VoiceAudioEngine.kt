@@ -22,6 +22,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -33,6 +34,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import java.util.concurrent.Executors
 import kotlin.math.sqrt
 
 /**
@@ -43,7 +45,12 @@ import kotlin.math.sqrt
  *   so seat/mic state can still be tested locally without crashing.
  */
 class VoiceAudioEngine(private val appContext: Context) {
+  private val agoraExecutor = Executors.newSingleThreadExecutor { runnable ->
+    Thread(runnable, "SwarAgoraWorker").apply { isDaemon = true }
+  }
+  private val agoraDispatcher = agoraExecutor.asCoroutineDispatcher()
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+  private val agoraScope = CoroutineScope(SupervisorJob() + agoraDispatcher)
   private var captureJob: Job? = null
   private var echoCanceler: AcousticEchoCanceler? = null
   private var noiseSuppressor: NoiseSuppressor? = null
@@ -60,11 +67,26 @@ class VoiceAudioEngine(private val appContext: Context) {
     get() = agoraTokenEndpoint.startsWith("https://") &&
       !agoraTokenEndpoint.contains("your-token-server.example.com", ignoreCase = true)
 
+  @Volatile
   private var rtcEngine: RtcEngine? = null
+
+  @Volatile
   private var activeChannelName: String? = null
+
+  @Volatile
+  private var desiredChannelName: String? = null
+
+  @Volatile
   private var tokenFetchJob: Job? = null
+
+  @Volatile
   private var lastJoinedRole: String = "subscriber"
+
+  @Volatile
   private var currentSpeakerEnabled: Boolean = true
+
+  @Volatile
+  private var isReleased: Boolean = false
 
   @Volatile
   private var currentBroadcasterMuted: Boolean = true
@@ -102,7 +124,11 @@ class VoiceAudioEngine(private val appContext: Context) {
   var monitorLoopbackEnabled: Boolean = false
     set(value) {
       field = value
-      runCatching { rtcEngine?.enableInEarMonitoring(value) }
+      if (!isReleased) {
+        agoraScope.launch {
+          runCatching { rtcEngine?.enableInEarMonitoring(value) }
+        }
+      }
     }
 
   private val rtcEventHandler = object : IRtcEngineEventHandler() {
@@ -110,13 +136,17 @@ class VoiceAudioEngine(private val appContext: Context) {
       Log.d(TAG, "Agora joined channel=$channel uid=$uid")
       _isAgoraConnected.value = true
       _agoraStatusText.value = "Agora लाइव वॉइस कनेक्टेड"
-      applySpeakerOutputAndRouting(rtcEngine)
+      if (!isReleased) {
+        agoraScope.launch { applySpeakerOutputAndRouting(rtcEngine) }
+      }
     }
 
     override fun onRejoinChannelSuccess(channel: String?, uid: Int, elapsed: Int) {
       _isAgoraConnected.value = true
       _agoraStatusText.value = "Agora लाइव वॉइस कनेक्टेड"
-      applySpeakerOutputAndRouting(rtcEngine)
+      if (!isReleased) {
+        agoraScope.launch { applySpeakerOutputAndRouting(rtcEngine) }
+      }
     }
 
     override fun onConnectionLost() {
@@ -147,13 +177,17 @@ class VoiceAudioEngine(private val appContext: Context) {
 
     override fun onTokenPrivilegeWillExpire(token: String?) {
       val channel = activeChannelName ?: return
-      if (!isTokenServerConfigured) return
+      if (!isTokenServerConfigured || isReleased) return
       scope.launch {
         val role = if (currentIsBroadcaster) "publisher" else "subscriber"
         fetchAgoraToken(channel, role)
           .onSuccess { fetched ->
-            rtcEngine?.renewToken(fetched.token)
-            lastJoinedRole = role
+            withContext(agoraDispatcher) {
+              if (!isReleased && activeChannelName == channel) {
+                rtcEngine?.renewToken(fetched.token)
+                lastJoinedRole = role
+              }
+            }
           }
           .onFailure { err ->
             Log.w(TAG, "Token renew warning: ${err.message}")
@@ -163,13 +197,17 @@ class VoiceAudioEngine(private val appContext: Context) {
 
     override fun onRequestToken() {
       val channel = activeChannelName ?: return
-      if (!isTokenServerConfigured) return
+      if (!isTokenServerConfigured || isReleased) return
       scope.launch {
         val role = if (currentIsBroadcaster) "publisher" else "subscriber"
         fetchAgoraToken(channel, role)
           .onSuccess { fetched ->
-            rtcEngine?.renewToken(fetched.token)
-            lastJoinedRole = role
+            withContext(agoraDispatcher) {
+              if (!isReleased && activeChannelName == channel) {
+                rtcEngine?.renewToken(fetched.token)
+                lastJoinedRole = role
+              }
+            }
           }
           .onFailure { err ->
             _agoraStatusText.value = "Agora टोकन नवीनीकरण विफल: ${err.message}"
@@ -219,61 +257,79 @@ class VoiceAudioEngine(private val appContext: Context) {
   }
 
   fun joinRoomVoice(roomId: String, isBroadcaster: Boolean, isMuted: Boolean) {
+    if (isReleased) return
     val safeChannel = roomId.replace(Regex("[^A-Za-z0-9_\\-]"), "_").take(64)
     if (safeChannel.isBlank()) return
     currentIsBroadcaster = isBroadcaster
     currentBroadcasterMuted = isMuted
+    desiredChannelName = safeChannel
 
     if (!isAgoraConfigured) {
       _agoraStatusText.value = "Agora App ID सेट नहीं है (AI Studio Secrets में AGORA_APP_ID जोड़ें)"
       return
     }
 
-    val engine = ensureAgoraEngine() ?: return
-    if (activeChannelName == safeChannel) {
-      updateSeatPublishState(isSeated = isBroadcaster, isMuted = isMuted)
-      return
-    }
     tokenFetchJob?.cancel()
-    if (activeChannelName != null) {
-      runCatching { engine.leaveChannel() }
-    }
-    activeChannelName = safeChannel
+    tokenFetchJob = null
 
-    if (!isTokenServerConfigured) {
-      val options = buildMediaOptions(
-        isBroadcaster = isBroadcaster,
-        isMuted = isMuted,
-        musicMixingActive = isMusicMixingActive,
-      )
-      val rc = engine.joinChannel(null, safeChannel, 0, options)
-      handleJoinResult(engine, rc, isBroadcaster, isMuted, "testing")
-      return
-    }
+    agoraScope.launch {
+      if (isReleased || desiredChannelName != safeChannel) return@launch
+      val engine = ensureAgoraEngine() ?: return@launch
+      if (isReleased || desiredChannelName != safeChannel) return@launch
+      if (activeChannelName == safeChannel) {
+        updateSeatPublishStateOnWorker(isSeated = currentIsBroadcaster, isMuted = currentBroadcasterMuted)
+        return@launch
+      }
+      if (activeChannelName != null) {
+        runCatching { engine.leaveChannel() }
+      }
+      runCatching {
+        engine.enableAudio()
+        applyAudioBandwidthProfile(engine)
+      }
+      activeChannelName = safeChannel
 
-    val requestedRole = if (isBroadcaster) "publisher" else "subscriber"
-    _agoraStatusText.value = "सुरक्षित Agora टोकन प्राप्त हो रहा है..."
-    tokenFetchJob = scope.launch {
-      fetchAgoraToken(safeChannel, requestedRole)
-        .onSuccess { fetched ->
-          if (activeChannelName != safeChannel) return@launch
-          val latestBroadcaster = currentIsBroadcaster
-          val latestMuted = currentBroadcasterMuted
-          lastJoinedRole = requestedRole
-          val options = buildMediaOptions(
-            isBroadcaster = latestBroadcaster,
-            isMuted = latestMuted,
-            musicMixingActive = isMusicMixingActive,
-          )
-          val rc = engine.joinChannel(fetched.token, safeChannel, fetched.uid, options)
-          handleJoinResult(engine, rc, latestBroadcaster, latestMuted, requestedRole)
-        }
-        .onFailure { err ->
-          if (activeChannelName == safeChannel) {
-            _isAgoraConnected.value = false
-            _agoraStatusText.value = "टोकन सर्वर त्रुटि: ${err.message ?: "कनेक्शन विफल"}"
+      val latestBroadcaster = currentIsBroadcaster
+      val latestMuted = currentBroadcasterMuted
+      if (!isTokenServerConfigured) {
+        val options = buildMediaOptions(
+          isBroadcaster = latestBroadcaster,
+          isMuted = latestMuted,
+          musicMixingActive = isMusicMixingActive,
+        )
+        val rc = engine.joinChannel(null, safeChannel, 0, options)
+        handleJoinResult(engine, rc, latestBroadcaster, latestMuted, "testing")
+        return@launch
+      }
+
+      val requestedRole = if (latestBroadcaster) "publisher" else "subscriber"
+      _agoraStatusText.value = "सुरक्षित Agora टोकन प्राप्त हो रहा है..."
+      tokenFetchJob = scope.launch {
+        fetchAgoraToken(safeChannel, requestedRole)
+          .onSuccess { fetched ->
+            withContext(agoraDispatcher) {
+              if (isReleased || activeChannelName != safeChannel || desiredChannelName != safeChannel) {
+                return@withContext
+              }
+              val currentBroadcaster = currentIsBroadcaster
+              val currentMuted = currentBroadcasterMuted
+              lastJoinedRole = requestedRole
+              val options = buildMediaOptions(
+                isBroadcaster = currentBroadcaster,
+                isMuted = currentMuted,
+                musicMixingActive = isMusicMixingActive,
+              )
+              val rc = engine.joinChannel(fetched.token, safeChannel, fetched.uid, options)
+              handleJoinResult(engine, rc, currentBroadcaster, currentMuted, requestedRole)
+            }
           }
-        }
+          .onFailure { err ->
+            if (!isReleased && activeChannelName == safeChannel && desiredChannelName == safeChannel) {
+              _isAgoraConnected.value = false
+              _agoraStatusText.value = "टोकन सर्वर त्रुटि: ${err.message ?: "कनेक्शन विफल"}"
+            }
+          }
+      }
     }
   }
 
@@ -316,29 +372,40 @@ class VoiceAudioEngine(private val appContext: Context) {
       _audioLevel.value = 0f
     }
 
-    val channel = activeChannelName
-    if (isAgoraConfigured && channel != null) {
-      val engine = rtcEngine ?: return
-      if (isTokenServerConfigured && isSeated && lastJoinedRole != "publisher") {
-        scope.launch {
-          fetchAgoraToken(channel, "publisher")
-            .onSuccess { fetched ->
-              if (activeChannelName == channel) {
-                engine.renewToken(fetched.token)
-                lastJoinedRole = "publisher"
-                applyRoleAndMediaOptions(engine, isSeated = true, isMuted = currentBroadcasterMuted)
-              }
-            }
-            .onFailure { err ->
-              _agoraStatusText.value = "स्पीकर टोकन अपडेट विफल: ${err.message}"
-            }
+    if (isAgoraConfigured) {
+      if (!isReleased) {
+        agoraScope.launch {
+          updateSeatPublishStateOnWorker(isSeated = currentIsBroadcaster, isMuted = currentBroadcasterMuted)
         }
-        return
       }
-      applyRoleAndMediaOptions(engine, isSeated = isSeated, isMuted = isMuted)
-    } else if (!isAgoraConfigured) {
+    } else {
       if (effectivePublish) startCapture() else stopCapture()
     }
+  }
+
+  private fun updateSeatPublishStateOnWorker(isSeated: Boolean, isMuted: Boolean) {
+    if (isReleased) return
+    val channel = activeChannelName ?: return
+    val engine = rtcEngine ?: return
+    if (isTokenServerConfigured && isSeated && lastJoinedRole != "publisher") {
+      scope.launch {
+        fetchAgoraToken(channel, "publisher")
+          .onSuccess { fetched ->
+            withContext(agoraDispatcher) {
+              if (!isReleased && activeChannelName == channel) {
+                engine.renewToken(fetched.token)
+                lastJoinedRole = "publisher"
+                applyRoleAndMediaOptions(engine, isSeated = currentIsBroadcaster, isMuted = currentBroadcasterMuted)
+              }
+            }
+          }
+          .onFailure { err ->
+            _agoraStatusText.value = "स्पीकर टोकन अपडेट विफल: ${err.message}"
+          }
+      }
+      return
+    }
+    applyRoleAndMediaOptions(engine, isSeated = isSeated, isMuted = isMuted)
   }
 
   private fun applyRoleAndMediaOptions(engine: RtcEngine, isSeated: Boolean, isMuted: Boolean) {
@@ -363,21 +430,39 @@ class VoiceAudioEngine(private val appContext: Context) {
     _isCapturing.value = policy.isMicCapturing
   }
 
+  fun hasActiveSession(): Boolean =
+    desiredChannelName != null || activeChannelName != null || _isAgoraConnected.value
+
   fun leaveRoomVoice() {
     tokenFetchJob?.cancel()
     tokenFetchJob = null
-    activeChannelName = null
-    lastJoinedRole = "subscriber"
+    desiredChannelName = null
     currentIsBroadcaster = false
     currentBroadcasterMuted = true
     isMusicMixingActive = false
     _isAgoraConnected.value = false
-    if (isAgoraConfigured) {
-      runCatching {
-        rtcEngine?.stopAudioMixing()
-        rtcEngine?.muteLocalAudioStream(true)
-        rtcEngine?.leaveChannel()
+    if (isAgoraConfigured && !isReleased) {
+      agoraScope.launch {
+        activeChannelName = null
+        lastJoinedRole = "subscriber"
+        runCatching {
+          rtcEngine?.stopAudioMixing()
+          rtcEngine?.muteLocalAudioStream(true)
+          rtcEngine?.enableLocalAudio(false)
+          rtcEngine?.setClientRole(Constants.CLIENT_ROLE_AUDIENCE)
+          rtcEngine?.leaveChannel()
+          rtcEngine?.disableAudio()
+        }
+        runCatching {
+          val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+          @Suppress("DEPRECATION")
+          audioManager?.isSpeakerphoneOn = false
+          audioManager?.mode = AudioManager.MODE_NORMAL
+        }
       }
+    } else {
+      activeChannelName = null
+      lastJoinedRole = "subscriber"
     }
     stopCapture()
     _agoraStatusText.value = if (isAgoraConfigured) "Agora लाइव वॉइस तैयार" else "Agora App ID आवश्यक है"
@@ -386,12 +471,13 @@ class VoiceAudioEngine(private val appContext: Context) {
   val canBroadcastMixingAudio: Boolean
     get() = isAgoraConfigured && _isAgoraConnected.value && currentIsBroadcaster && rtcEngine != null
 
-  fun startMusicMixing(filePath: String, volumePercent: Int): Boolean {
-    val engine = rtcEngine ?: return false
-    if (!canBroadcastMixingAudio) return false
+  suspend fun startMusicMixing(filePath: String, volumePercent: Int): Boolean = withContext(agoraDispatcher) {
+    if (isReleased) return@withContext false
+    val engine = rtcEngine ?: return@withContext false
+    if (!canBroadcastMixingAudio) return@withContext false
     val safeVol = volumePercent.coerceIn(0, 100)
     currentMusicVolumePercent = safeVol
-    return runCatching {
+    runCatching {
       isMusicMixingActive = true
       // Keep local audio publish stream active (with mic recording volume=0 if muted) so everyone hears the music
       applyRoleAndMediaOptions(
@@ -423,74 +509,84 @@ class VoiceAudioEngine(private val appContext: Context) {
 
   fun pauseMusicMixing() {
     isMusicMixingActive = false
-    runCatching {
-      val engine = rtcEngine ?: return
-      engine.pauseAudioMixing()
-      applyRoleAndMediaOptions(
-        engine = engine,
-        isSeated = currentIsBroadcaster,
-        isMuted = currentBroadcasterMuted,
-      )
+    if (isReleased) return
+    agoraScope.launch {
+      runCatching {
+        val engine = rtcEngine ?: return@launch
+        engine.pauseAudioMixing()
+        applyRoleAndMediaOptions(
+          engine = engine,
+          isSeated = currentIsBroadcaster,
+          isMuted = currentBroadcasterMuted,
+        )
+      }
     }
   }
 
   fun resumeMusicMixing() {
-    val engine = rtcEngine ?: return
-    if (!canBroadcastMixingAudio) return
+    if (isReleased || !canBroadcastMixingAudio) return
     isMusicMixingActive = true
-    runCatching {
-      applyRoleAndMediaOptions(
-        engine = engine,
-        isSeated = currentIsBroadcaster,
-        isMuted = currentBroadcasterMuted,
-      )
-      engine.resumeAudioMixing()
-      engine.adjustAudioMixingPublishVolume(currentMusicVolumePercent)
-      engine.adjustAudioMixingPlayoutVolume(if (currentSpeakerEnabled) currentMusicVolumePercent else 0)
+    agoraScope.launch {
+      if (isReleased) return@launch
+      val engine = rtcEngine ?: return@launch
+      runCatching {
+        applyRoleAndMediaOptions(
+          engine = engine,
+          isSeated = currentIsBroadcaster,
+          isMuted = currentBroadcasterMuted,
+        )
+        engine.resumeAudioMixing()
+        engine.adjustAudioMixingPublishVolume(currentMusicVolumePercent)
+        engine.adjustAudioMixingPlayoutVolume(if (currentSpeakerEnabled) currentMusicVolumePercent else 0)
+      }
     }
   }
 
   fun stopMusicMixing() {
     isMusicMixingActive = false
-    runCatching {
-      val engine = rtcEngine ?: return
-      engine.stopAudioMixing()
-      applyAudioBandwidthProfile(engine)
-      applyRoleAndMediaOptions(
-        engine = engine,
-        isSeated = currentIsBroadcaster,
-        isMuted = currentBroadcasterMuted,
-      )
+    if (isReleased) return
+    agoraScope.launch {
+      runCatching {
+        val engine = rtcEngine ?: return@launch
+        engine.stopAudioMixing()
+        applyAudioBandwidthProfile(engine)
+        applyRoleAndMediaOptions(
+          engine = engine,
+          isSeated = currentIsBroadcaster,
+          isMuted = currentBroadcasterMuted,
+        )
+      }
     }
   }
 
   fun setServerSaverEnabled(enabled: Boolean) {
     serverSaverEnabled = enabled
-    applyAudioBandwidthProfile(rtcEngine)
+    if (isReleased || !isAgoraConfigured) return
+    agoraScope.launch {
+      applyAudioBandwidthProfile(rtcEngine)
+    }
   }
 
   private fun applyAudioBandwidthProfile(engine: RtcEngine? = rtcEngine) {
     val activeEngine = engine ?: return
+    val cfg = resolveAudioProfileConfig(isMusicMixingActive = isMusicMixingActive)
     runCatching {
-      if (isMusicMixingActive) {
-        activeEngine.setAudioProfile(Constants.AUDIO_PROFILE_MUSIC_STANDARD, Constants.AUDIO_SCENARIO_CHATROOM)
-        activeEngine.setParameters("{\"che.audio.opus.dtx\":false}")
-      } else if (serverSaverEnabled) {
-        activeEngine.setAudioProfile(Constants.AUDIO_PROFILE_SPEECH_STANDARD, Constants.AUDIO_SCENARIO_CHATROOM)
-        activeEngine.setParameters("{\"che.audio.opus.dtx\":true}")
-      } else {
-        activeEngine.setAudioProfile(Constants.AUDIO_PROFILE_DEFAULT, Constants.AUDIO_SCENARIO_CHATROOM)
-        activeEngine.setParameters("{\"che.audio.opus.dtx\":false}")
-      }
+      activeEngine.setAudioProfile(cfg.audioProfile, cfg.audioScenario)
+      activeEngine.setParameters("{\"che.audio.opus.dtx\":${cfg.opusDtxEnabled}}")
+      activeEngine.setParameters("{\"che.audio.bitrate\":${cfg.targetBitrateBps}}")
+      activeEngine.setParameters("{\"che.audio.opus.bitrate\":${cfg.targetBitrateBps}}")
     }.onFailure { Log.w(TAG, "Audio bandwidth profile update warning: ${it.message}") }
   }
 
   fun setMusicMixingVolume(volumePercent: Int) {
     val safeVol = volumePercent.coerceIn(0, 100)
     currentMusicVolumePercent = safeVol
-    runCatching {
-      rtcEngine?.adjustAudioMixingPublishVolume(safeVol)
-      rtcEngine?.adjustAudioMixingPlayoutVolume(if (currentSpeakerEnabled) safeVol else 0)
+    if (isReleased) return
+    agoraScope.launch {
+      runCatching {
+        rtcEngine?.adjustAudioMixingPublishVolume(safeVol)
+        rtcEngine?.adjustAudioMixingPlayoutVolume(if (currentSpeakerEnabled) safeVol else 0)
+      }
     }
   }
 
@@ -574,7 +670,11 @@ class VoiceAudioEngine(private val appContext: Context) {
 
   fun setSpeakerphone(enabled: Boolean) {
     currentSpeakerEnabled = enabled
-    applySpeakerOutputAndRouting(rtcEngine)
+    if (!isReleased && isAgoraConfigured) {
+      agoraScope.launch {
+        applySpeakerOutputAndRouting(rtcEngine)
+      }
+    }
   }
 
   private fun applySpeakerOutputAndRouting(engine: RtcEngine? = rtcEngine) {
@@ -715,7 +815,7 @@ class VoiceAudioEngine(private val appContext: Context) {
   }
 
   fun stopCapture() {
-    if (isAgoraConfigured && activeChannelName != null) {
+    if (isAgoraConfigured && desiredChannelName != null) {
       updateSeatPublishState(isSeated = currentIsBroadcaster, isMuted = true)
     }
     captureJob?.cancel()
@@ -726,14 +826,34 @@ class VoiceAudioEngine(private val appContext: Context) {
   }
 
   fun release() {
-    leaveRoomVoice()
+    if (isReleased) return
+    isReleased = true
+    tokenFetchJob?.cancel()
+    tokenFetchJob = null
+    desiredChannelName = null
+    currentIsBroadcaster = false
+    currentBroadcasterMuted = true
+    isMusicMixingActive = false
+    _isAgoraConnected.value = false
+    stopCapture()
+    scope.cancel()
+    agoraScope.cancel()
     runCatching {
-      if (rtcEngine != null) {
-        RtcEngine.destroy()
-        rtcEngine = null
+      agoraExecutor.execute {
+        runCatching {
+          activeChannelName = null
+          lastJoinedRole = "subscriber"
+          rtcEngine?.stopAudioMixing()
+          rtcEngine?.muteLocalAudioStream(true)
+          rtcEngine?.leaveChannel()
+          if (rtcEngine != null) {
+            RtcEngine.destroy()
+            rtcEngine = null
+          }
+        }
+        runCatching { agoraExecutor.shutdown() }
       }
     }
-    scope.cancel()
   }
 
   internal data class AudioPublishPolicy(
@@ -745,15 +865,42 @@ class VoiceAudioEngine(private val appContext: Context) {
     val isMicCapturing: Boolean,
   )
 
+  internal data class AudioProfileConfig(
+    val audioProfile: Int,
+    val audioScenario: Int,
+    val targetBitrateBps: Int,
+    val opusDtxEnabled: Boolean,
+    val usesAiVoiceAgent: Boolean = false,
+  )
+
   internal companion object {
     const val TAG = "VoiceAudioEngine"
+    const val VOICE_CHAT_MIN_BITRATE_KBPS = 16
+    const val VOICE_CHAT_MAX_BITRATE_KBPS = 24
+    const val VOICE_CHAT_TARGET_BITRATE_BPS = 20_000
+    const val MUSIC_MIX_TARGET_BITRATE_BPS = 24_000
+    const val USES_AI_VOICE_AGENT = false
+
+    /**
+     * Standard RTC Audio only (no AI Voice Agent), optimized for lightweight 16-24 kbps voice chat
+     * with Opus DTX silence suppression enabled during voice conversation.
+     */
+    fun resolveAudioProfileConfig(isMusicMixingActive: Boolean): AudioProfileConfig {
+      return AudioProfileConfig(
+        audioProfile = Constants.AUDIO_PROFILE_SPEECH_STANDARD,
+        audioScenario = Constants.AUDIO_SCENARIO_CHATROOM,
+        targetBitrateBps = if (isMusicMixingActive) MUSIC_MIX_TARGET_BITRATE_BPS else VOICE_CHAT_TARGET_BITRATE_BPS,
+        opusDtxEnabled = !isMusicMixingActive,
+        usesAiVoiceAgent = USES_AI_VOICE_AGENT,
+      )
+    }
 
     /**
      * Resolves Agora publishing state:
      * - When seated and mic is unmuted: mic + optional music both publish.
      * - When seated and mic is muted WHILE music is playing: keep local audio stream unmuted with
      *   recordingSignalVolume=0 so music continues reaching every room listener while voice stays muted!
-     * - When seated and mic is muted WITHOUT music (or off seat): mute local stream completely.
+     * - When seated and mic is muted WITHOUT music (or off seat): mute local stream completely and stop capture/sending.
      */
     fun resolveAudioPublishPolicy(
       isSeated: Boolean,

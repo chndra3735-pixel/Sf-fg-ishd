@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +20,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -33,6 +36,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Diamond
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MeetingRoom
 import androidx.compose.material.icons.filled.MonetizationOn
@@ -89,6 +93,7 @@ import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.data.model.AdminCoinGrantSummary
 import com.example.data.model.AdminLevelUpdateSummary
+import com.example.data.model.SvipSystem
 import com.example.data.model.SwarUserIdentity
 import com.example.data.model.UserActivityLog
 import com.example.data.model.UserAuditProfile
@@ -240,6 +245,8 @@ fun AdminUserAuditDialog(
   isResettingTestData: Boolean = false,
   onResetAllTestData: () -> Unit = {},
   onDeleteSingleUser: (targetUid: String, targetName: String) -> Unit = { _, _ -> },
+  isRecordingSvipRecharge: Boolean = false,
+  onRecordSvipRechargeById: (numericId: String, amountInrText: String, bonusCoinsText: String) -> Unit = { _, _, _ -> },
 ) {
   var searchQuery by remember { mutableStateOf("") }
   var selectedDateKey by remember { mutableStateOf<String?>(null) }
@@ -475,7 +482,14 @@ fun AdminUserAuditDialog(
             val clean = coinIdInput.filter { it.isDigit() }
             if (clean.length == 10) userSummaries.firstOrNull { it.numericId == clean } else null
           }
+          val usersListState = rememberLazyListState()
+          LaunchedEffect(searchQuery) {
+            if (usersListState.firstVisibleItemIndex > 0 || usersListState.firstVisibleItemScrollOffset > 0) {
+              usersListState.scrollToItem(0)
+            }
+          }
           LazyColumn(
+            state = usersListState,
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier
@@ -497,6 +511,10 @@ fun AdminUserAuditDialog(
                   isUpdatingLevel = isUpdatingLevel,
                   lastLevelUpdateSummary = lastLevelUpdateSummary,
                   onSetLevel = { targetLvl -> onSetLevelById(coinIdInput, targetLvl) },
+                  isRecordingSvipRecharge = isRecordingSvipRecharge,
+                  onRecordSvipRecharge = { amountInrText ->
+                    onRecordSvipRechargeById(coinIdInput, amountInrText, coinAmountInput)
+                  },
                 )
               }
               item(key = "admin_fresh_start_reset_card") {
@@ -551,6 +569,10 @@ fun AdminUserAuditDialog(
                     isUpdatingLevel = isUpdatingLevel,
                     lastLevelUpdateSummary = lastLevelUpdateSummary,
                     onSetLevel = { targetLvl -> onSetLevelById(coinIdInput, targetLvl) },
+                    isRecordingSvipRecharge = isRecordingSvipRecharge,
+                    onRecordSvipRecharge = { amountInrText ->
+                      onRecordSvipRechargeById(coinIdInput, amountInrText, coinAmountInput)
+                    },
                   )
                 }
               }
@@ -579,6 +601,8 @@ fun AdminUserAuditDialog(
             canDeleteUser = selectedUser.userId != currentAdminUid,
             isResettingTestData = isResettingTestData,
             onRequestDeleteUser = { pendingDeleteUser = selectedUser },
+            isRecordingSvipRecharge = isRecordingSvipRecharge,
+            onRecordSvipRechargeById = onRecordSvipRechargeById,
           )
         }
       }
@@ -996,6 +1020,8 @@ private fun AdminCoinTopUpCard(
   isUpdatingLevel: Boolean = false,
   lastLevelUpdateSummary: AdminLevelUpdateSummary? = null,
   onSetLevel: (Int) -> Unit = {},
+  isRecordingSvipRecharge: Boolean = false,
+  onRecordSvipRecharge: (amountInrText: String) -> Unit = {},
 ) {
   val cleanId = coinIdInput.filter { it.isDigit() }
   val isValidId = cleanId.length == 10
@@ -1003,6 +1029,9 @@ private fun AdminCoinTopUpCard(
   val isValidAmount = parsedAmount != null && parsedAmount in 1L..999_999_999_999L
   val previewForCurrentId = lastCoinGrantSummary?.takeIf { it.numericId == cleanId && cleanId.length == 10 }
   val levelUpdateForCurrentId = lastLevelUpdateSummary?.takeIf { it.numericId == cleanId && cleanId.length == 10 }
+  var svipInrInput by remember(cleanId) { mutableStateOf("5000") }
+  val parsedSvipInr = svipInrInput.filter { it.isDigit() }.toLongOrNull()
+  val isValidSvipInr = parsedSvipInr != null && parsedSvipInr in 1L..99_999_999L
   var levelInput by remember(cleanId) {
     mutableStateOf(
       (levelUpdateForCurrentId?.newLevel ?: previewForCurrentId?.currentLevel ?: 1).toString()
@@ -1298,6 +1327,88 @@ private fun AdminCoinTopUpCard(
           )
         }
       }
+
+      HorizontalDivider(color = Color(0xFFE8ECF4))
+
+      // SVIP Real-Money INR Recharge Section (10-digit ID)
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Icon(Icons.Filled.Diamond, contentDescription = null, tint = Color(0xFF8E54E9), modifier = Modifier.size(18.dp))
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = "असली ₹ रीचार्ज व SVIP स्तर क्रेडिट (SVIP 1–5)",
+            style = MaterialTheme.typography.labelLarge,
+            color = Color(0xFF171A23),
+            fontWeight = FontWeight.ExtraBold,
+          )
+          val svipCurrentText = previewForCurrentId?.let {
+            "वर्तमान: SVIP ${it.svipLevel} (${SvipSystem.formatInr(it.svipCycleRechargeInr)} चक्र)"
+          } ?: "₹5K→SVIP1 • ₹10K→SVIP2 • ₹20K→SVIP3 • ₹50K→SVIP4 • ₹1L→SVIP5"
+          Text(
+            text = svipCurrentText,
+            style = MaterialTheme.typography.labelSmall,
+            color = Color(0xFF5D657A),
+          )
+        }
+      }
+
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        SvipSystem.tiers.forEach { tier ->
+          FilterChip(
+            selected = svipInrInput == tier.requiredInrMonthly.toString(),
+            onClick = { svipInrInput = tier.requiredInrMonthly.toString() },
+            label = {
+              Text(
+                text = "SVIP${tier.level} (${SvipSystem.formatInr(tier.requiredInrMonthly)})",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+              )
+            },
+            modifier = Modifier.testTag("audit_svip_preset_${tier.level}"),
+          )
+        }
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        OutlinedTextField(
+          value = svipInrInput,
+          onValueChange = { raw -> svipInrInput = raw.filter { it.isDigit() }.take(8) },
+          label = { Text("रीचार्ज राशि (₹)") },
+          singleLine = true,
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier
+            .weight(1f)
+            .testTag("audit_svip_inr_input"),
+        )
+        Button(
+          onClick = { onRecordSvipRecharge(svipInrInput) },
+          enabled = isValidId && isValidSvipInr && !isRecordingSvipRecharge,
+          colors = ButtonDefaults.buttonColors(
+            containerColor = Color(0xFF8E54E9),
+            contentColor = Color.White,
+          ),
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier.testTag("audit_svip_credit_button"),
+        ) {
+          if (isRecordingSvipRecharge) {
+            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+          } else {
+            Text("₹ रीचार्ज करें", fontWeight = FontWeight.ExtraBold)
+          }
+        }
+      }
     }
   }
 }
@@ -1319,9 +1430,12 @@ private fun AdminAuditUserDetailView(
   canDeleteUser: Boolean = false,
   isResettingTestData: Boolean = false,
   onRequestDeleteUser: () -> Unit = {},
+  isRecordingSvipRecharge: Boolean = false,
+  onRecordSvipRechargeById: (numericId: String, amountInrText: String, bonusCoinsText: String) -> Unit = { _, _, _ -> },
 ) {
   var showCoinBox by remember(user.userId) { mutableStateOf(false) }
   var detailCoinAmount by remember(user.userId) { mutableStateOf("1000") }
+  var detailSvipInrAmount by remember(user.userId) { mutableStateOf("5000") }
   val detailPreview = lastCoinGrantSummary?.takeIf { it.numericId == user.numericId }
   val detailLevelSummary = lastLevelUpdateSummary?.takeIf { it.numericId == user.numericId }
   var detailLevelInput by remember(user.userId) {
@@ -1649,6 +1763,63 @@ private fun AdminAuditUserDetailView(
                     color = Color(0xFF4527A0),
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                  )
+                }
+              }
+
+              HorizontalDivider(color = SwarGold.copy(alpha = 0.25f))
+
+              val parsedDetailSvipInr = detailSvipInrAmount.filter { it.isDigit() }.toLongOrNull()
+              val isDetailSvipValid = parsedDetailSvipInr != null && parsedDetailSvipInr in 1L..99_999_999L
+              Text(
+                text = "SVIP ₹ रीचार्ज (${detailPreview?.let { "SVIP ${it.svipLevel} • ${SvipSystem.formatInr(it.svipCycleRechargeInr)}" } ?: "SVIP 1–5"})",
+                style = MaterialTheme.typography.labelMedium,
+                color = Color(0xFF6A1B9A),
+                fontWeight = FontWeight.Bold,
+              )
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                SvipSystem.tiers.forEach { tier ->
+                  FilterChip(
+                    selected = detailSvipInrAmount == tier.requiredInrMonthly.toString(),
+                    onClick = { detailSvipInrAmount = tier.requiredInrMonthly.toString() },
+                    label = { Text("SVIP${tier.level}", style = MaterialTheme.typography.labelSmall) },
+                  )
+                }
+              }
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                OutlinedTextField(
+                  value = detailSvipInrAmount,
+                  onValueChange = { raw -> detailSvipInrAmount = raw.filter { it.isDigit() }.take(8) },
+                  label = { Text("रीचार्ज ₹") },
+                  singleLine = true,
+                  keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                  shape = RoundedCornerShape(10.dp),
+                  modifier = Modifier
+                    .weight(1f)
+                    .testTag("audit_detail_svip_inr_input"),
+                )
+                Button(
+                  onClick = { onRecordSvipRechargeById(user.numericId, detailSvipInrAmount, "0") },
+                  enabled = user.numericId.length == 10 && isDetailSvipValid && !isRecordingSvipRecharge,
+                  colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFF8E54E9),
+                    contentColor = Color.White,
+                  ),
+                  shape = RoundedCornerShape(10.dp),
+                  modifier = Modifier.testTag("audit_detail_svip_credit_button"),
+                ) {
+                  Text(
+                    text = if (isRecordingSvipRecharge) "..." else "₹ क्रेडिट",
+                    fontWeight = FontWeight.ExtraBold,
                   )
                 }
               }

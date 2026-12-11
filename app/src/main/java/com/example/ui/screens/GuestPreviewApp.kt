@@ -24,8 +24,7 @@ import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
-import androidx.activity.enableEdgeToEdge
+import androidx.core.view.WindowCompat
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -41,6 +40,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -76,7 +76,10 @@ import com.example.ui.components.MinimizedRoomFloatingBar
 import com.example.ui.theme.SwarCyan
 import com.example.ui.theme.SwarDeepNight
 import com.example.ui.viewmodel.UiState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private enum class BrowseTab {
   ROOMS,
@@ -93,8 +96,11 @@ fun GuestPreviewSwarRoomApp(
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
-  val credentialManager = remember(context) {
-    runCatching { CredentialManager.create(context) }.getOrNull()
+  var resolvedCredentialManager by remember(context) { mutableStateOf<CredentialManager?>(null) }
+  fun getOrCreateCredentialManager(): CredentialManager? {
+    return resolvedCredentialManager ?: runCatching { CredentialManager.create(context) }.getOrNull()?.also {
+      resolvedCredentialManager = it
+    }
   }
   val snackbarHostState = remember { SnackbarHostState() }
 
@@ -134,9 +140,11 @@ fun GuestPreviewSwarRoomApp(
   }
 
   LaunchedEffect(Unit) {
+    delay(150L)
+    val cm = withContext(Dispatchers.IO) { getOrCreateCredentialManager() }
     attemptAutoSignIn(
       context = context,
-      credentialManager = credentialManager,
+      credentialManager = cm,
       onAuthSuccess = {},
       onUnauthenticated = {},
       scope = scope,
@@ -148,7 +156,7 @@ fun GuestPreviewSwarRoomApp(
     isSigningIn = true
     onGoogleSignInClicked(
       context = context,
-      credentialManager = credentialManager,
+      credentialManager = getOrCreateCredentialManager(),
       onAuthSuccess = { isSigningIn = false },
       onAuthError = { msg ->
         isSigningIn = false
@@ -233,24 +241,26 @@ fun GuestPreviewSwarRoomApp(
 
   val activePreviewRoom = previewRoom
   val inPreviewVoiceRoom = activePreviewRoom != null && !isRoomMinimized
+  var appliedDarkSystemBars by remember { mutableStateOf(false) }
   LaunchedEffect(inPreviewVoiceRoom, context) {
+    if (inPreviewVoiceRoom == appliedDarkSystemBars) return@LaunchedEffect
     val activity = context as? ComponentActivity ?: return@LaunchedEffect
-    if (inPreviewVoiceRoom) {
-      activity.enableEdgeToEdge(
-        statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-        navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-      )
-    } else {
-      activity.enableEdgeToEdge(
-        statusBarStyle = SystemBarStyle.light(
-          android.graphics.Color.TRANSPARENT,
-          android.graphics.Color.TRANSPARENT,
-        ),
-        navigationBarStyle = SystemBarStyle.light(
-          android.graphics.Color.TRANSPARENT,
-          android.graphics.Color.TRANSPARENT,
-        ),
-      )
+    val window = activity.window ?: return@LaunchedEffect
+    val controller = WindowCompat.getInsetsController(window, window.decorView)
+    val useLightBars = !inPreviewVoiceRoom
+    controller.isAppearanceLightStatusBars = useLightBars
+    controller.isAppearanceLightNavigationBars = useLightBars
+    appliedDarkSystemBars = inPreviewVoiceRoom
+  }
+  DisposableEffect(context) {
+    onDispose {
+      if (appliedDarkSystemBars) {
+        val activity = context as? ComponentActivity ?: return@onDispose
+        val window = activity.window ?: return@onDispose
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.isAppearanceLightStatusBars = true
+        controller.isAppearanceLightNavigationBars = true
+      }
     }
   }
 

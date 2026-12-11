@@ -1,9 +1,14 @@
 package com.example.ui.screens
 
+import android.graphics.Matrix
+import android.graphics.SurfaceTexture
+import android.media.AudioAttributes
+import android.media.MediaPlayer
 import android.net.Uri
-import android.widget.MediaController
-import android.widget.VideoView
+import android.view.Surface
+import android.view.TextureView
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,7 +44,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -253,20 +260,9 @@ private fun MomentPostCard(
       ) {
         if (post.mediaType == "video") {
           if (isPlayingVideo) {
-            AndroidView(
-              factory = { ctx ->
-                VideoView(ctx).apply {
-                  setVideoURI(Uri.parse(post.mediaUrl))
-                  val controller = MediaController(ctx)
-                  controller.setAnchorView(this)
-                  setMediaController(controller)
-                  setOnPreparedListener { mp ->
-                    mp.isLooping = true
-                    start()
-                  }
-                }
-              },
-              modifier = Modifier.fillMaxSize(),
+            MomentVideoTexturePlayer(
+              videoUrl = post.mediaUrl,
+              onPlaybackFailed = { isPlayingVideo = false },
             )
           } else {
             Column(
@@ -321,6 +317,164 @@ private fun MomentPostCard(
           text = "${post.likesCount} पसंद",
           style = MaterialTheme.typography.labelLarge,
         )
+      }
+    }
+  }
+}
+
+@Composable
+private fun MomentVideoTexturePlayer(
+  videoUrl: String,
+  onPlaybackFailed: () -> Unit,
+) {
+  var mediaPlayerRef by remember(videoUrl) { mutableStateOf<MediaPlayer?>(null) }
+  var surfaceRef by remember(videoUrl) { mutableStateOf<Surface?>(null) }
+  var isPaused by remember(videoUrl) { mutableStateOf(false) }
+
+  fun applyFitTransform(textureView: TextureView, videoW: Int, videoH: Int) {
+    val viewW = textureView.width.toFloat()
+    val viewH = textureView.height.toFloat()
+    if (viewW <= 0f || viewH <= 0f || videoW <= 0 || videoH <= 0) return
+    val videoAspect = videoW.toFloat() / videoH.toFloat()
+    val viewAspect = viewW / viewH
+    val scaleX: Float
+    val scaleY: Float
+    if (videoAspect > viewAspect) {
+      scaleX = 1f
+      scaleY = viewAspect / videoAspect
+    } else {
+      scaleX = videoAspect / viewAspect
+      scaleY = 1f
+    }
+    val matrix = Matrix().apply {
+      setScale(scaleX, scaleY, viewW / 2f, viewH / 2f)
+    }
+    textureView.setTransform(matrix)
+  }
+
+  DisposableEffect(videoUrl) {
+    onDispose {
+      runCatching {
+        mediaPlayerRef?.setSurface(null)
+        mediaPlayerRef?.stop()
+      }
+      runCatching { mediaPlayerRef?.release() }
+      mediaPlayerRef = null
+      runCatching { surfaceRef?.release() }
+      surfaceRef = null
+    }
+  }
+
+  Box(
+    modifier = Modifier
+      .fillMaxSize()
+      .clickable {
+        val mp = mediaPlayerRef ?: return@clickable
+        runCatching {
+          if (mp.isPlaying) {
+            mp.pause()
+            isPaused = true
+          } else {
+            mp.start()
+            isPaused = false
+          }
+        }
+      },
+    contentAlignment = Alignment.Center,
+  ) {
+    key(videoUrl) {
+      AndroidView(
+        factory = { ctx ->
+          TextureView(ctx).apply {
+            isOpaque = true
+            var videoWidth = 0
+            var videoHeight = 0
+            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+              override fun onSurfaceTextureAvailable(
+                surfaceTexture: SurfaceTexture,
+                width: Int,
+                height: Int,
+              ) {
+                val videoSurface = Surface(surfaceTexture)
+                surfaceRef = videoSurface
+                val player = MediaPlayer()
+                mediaPlayerRef = player
+                runCatching {
+                  player.setAudioAttributes(
+                    AudioAttributes.Builder()
+                      .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                      .setUsage(AudioAttributes.USAGE_MEDIA)
+                      .build(),
+                  )
+                  player.setSurface(videoSurface)
+                  player.setDataSource(ctx, Uri.parse(videoUrl))
+                  player.isLooping = true
+                  player.setOnVideoSizeChangedListener { _, vw, vh ->
+                    videoWidth = vw
+                    videoHeight = vh
+                    post { applyFitTransform(this@apply, vw, vh) }
+                  }
+                  player.setOnPreparedListener { mp ->
+                    videoWidth = mp.videoWidth
+                    videoHeight = mp.videoHeight
+                    mp.start()
+                    isPaused = false
+                    post { applyFitTransform(this@apply, mp.videoWidth, mp.videoHeight) }
+                  }
+                  player.setOnErrorListener { _, _, _ ->
+                    onPlaybackFailed()
+                    true
+                  }
+                  player.prepareAsync()
+                }.onFailure {
+                  onPlaybackFailed()
+                }
+              }
+
+              override fun onSurfaceTextureSizeChanged(
+                surfaceTexture: SurfaceTexture,
+                width: Int,
+                height: Int,
+              ) {
+                if (videoWidth > 0 && videoHeight > 0) {
+                  applyFitTransform(this@apply, videoWidth, videoHeight)
+                }
+              }
+
+              override fun onSurfaceTextureDestroyed(surfaceTexture: SurfaceTexture): Boolean {
+                runCatching {
+                  mediaPlayerRef?.setSurface(null)
+                  mediaPlayerRef?.stop()
+                }
+                runCatching { mediaPlayerRef?.release() }
+                mediaPlayerRef = null
+                runCatching { surfaceRef?.release() }
+                surfaceRef = null
+                return true
+              }
+
+              override fun onSurfaceTextureUpdated(surfaceTexture: SurfaceTexture) = Unit
+            }
+          }
+        },
+        modifier = Modifier.fillMaxSize(),
+      )
+    }
+
+    if (isPaused) {
+      Surface(
+        shape = CircleShape,
+        color = SwarCyan.copy(alpha = 0.9f),
+        modifier = Modifier.size(52.dp),
+      ) {
+        Box(contentAlignment = Alignment.Center) {
+          Icon(
+            imageVector = Icons.Filled.PlayArrow,
+            contentDescription = "वीडियो चलाएं",
+            tint = SwarDeepNight,
+            modifier = Modifier.size(30.dp),
+          )
+        }
       }
     }
   }

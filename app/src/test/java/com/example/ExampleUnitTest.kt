@@ -1420,5 +1420,164 @@ class ExampleUnitTest {
     assertEquals("🥳", resolvedLegacy.symbol)
     assertEquals("", resolvedLegacy.imageUrl)
   }
+
+  @Test
+  fun svipSystem_enforcesMonthlyInrTargetsUpgradesRakhenAndStarNeeche() {
+    val t0 = 1_700_000_000_000L
+    val thirtyDays = com.example.data.model.SvipSystem.VALIDITY_MS
+
+    // 1. SVIP 1 unlocks on ₹5,000 recharge with 30-day validity & progress reset
+    val s1 = com.example.data.model.SvipSystem.applyInrRecharge(
+      currentLevel = 0L,
+      cycleRechargeInr = 0L,
+      cycleStartMs = 0L,
+      cycleEndMs = 0L,
+      totalRechargeInr = 0L,
+      addedInr = 5_000L,
+      nowMs = t0,
+    )
+    assertEquals(1L, s1.svipLevel)
+    assertEquals(0L, s1.cycleRechargeInr)
+    assertEquals(t0 + thirtyDays, s1.cycleEndMs)
+    assertEquals(5_000L, s1.totalRechargeInr)
+
+    // 2. Partial recharge within 30 days tracks progress without premature upgrade
+    val partial = com.example.data.model.SvipSystem.applyInrRecharge(
+      currentLevel = s1.svipLevel,
+      cycleRechargeInr = s1.cycleRechargeInr,
+      cycleStartMs = s1.cycleStartMs,
+      cycleEndMs = s1.cycleEndMs,
+      totalRechargeInr = s1.totalRechargeInr,
+      addedInr = 6_000L,
+      nowMs = t0 + 5L * com.example.data.model.SvipSystem.DAY_MS,
+    )
+    assertEquals(1L, partial.svipLevel)
+    assertEquals(6_000L, partial.cycleRechargeInr)
+
+    // 3. Completing ₹10,000 within 30 days immediately upgrades to SVIP 2 & resets 30d validity + progress
+    val tUpgrade2 = t0 + 10L * com.example.data.model.SvipSystem.DAY_MS
+    val s2 = com.example.data.model.SvipSystem.applyInrRecharge(
+      currentLevel = partial.svipLevel,
+      cycleRechargeInr = partial.cycleRechargeInr,
+      cycleStartMs = partial.cycleStartMs,
+      cycleEndMs = partial.cycleEndMs,
+      totalRechargeInr = partial.totalRechargeInr,
+      addedInr = 4_000L,
+      nowMs = tUpgrade2,
+    )
+    assertEquals(2L, s2.svipLevel)
+    assertEquals(0L, s2.cycleRechargeInr)
+    assertEquals(tUpgrade2 + thirtyDays, s2.cycleEndMs)
+
+    // 4. Subsequent upgrades: ₹20K->SVIP3, ₹50K->SVIP4, ₹1L->SVIP5
+    val s3 = com.example.data.model.SvipSystem.applyInrRecharge(s2.svipLevel, 0L, s2.cycleStartMs, s2.cycleEndMs, s2.totalRechargeInr, 20_000L, tUpgrade2 + 1000L)
+    assertEquals(3L, s3.svipLevel)
+    val s4 = com.example.data.model.SvipSystem.applyInrRecharge(s3.svipLevel, 0L, s3.cycleStartMs, s3.cycleEndMs, s3.totalRechargeInr, 50_000L, tUpgrade2 + 2000L)
+    assertEquals(4L, s4.svipLevel)
+    val s5 = com.example.data.model.SvipSystem.applyInrRecharge(s4.svipLevel, 0L, s4.cycleStartMs, s4.cycleEndMs, s4.totalRechargeInr, 100_000L, tUpgrade2 + 3000L)
+    assertEquals(5L, s5.svipLevel)
+    assertEquals(7_000_000L, com.example.data.model.SvipSystem.rewardCoinsForLevel(5))
+
+    // 5. Rakhen: on SVIP 2, cycle recharge ₹12,000 (>= ₹10,000 keep target) renews SVIP 2 & resets progress on expiry
+    val rakhen = com.example.data.model.SvipSystem.settleExpiredCycles(
+      currentLevel = 2L,
+      cycleRechargeInr = 12_000L,
+      cycleStartMs = t0,
+      cycleEndMs = t0 + thirtyDays,
+      totalRechargeInr = 27_000L,
+      nowMs = t0 + thirtyDays + 1000L,
+    )
+    assertTrue(rakhen.wasChanged)
+    assertEquals(2L, rakhen.svipLevel)
+    assertEquals(0L, rakhen.cycleRechargeInr)
+    assertEquals(t0 + thirtyDays * 2L, rakhen.cycleEndMs)
+
+    // 6. Star Neeche: missing target on SVIP 3 drops to SVIP 2
+    val demote3to2 = com.example.data.model.SvipSystem.settleExpiredCycles(
+      currentLevel = 3L,
+      cycleRechargeInr = 9_999L,
+      cycleStartMs = t0,
+      cycleEndMs = t0 + thirtyDays,
+      totalRechargeInr = 45_000L,
+      nowMs = t0 + thirtyDays + 1000L,
+    )
+    assertEquals(2L, demote3to2.svipLevel)
+    assertEquals(0L, demote3to2.cycleRechargeInr)
+
+    // 7. Star Neeche: missing ₹5,000 target on SVIP 1 removes SVIP 1 -> level 0
+    val removeSvip1 = com.example.data.model.SvipSystem.settleExpiredCycles(
+      currentLevel = 1L,
+      cycleRechargeInr = 4_500L,
+      cycleStartMs = t0,
+      cycleEndMs = t0 + thirtyDays,
+      totalRechargeInr = 9_500L,
+      nowMs = t0 + thirtyDays + 1000L,
+    )
+    assertTrue(removeSvip1.removedSvip1)
+    assertEquals(0L, removeSvip1.svipLevel)
+    assertEquals(0L, removeSvip1.cycleEndMs)
+  }
+
+  @Test
+  fun agoraAudioProfile_usesStandardRtcVoiceLowBitrateWithoutAiAgent() {
+    val speechCfg = com.example.audio.VoiceAudioEngine.resolveAudioProfileConfig(
+      isMusicMixingActive = false,
+    )
+    assertEquals(io.agora.rtc2.Constants.AUDIO_PROFILE_SPEECH_STANDARD, speechCfg.audioProfile)
+    assertEquals(io.agora.rtc2.Constants.AUDIO_SCENARIO_CHATROOM, speechCfg.audioScenario)
+    assertTrue(speechCfg.targetBitrateBps in 16_000..24_000)
+    assertEquals(20_000, speechCfg.targetBitrateBps)
+    assertTrue(speechCfg.opusDtxEnabled)
+    assertFalse(speechCfg.usesAiVoiceAgent)
+    assertFalse(com.example.audio.VoiceAudioEngine.USES_AI_VOICE_AGENT)
+
+    val musicCfg = com.example.audio.VoiceAudioEngine.resolveAudioProfileConfig(
+      isMusicMixingActive = true,
+    )
+    assertTrue(musicCfg.targetBitrateBps in 16_000..24_000)
+    assertFalse(musicCfg.opusDtxEnabled)
+    assertFalse(musicCfg.usesAiVoiceAgent)
+  }
+
+  @Test
+  fun idleAutoDisconnect_triggersAfterFifteenMinutesOfInactivityAndResetsWhenActive() {
+    val fifteenMinutesMs = 15L * 60L * 1000L
+    assertEquals(fifteenMinutesMs, com.example.ui.viewmodel.SwarRoomViewModel.IDLE_AUTO_DISCONNECT_MS)
+
+    val joinedAt = 1_700_000_000_000L
+    assertFalse(
+      com.example.ui.viewmodel.SwarRoomViewModel.shouldAutoDisconnectForInactivity(
+        lastActivityAtMs = 0L,
+        nowMs = joinedAt + fifteenMinutesMs,
+      )
+    )
+    assertFalse(
+      com.example.ui.viewmodel.SwarRoomViewModel.shouldAutoDisconnectForInactivity(
+        lastActivityAtMs = joinedAt,
+        nowMs = joinedAt + fifteenMinutesMs - 1_000L,
+      )
+    )
+    assertTrue(
+      com.example.ui.viewmodel.SwarRoomViewModel.shouldAutoDisconnectForInactivity(
+        lastActivityAtMs = joinedAt,
+        nowMs = joinedAt + fifteenMinutesMs,
+      )
+    )
+
+    // User speaks or performs an action at minute 10 -> timer resets for another 15 minutes
+    val activityAtMin10 = joinedAt + (10L * 60L * 1000L)
+    assertFalse(
+      com.example.ui.viewmodel.SwarRoomViewModel.shouldAutoDisconnectForInactivity(
+        lastActivityAtMs = activityAtMin10,
+        nowMs = joinedAt + (24L * 60L * 1000L),
+      )
+    )
+    assertTrue(
+      com.example.ui.viewmodel.SwarRoomViewModel.shouldAutoDisconnectForInactivity(
+        lastActivityAtMs = activityAtMin10,
+        nowMs = activityAtMin10 + fifteenMinutesMs,
+      )
+    )
+  }
 }
 

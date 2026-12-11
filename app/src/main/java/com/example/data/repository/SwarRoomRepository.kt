@@ -25,6 +25,8 @@ import com.example.data.model.RoomMessage
 import com.example.data.model.RoomPresenceMember
 import com.example.data.model.RoomRocketState
 import com.example.data.model.RoomSeat
+import com.example.data.model.SvipRechargeRecord
+import com.example.data.model.SvipSystem
 import com.example.data.model.SwarCatalogDefaults
 import com.example.data.model.SwarUserIdentity
 import com.example.data.model.UserActivityLog
@@ -3114,6 +3116,13 @@ class SwarRoomRepository(
     val currentCoins = snap.getLong("coins") ?: 0L
     val currentHp = (snap.getLong("hp") ?: 0L).coerceAtLeast(0L)
     val currentLevel = SwarUserIdentity.levelForCoins(currentHp).level
+    val settledSvip = SvipSystem.settleExpiredCycles(
+      currentLevel = snap.getLong("svipLevel") ?: 0L,
+      cycleRechargeInr = snap.getLong("svipCycleRechargeInr") ?: 0L,
+      cycleStartMs = snap.getLong("svipCycleStartMs") ?: 0L,
+      cycleEndMs = snap.getLong("svipCycleEndMs") ?: 0L,
+      totalRechargeInr = snap.getLong("svipTotalRechargeInr") ?: 0L,
+    )
     AdminCoinGrantSummary(
       targetUid = target.userId,
       numericId = cleanId,
@@ -3124,6 +3133,9 @@ class SwarRoomRepository(
       newBalance = currentCoins,
       currentHp = currentHp,
       currentLevel = currentLevel,
+      svipLevel = settledSvip.svipLevel.toInt(),
+      svipCycleRechargeInr = settledSvip.cycleRechargeInr,
+      addedInr = 0L,
     )
   }
 
@@ -3148,6 +3160,13 @@ class SwarRoomRepository(
         val prevCoins = (userSnap.getLong("coins") ?: 0L).coerceAtLeast(0L)
         val currentHp = (userSnap.getLong("hp") ?: 0L).coerceAtLeast(0L)
         val currentLevel = SwarUserIdentity.levelForCoins(currentHp).level
+        val settledSvip = SvipSystem.settleExpiredCycles(
+          currentLevel = userSnap.getLong("svipLevel") ?: 0L,
+          cycleRechargeInr = userSnap.getLong("svipCycleRechargeInr") ?: 0L,
+          cycleStartMs = userSnap.getLong("svipCycleStartMs") ?: 0L,
+          cycleEndMs = userSnap.getLong("svipCycleEndMs") ?: 0L,
+          totalRechargeInr = userSnap.getLong("svipTotalRechargeInr") ?: 0L,
+        )
         val nextCoins = (prevCoins + amountToAdd).coerceIn(prevCoins, 999_999_999_999L)
         val actualAdded = (nextCoins - prevCoins).coerceAtLeast(0L)
         if (actualAdded <= 0L) {
@@ -3170,7 +3189,220 @@ class SwarRoomRepository(
           newBalance = nextCoins,
           currentHp = currentHp,
           currentLevel = currentLevel,
+          svipLevel = settledSvip.svipLevel.toInt(),
+          svipCycleRechargeInr = settledSvip.cycleRechargeInr,
+          addedInr = 0L,
         )
+      }.await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, userRef.path)
+      throw e
+    }
+  }
+
+  // --- SVIP Real-Money (₹) Recharge, 30-Day Cycle Settlement & Gold Coin Reward ---
+
+  fun observeMySvipRecharges(): Flow<List<SvipRechargeRecord>> = flow {
+    val uid = requireUserId()
+    val query = db.collection("svip_recharges").whereEqualTo("userId", uid)
+    emitAll(
+      query.snapshots()
+        .map { snapshot ->
+          snapshot.toObjects(SvipRechargeRecord::class.java, ServerTimestampBehavior.ESTIMATE)
+            .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+        }
+        .catch { error -> handleFlowError(error, OperationType.LIST, "svip_recharges", uid); throw error }
+    )
+  }
+
+  suspend fun recordInrRechargeByNumericId(
+    numericId: String,
+    amountInr: Long,
+    bonusCoins: Long = 0L,
+    note: String = "",
+  ): Result<AdminCoinGrantSummary> = runCatching {
+    val actorUid = requireUserId()
+    val cleanId = numericId.filter { it.isDigit() }
+    require(cleanId.length == 10) { "कृपया सही 10 अंकों की ID दर्ज करें।" }
+    require(amountInr in 1L..99_999_999L) { "कृपया ₹1 से ₹9,99,99,999 के बीच सही रीचार्ज राशि दर्ज करें।" }
+    val safeBonusCoins = bonusCoins.coerceIn(0L, 999_999_999_999L)
+    val safeNote = note.trim().take(160)
+
+    val target = resolveUserForAdminCoinAction(cleanId)
+    val userRef = db.collection("users").document(target.userId)
+    val rechargeId = "svip_${UUID.randomUUID().toString().replace("-", "").take(18)}"
+    val rechargeRef = db.collection("svip_recharges").document(rechargeId)
+
+    try {
+      db.runTransaction { tx ->
+        val userSnap = tx.get(userRef)
+        if (!userSnap.exists()) {
+          throw IllegalStateException("इस यूज़र की वॉलेट प्रोफ़ाइल अभी सक्रिय नहीं है।")
+        }
+        val prevLevel = (userSnap.getLong("svipLevel") ?: 0L).coerceIn(0L, SvipSystem.MAX_SVIP_LEVEL.toLong())
+        val prevCycleInr = (userSnap.getLong("svipCycleRechargeInr") ?: 0L).coerceAtLeast(0L)
+        val prevStartMs = (userSnap.getLong("svipCycleStartMs") ?: 0L).coerceAtLeast(0L)
+        val prevEndMs = (userSnap.getLong("svipCycleEndMs") ?: 0L).coerceAtLeast(0L)
+        val prevTotalInr = (userSnap.getLong("svipTotalRechargeInr") ?: 0L).coerceAtLeast(0L)
+        val nowMs = System.currentTimeMillis()
+
+        val transition = SvipSystem.applyInrRecharge(
+          currentLevel = prevLevel,
+          cycleRechargeInr = prevCycleInr,
+          cycleStartMs = prevStartMs,
+          cycleEndMs = prevEndMs,
+          totalRechargeInr = prevTotalInr,
+          addedInr = amountInr,
+          nowMs = nowMs,
+        )
+
+        val safeCycleInr = transition.cycleRechargeInr.coerceIn(0L, 99_999_999L)
+        val safeTotalInr = transition.totalRechargeInr.coerceIn(prevTotalInr, 999_999_999L)
+        val prevCoins = (userSnap.getLong("coins") ?: 0L).coerceAtLeast(0L)
+        val nextCoins = if (safeBonusCoins > 0L) {
+          (prevCoins + safeBonusCoins).coerceIn(prevCoins, 999_999_999_999L)
+        } else {
+          prevCoins
+        }
+        val actualBonusAdded = (nextCoins - prevCoins).coerceAtLeast(0L)
+        val currentHp = (userSnap.getLong("hp") ?: 0L).coerceAtLeast(0L)
+        val currentUserLevel = SwarUserIdentity.levelForCoins(currentHp).level
+        val displayName = (userSnap.getString("displayName")?.ifBlank { target.displayName } ?: target.displayName)
+          .ifBlank { "Swar User" }
+          .take(40)
+        val avatarUrl = userSnap.getString("avatarUrl")?.ifBlank { target.avatarUrl } ?: target.avatarUrl
+
+        val userUpdate = mutableMapOf<String, Any>(
+          "svipLevel" to transition.svipLevel,
+          "svipCycleRechargeInr" to safeCycleInr,
+          "svipCycleStartMs" to transition.cycleStartMs,
+          "svipCycleEndMs" to transition.cycleEndMs,
+          "svipTotalRechargeInr" to safeTotalInr,
+          "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        if (actualBonusAdded > 0L) {
+          userUpdate["coins"] = nextCoins
+        }
+        tx.update(userRef, userUpdate)
+
+        val recordPayload = mapOf(
+          "userId" to target.userId,
+          "numericId" to cleanId.take(20),
+          "displayName" to displayName,
+          "amountInr" to amountInr,
+          "bonusCoinsGranted" to actualBonusAdded,
+          "previousSvipLevel" to prevLevel,
+          "newSvipLevel" to transition.svipLevel,
+          "cycleStartMs" to transition.cycleStartMs,
+          "cycleEndMs" to transition.cycleEndMs,
+          "actorUid" to actorUid,
+          "note" to safeNote,
+          "createdAt" to FieldValue.serverTimestamp(),
+        )
+        tx.set(rechargeRef, recordPayload)
+
+        AdminCoinGrantSummary(
+          targetUid = target.userId,
+          numericId = cleanId,
+          displayName = displayName,
+          avatarUrl = avatarUrl,
+          previousCoins = prevCoins,
+          addedCoins = actualBonusAdded,
+          newBalance = nextCoins,
+          currentHp = currentHp,
+          currentLevel = currentUserLevel,
+          svipLevel = transition.svipLevel.toInt(),
+          svipCycleRechargeInr = safeCycleInr,
+          addedInr = amountInr,
+        )
+      }.await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, userRef.path)
+      throw e
+    }
+  }
+
+  suspend fun settleSvipCycleIfNeeded(
+    uid: String,
+    nowMs: Long = System.currentTimeMillis(),
+  ): Result<Boolean> = runCatching {
+    val activeUid = requireUserId()
+    val targetUid = uid.trim().ifBlank { activeUid }
+    require(targetUid == activeUid) { "केवल अपने खाते का SVIP चक्र अपडेट कर सकते हैं।" }
+    val userRef = db.collection("users").document(targetUid)
+    try {
+      db.runTransaction { tx ->
+        val snap = tx.get(userRef)
+        if (!snap.exists()) return@runTransaction false
+        val transition = SvipSystem.settleExpiredCycles(
+          currentLevel = snap.getLong("svipLevel") ?: 0L,
+          cycleRechargeInr = snap.getLong("svipCycleRechargeInr") ?: 0L,
+          cycleStartMs = snap.getLong("svipCycleStartMs") ?: 0L,
+          cycleEndMs = snap.getLong("svipCycleEndMs") ?: 0L,
+          totalRechargeInr = snap.getLong("svipTotalRechargeInr") ?: 0L,
+          nowMs = nowMs,
+        )
+        if (!transition.wasChanged) return@runTransaction false
+        tx.update(
+          userRef,
+          mapOf(
+            "svipLevel" to transition.svipLevel,
+            "svipCycleRechargeInr" to transition.cycleRechargeInr,
+            "svipCycleStartMs" to transition.cycleStartMs,
+            "svipCycleEndMs" to transition.cycleEndMs,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          ),
+        )
+        true
+      }.await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, userRef.path)
+      throw e
+    }
+  }
+
+  suspend fun claimSvipGoldReward(): Result<Long> = runCatching {
+    val uid = requireUserId()
+    // Ensure any expired 30-day cycle is settled first before evaluating active SVIP claim
+    settleSvipCycleIfNeeded(uid).getOrThrow()
+
+    val userRef = db.collection("users").document(uid)
+    try {
+      db.runTransaction { tx ->
+        val snap = tx.get(userRef)
+        if (!snap.exists()) {
+          throw IllegalStateException("प्रोफ़ाइल सक्रिय नहीं है।")
+        }
+        val activeLevel = (snap.getLong("svipLevel") ?: 0L).toInt()
+        require(activeLevel in 1..SvipSystem.MAX_SVIP_LEVEL) {
+          "सोने का सिक्का इनाम पाने के लिए कम से कम SVIP 1 अनलॉक होना ज़रूरी है।"
+        }
+        val cycleStartMs = (snap.getLong("svipCycleStartMs") ?: 0L).coerceAtLeast(0L)
+        val claimedLevel = (snap.getLong("svipClaimedRewardLevel") ?: 0L).toInt()
+        val claimedCycleMs = (snap.getLong("svipClaimedRewardCycleMs") ?: 0L).coerceAtLeast(0L)
+        require(claimedLevel != activeLevel || claimedCycleMs != cycleStartMs) {
+          "इस सक्रिय SVIP $activeLevel चक्र का सोने का सिक्का इनाम पहले ही क्लेम किया जा चुका है।"
+        }
+        val rewardCoins = SvipSystem.rewardCoinsForLevel(activeLevel)
+        require(rewardCoins > 0L) { "इस SVIP स्तर पर कोई कॉइन इनाम नहीं मिला।" }
+        val prevCoins = (snap.getLong("coins") ?: 0L).coerceAtLeast(0L)
+        val nextCoins = (prevCoins + rewardCoins).coerceIn(prevCoins, 999_999_999_999L)
+        tx.update(
+          userRef,
+          mapOf(
+            "coins" to nextCoins,
+            "svipClaimedRewardLevel" to activeLevel.toLong(),
+            "svipClaimedRewardCycleMs" to cycleStartMs,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          ),
+        )
+        rewardCoins
       }.await()
     } catch (e: CancellationException) {
       throw e
@@ -3766,6 +3998,8 @@ class SwarRoomRepository(
       "gift_events",
       "level_claims",
       "user_activity_logs",
+      "user_blocks",
+      "svip_recharges",
       "numeric_id_lookup",
       "email_accounts",
     )
@@ -3849,6 +4083,7 @@ class SwarRoomRepository(
       deleteQueryInBatches(db.collection("cp_links").whereArrayContains("memberUids", uidToDelete), "cp_links")
       deleteQueryInBatches(db.collection("moments").whereEqualTo("authorUid", uidToDelete), "moments")
       deleteQueryInBatches(db.collection("level_claims").whereEqualTo("userId", uidToDelete), "level_claims")
+      deleteQueryInBatches(db.collection("svip_recharges").whereEqualTo("userId", uidToDelete), "svip_recharges")
       deleteQueryInBatches(db.collection("user_activity_logs").whereEqualTo("userId", uidToDelete), "user_activity_logs")
 
       val derivedNumericId = SwarUserIdentity.numericIdForUid(uidToDelete)
@@ -3934,6 +4169,8 @@ class SwarRoomRepository(
       "gift_events",
       "level_claims",
       "user_activity_logs",
+      "user_blocks",
+      "svip_recharges",
       "numeric_id_lookup",
       "email_accounts",
       "user_audit_profiles",

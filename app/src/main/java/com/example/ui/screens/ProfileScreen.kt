@@ -51,7 +51,6 @@ import androidx.compose.material.icons.filled.MilitaryTech
 import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.Style
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.Button
@@ -62,7 +61,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -98,6 +96,8 @@ import com.example.data.model.CpLevelTierConfig
 import com.example.data.model.CpRelationship
 import com.example.data.model.GiftCatalogItem
 import com.example.data.model.LevelTierConfig
+import com.example.data.model.SvipRechargeRecord
+import com.example.data.model.SvipSystem
 import com.example.data.model.SwarCatalogDefaults
 import com.example.data.model.SwarUserIdentity
 import com.example.data.model.UserActivityLog
@@ -121,6 +121,8 @@ import com.example.ui.components.ProfileFeatureInfoDialog
 import com.example.ui.components.ProfileMenuRow
 import com.example.ui.components.StoreGradientCard
 import com.example.ui.components.SupabaseConfigNoticeCard
+import com.example.ui.components.SvipBadgePill
+import com.example.ui.components.SvipScreenDialog
 import com.example.ui.components.SwarStoreDialog
 import com.example.ui.components.UnlockedProfileBadgesLine
 import com.example.ui.components.WalletGradientCard
@@ -233,6 +235,11 @@ fun ProfileScreen(
   currentUserEmail: String = "",
   blockedUsers: List<BlockedUserRecord> = emptyList(),
   onUnblockUser: (uid: String, displayName: String) -> Unit = { _, _ -> },
+  svipRecharges: List<SvipRechargeRecord> = emptyList(),
+  isRecordingSvipRecharge: Boolean = false,
+  isClaimingSvipReward: Boolean = false,
+  onRecordSvipRechargeById: (numericId: String, amountInrText: String, bonusCoinsText: String) -> Unit = { _, _, _ -> },
+  onClaimSvipReward: () -> Unit = {},
 ) {
   var showEditDialog by remember { mutableStateOf(false) }
   var showWalletDialog by remember { mutableStateOf(false) }
@@ -243,6 +250,7 @@ fun ProfileScreen(
   var showCpPartnerDialog by remember { mutableStateOf(false) }
   var showCpLevelCardsDialog by remember { mutableStateOf(false) }
   var showLoveHouseDialog by remember { mutableStateOf(false) }
+  var showSvipDialog by remember { mutableStateOf(false) }
   var showLanguageDialog by remember { mutableStateOf(false) }
   var showBlockedUsersDialog by remember { mutableStateOf(false) }
   var showUpdateCenterDialog by remember { mutableStateOf(false) }
@@ -274,6 +282,9 @@ fun ProfileScreen(
   }
   val levelInfo = remember(profile?.hp) {
     SwarUserIdentity.levelForProfile(profile)
+  }
+  val svipStatus = remember(profile) {
+    SvipSystem.statusForProfile(profile)
   }
   val activeCpLevel = remember(activeCpLink?.cpXp, activeCpLink?.acceptedAtMs) {
     activeCpLink?.let { SwarUserIdentity.cpLevelInfoFor(it.cpXp, it.acceptedAtMs).level } ?: 0
@@ -341,42 +352,17 @@ fun ProfileScreen(
         .padding(top = 4.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      Box(contentAlignment = Alignment.BottomEnd) {
-        FramedUserAvatar(
-          url = profile?.avatarUrl.orEmpty(),
-          name = displayName,
-          avatarSize = 76.dp,
-          frameUrl = activeFrameUrl,
-          borderColor = if (activeFrameUrl.isNotBlank()) SwarGold else Color.White,
-          borderWidth = 2.dp,
-          modifier = Modifier
-            .clickable(onClick = openEditProfile)
-            .testTag("profile_header_dp_button"),
-        )
-        Surface(
-          onClick = openEditProfile,
-          shape = CircleShape,
-          color = Color.White,
-          shadowElevation = 2.dp,
-          modifier = Modifier
-            .size(26.dp)
-            .border(1.dp, Color(0xFFDDE3EE), CircleShape)
-            .testTag("change_dp_button"),
-        ) {
-          Box(contentAlignment = Alignment.Center) {
-            if (isUploadingMedia) {
-              CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = SwarCyan)
-            } else {
-              Icon(
-                imageVector = Icons.Filled.CameraAlt,
-                contentDescription = "DP और नाम संपादित करें",
-                tint = Color(0xFF283044),
-                modifier = Modifier.size(14.dp),
-              )
-            }
-          }
-        }
-      }
+      FramedUserAvatar(
+        url = profile?.avatarUrl.orEmpty(),
+        name = displayName,
+        avatarSize = 76.dp,
+        frameUrl = activeFrameUrl,
+        borderColor = if (activeFrameUrl.isNotBlank()) SwarGold else Color.White,
+        borderWidth = 2.dp,
+        modifier = Modifier
+          .clickable(onClick = openEditProfile)
+          .testTag("profile_header_dp_button"),
+      )
 
       Spacer(modifier = Modifier.width(14.dp))
 
@@ -417,32 +403,43 @@ fun ProfileScreen(
           )
         }
 
-        Surface(
-          color = Color(0xFFE9EDF5),
-          shape = RoundedCornerShape(12.dp),
-          modifier = Modifier
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = copyIdAction),
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          Surface(
+            color = Color(0xFFE9EDF5),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+              .clip(RoundedCornerShape(12.dp))
+              .clickable(onClick = copyIdAction),
           ) {
-            Text(
-              text = "ID:$numericId",
-              style = MaterialTheme.typography.labelMedium,
-              color = Color(0xFF70788B),
-              fontWeight = FontWeight.SemiBold,
-              modifier = Modifier.testTag("profile_numeric_id"),
-            )
-            Icon(
-              imageVector = Icons.Filled.ContentCopy,
-              contentDescription = "ID कॉपी करें",
-              tint = Color(0xFF70788B),
-              modifier = Modifier
-                .size(13.dp)
-                .testTag("copy_own_id_button"),
+            Row(
+              modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Text(
+                text = "ID:$numericId",
+                style = MaterialTheme.typography.labelMedium,
+                color = Color(0xFF70788B),
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.testTag("profile_numeric_id"),
+              )
+              Icon(
+                imageVector = Icons.Filled.ContentCopy,
+                contentDescription = "ID कॉपी करें",
+                tint = Color(0xFF70788B),
+                modifier = Modifier
+                  .size(13.dp)
+                  .testTag("copy_own_id_button"),
+              )
+            }
+          }
+          if (svipStatus.activeLevel > 0) {
+            SvipBadgePill(
+              svipLevel = svipStatus.activeLevel,
+              modifier = Modifier.clickable { showSvipDialog = true },
             )
           }
         }
@@ -555,144 +552,6 @@ fun ProfileScreen(
         showLevelDialog = true
       },
     )
-
-    // Live Level & HP Progress Card (वर्तमान HP + अगले लेवल के लिए कितने HP और चाहिए)
-    Surface(
-      onClick = {
-        levelDialogInitialTab = 0
-        showLevelDialog = true
-      },
-      shape = RoundedCornerShape(18.dp),
-      color = Color.White,
-      shadowElevation = 2.dp,
-      modifier = Modifier
-        .fillMaxWidth()
-        .border(1.dp, levelInfo.badgeColor.copy(alpha = 0.4f), RoundedCornerShape(18.dp))
-        .testTag("profile_level_hp_card"),
-    ) {
-      Column(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.weight(1f),
-          ) {
-            GoldenWingedLevelBadge(level = levelInfo.level)
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-              Text(
-                text = "LV.${levelInfo.level} • ${levelInfo.title}",
-                style = MaterialTheme.typography.titleSmall,
-                color = Color(0xFF171A23),
-                fontWeight = FontWeight.ExtraBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-              Text(
-                text = "वर्तमान HP: ${SwarUserIdentity.formatIndianNumber(effectiveHp)} HP",
-                style = MaterialTheme.typography.labelMedium,
-                color = Color(0xFF3A4362),
-                fontWeight = FontWeight.Bold,
-              )
-            }
-          }
-          Surface(
-            color = levelInfo.badgeColor.copy(alpha = 0.14f),
-            shape = RoundedCornerShape(10.dp),
-          ) {
-            Text(
-              text = "${(levelInfo.progress * 100f).toInt()}%",
-              style = MaterialTheme.typography.labelMedium,
-              color = levelInfo.badgeColor,
-              fontWeight = FontWeight.ExtraBold,
-              modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-            )
-          }
-        }
-
-        LinearProgressIndicator(
-          progress = { levelInfo.progress },
-          modifier = Modifier
-            .fillMaxWidth()
-            .height(7.dp)
-            .clip(RoundedCornerShape(4.dp)),
-          color = levelInfo.badgeColor,
-          trackColor = Color(0xFFEAEFF8),
-        )
-
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Text(
-            text = if (levelInfo.level >= 120) {
-              "सर्वोच्च LV.120 पूर्ण (${SwarUserIdentity.formatIndianNumber(SwarUserIdentity.MAX_LEVEL_120_HP)} HP)"
-            } else {
-              "इस स्तर में: ${SwarUserIdentity.formatIndianNumber(levelInfo.intoLevelHp)} / ${SwarUserIdentity.formatIndianNumber(levelInfo.levelSpanHp)} HP"
-            },
-            style = MaterialTheme.typography.labelSmall,
-            color = Color(0xFF6B7388),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-          )
-          if (levelInfo.level < 120) {
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-              text = "अगले LV.${levelInfo.level + 1} के लिए ${SwarUserIdentity.formatIndianNumber(levelInfo.nextLevelRemainingCoins)} HP चाहिए",
-              style = MaterialTheme.typography.labelSmall,
-              color = Color(0xFF0A66C2),
-              fontWeight = FontWeight.Bold,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-          }
-        }
-
-        Surface(
-          onClick = {
-            levelDialogInitialTab = 2
-            showLevelDialog = true
-          },
-          shape = RoundedCornerShape(12.dp),
-          color = Color(0xFFF3EEFF),
-          modifier = Modifier
-            .fillMaxWidth()
-            .border(1.dp, Color(0xFFD5C5FF), RoundedCornerShape(12.dp))
-            .testTag("profile_cosmetic_customizer_button"),
-        ) {
-          Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-          ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              Icon(Icons.Filled.Style, contentDescription = null, tint = Color(0xFF5E35B1), modifier = Modifier.size(18.dp))
-              Text(
-                text = "🎨 स्टाइल चुनें / उतारें (फ्रेम, टाइपिंग बॉक्स, एंट्री वीडियो)",
-                style = MaterialTheme.typography.labelMedium,
-                color = Color(0xFF3E1E8C),
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-            }
-          }
-        }
-      }
-    }
 
     if (activeCpLink != null) {
       JointCpProfileCard(
@@ -826,31 +685,16 @@ fun ProfileScreen(
         MenuHairlineDivider()
 
         ProfileMenuRow(
-          title = "मेरा स्टाइल (फ्रेम / पट्टी / एंट्री)",
-          icon = Icons.Filled.Style,
-          iconTint = Color.White,
-          iconBgColor = Color(0xFF5E35B1),
-          trailingText = "चुनें / सादा",
-          onClick = {
-            levelDialogInitialTab = 2
-            showLevelDialog = true
-          },
-          modifier = Modifier.testTag("profile_style_customizer_row"),
-        )
-        MenuHairlineDivider()
-
-        ProfileMenuRow(
           title = "SVIP",
           icon = Icons.Filled.Diamond,
           iconTint = Color.White,
           iconBgColor = Color(0xFF8E54E9),
-          onClick = {
-            activeFeatureInfo = ProfileInfoPayload(
-              title = "SVIP विशेषाधिकार",
-              highlight = "अकाउंट आईडी: $numericId",
-              description = "रूम में रॉयल एंट्री, खास क्लब बैज ($clubTag) और प्रीमियम गिफ्ट अनुभव के साथ अलग पहचान पाएं।",
-            )
-          },
+          trailingText = if (svipStatus.activeLevel > 0) "${svipStatus.daysRemaining} दिन" else "अनलॉक करें",
+          trailingContent = if (svipStatus.activeLevel > 0) {
+            { SvipBadgePill(svipLevel = svipStatus.activeLevel) }
+          } else null,
+          onClick = { showSvipDialog = true },
+          modifier = Modifier.testTag("profile_svip_row"),
         )
         MenuHairlineDivider()
 
@@ -886,14 +730,6 @@ fun ProfileScreen(
           iconBgColor = Color(0xFFEDF1F7),
           trailingText = selectedLanguage,
           onClick = { showLanguageDialog = true },
-        )
-        MenuHairlineDivider()
-        ProfileMenuRow(
-          title = "प्रोफ़ाइल संपादित करें",
-          icon = Icons.Filled.Edit,
-          iconTint = Color(0xFF4C3585),
-          iconBgColor = Color(0xFFEEE9FF),
-          onClick = openEditProfile,
         )
         MenuHairlineDivider()
         ProfileMenuRow(
@@ -1125,6 +961,22 @@ fun ProfileScreen(
         showAdminAuditDialog = false
       },
       onDeleteSingleUser = onDeleteSingleUser,
+      isRecordingSvipRecharge = isRecordingSvipRecharge,
+      onRecordSvipRechargeById = onRecordSvipRechargeById,
+    )
+  }
+
+  if (showSvipDialog) {
+    SvipScreenDialog(
+      profile = profile,
+      numericId = numericId,
+      svipRecharges = svipRecharges,
+      isAdminUser = isAdminUser,
+      isClaimingReward = isClaimingSvipReward,
+      isRecordingRecharge = isRecordingSvipRecharge,
+      onClaimGoldReward = onClaimSvipReward,
+      onAdminCreditInrRecharge = onRecordSvipRechargeById,
+      onDismiss = { showSvipDialog = false },
     )
   }
 

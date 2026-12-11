@@ -95,8 +95,23 @@ service cloud.firestore {
              (!('equippedCpCollisionLevel' in data.keys()) || (data.equippedCpCollisionLevel is int && data.equippedCpCollisionLevel >= -1 && data.equippedCpCollisionLevel <= 20)) &&
              (!('awardedRocketFrames' in data.keys()) || (data.awardedRocketFrames is map && data.awardedRocketFrames.size() <= 5)) &&
              (!('equippedRocketFrameLevel' in data.keys()) || (data.equippedRocketFrameLevel is int && data.equippedRocketFrameLevel >= 0 && data.equippedRocketFrameLevel <= 5)) &&
+             (!('svipLevel' in data.keys()) || (data.svipLevel is int && data.svipLevel >= 0 && data.svipLevel <= 5)) &&
+             (!('svipCycleRechargeInr' in data.keys()) || (data.svipCycleRechargeInr is int && data.svipCycleRechargeInr >= 0 && data.svipCycleRechargeInr <= 99999999)) &&
+             (!('svipCycleStartMs' in data.keys()) || (data.svipCycleStartMs is int && data.svipCycleStartMs >= 0)) &&
+             (!('svipCycleEndMs' in data.keys()) || (data.svipCycleEndMs is int && data.svipCycleEndMs >= 0)) &&
+             (!('svipTotalRechargeInr' in data.keys()) || (data.svipTotalRechargeInr is int && data.svipTotalRechargeInr >= 0 && data.svipTotalRechargeInr <= 999999999)) &&
+             (!('svipClaimedRewardLevel' in data.keys()) || (data.svipClaimedRewardLevel is int && data.svipClaimedRewardLevel >= 0 && data.svipClaimedRewardLevel <= 5)) &&
+             (!('svipClaimedRewardCycleMs' in data.keys()) || (data.svipClaimedRewardCycleMs is int && data.svipClaimedRewardCycleMs >= 0)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
+    }
+
+    function svipRewardCoinsForLevel(lvl) {
+      return lvl == 5 ? 7000000 :
+             (lvl == 4 ? 3200000 :
+             (lvl == 3 ? 1200000 :
+             (lvl == 2 ? 560000 :
+             (lvl == 1 ? 280000 : 0))));
     }
 
     function isValidVoiceRoom(data) {
@@ -383,7 +398,11 @@ service cloud.firestore {
                        request.auth.uid == userId &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'displayName', 'handle', 'avatarUrl', 'bio', 'gender', 'clubTag', 'coins', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'handle', 'avatarUrl', 'bio', 'gender', 'clubTag', 'coins', 'hp', 'equippedFrameLevel', 'equippedTypingLevel', 'equippedEntryVideoLevel', 'equippedCpFrameLevel', 'equippedCpTypingLevel', 'equippedCpEntryVideoLevel', 'equippedCpCollisionLevel', 'awardedRocketFrames', 'equippedRocketFrameLevel', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'handle', 'avatarUrl', 'bio', 'gender', 'clubTag', 'coins', 'hp', 'equippedFrameLevel', 'equippedTypingLevel', 'equippedEntryVideoLevel', 'equippedCpFrameLevel', 'equippedCpTypingLevel', 'equippedCpEntryVideoLevel', 'equippedCpCollisionLevel', 'awardedRocketFrames', 'equippedRocketFrameLevel', 'svipLevel', 'svipCycleRechargeInr', 'svipCycleStartMs', 'svipCycleEndMs', 'svipTotalRechargeInr', 'svipClaimedRewardLevel', 'svipClaimedRewardCycleMs', 'createdAt', 'updatedAt']) &&
+                       (!('svipLevel' in incoming().keys()) || incoming().svipLevel == 0) &&
+                       (!('svipCycleRechargeInr' in incoming().keys()) || incoming().svipCycleRechargeInr == 0) &&
+                       (!('svipTotalRechargeInr' in incoming().keys()) || incoming().svipTotalRechargeInr == 0) &&
+                       (!('svipClaimedRewardLevel' in incoming().keys()) || incoming().svipClaimedRewardLevel == 0) &&
                        isValidUserProfile(incoming());
 
       allow update: if isSignedIn() &&
@@ -393,9 +412,22 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt && (
                          (request.auth.uid == userId &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'handle', 'avatarUrl', 'bio', 'gender', 'clubTag', 'coins', 'hp', 'equippedFrameLevel', 'equippedTypingLevel', 'equippedEntryVideoLevel', 'equippedCpFrameLevel', 'equippedCpTypingLevel', 'equippedCpEntryVideoLevel', 'equippedCpCollisionLevel', 'awardedRocketFrames', 'equippedRocketFrameLevel', 'updatedAt'])) ||
+                         (request.auth.uid == userId &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['svipLevel', 'svipCycleRechargeInr', 'svipCycleStartMs', 'svipCycleEndMs', 'updatedAt']) &&
+                          incoming().svipLevel <= existing().get('svipLevel', 0) &&
+                          incoming().svipCycleRechargeInr <= existing().get('svipCycleRechargeInr', 0)) ||
+                         (request.auth.uid == userId &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'svipClaimedRewardLevel', 'svipClaimedRewardCycleMs', 'updatedAt']) &&
+                          existing().get('svipLevel', 0) >= 1 &&
+                          incoming().svipClaimedRewardLevel == existing().get('svipLevel', 0) &&
+                          incoming().svipClaimedRewardCycleMs == existing().get('svipCycleStartMs', 0) &&
+                          (existing().get('svipClaimedRewardLevel', 0) != incoming().svipClaimedRewardLevel ||
+                           existing().get('svipClaimedRewardCycleMs', 0) != incoming().svipClaimedRewardCycleMs) &&
+                          incoming().coins == existing().coins + svipRewardCoinsForLevel(existing().get('svipLevel', 0))) ||
                          (isAdmin() &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'hp', 'updatedAt']) &&
-                          (!('coins' in incoming().diff(existing()).affectedKeys()) || incoming().coins >= existing().coins))
+                          incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'hp', 'svipLevel', 'svipCycleRechargeInr', 'svipCycleStartMs', 'svipCycleEndMs', 'svipTotalRechargeInr', 'updatedAt']) &&
+                          (!('coins' in incoming().diff(existing()).affectedKeys()) || incoming().coins >= existing().coins) &&
+                          (!('svipTotalRechargeInr' in incoming().diff(existing()).affectedKeys()) || incoming().svipTotalRechargeInr >= existing().get('svipTotalRechargeInr', 0)))
                        );
 
       allow delete: if isValidId(userId) && (
@@ -1187,6 +1219,39 @@ service cloud.firestore {
 
       allow delete: if isSignedIn() && isValidBlockId(blockId) &&
                        (isAdmin() || existing().blockerUid == request.auth.uid);
+    }
+
+    // 20. SVIP Verified INR Recharge Audit Records
+    function isValidSvipRecharge(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.numericId is string && data.numericId.size() <= 20 &&
+             data.displayName is string && data.displayName.size() <= 40 &&
+             data.amountInr is int && data.amountInr >= 1 && data.amountInr <= 99999999 &&
+             data.bonusCoinsGranted is int && data.bonusCoinsGranted >= 0 && data.bonusCoinsGranted <= 999999999999 &&
+             data.previousSvipLevel is int && data.previousSvipLevel >= 0 && data.previousSvipLevel <= 5 &&
+             data.newSvipLevel is int && data.newSvipLevel >= 0 && data.newSvipLevel <= 5 &&
+             data.cycleStartMs is int && data.cycleStartMs >= 0 &&
+             data.cycleEndMs is int && data.cycleEndMs >= 0 &&
+             data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 &&
+             data.note is string && data.note.size() <= 160 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    match /svip_recharges/{rechargeId} {
+      allow get: if isSignedIn() && isValidId(rechargeId) &&
+                    (isAdmin() || resource == null || resource.data.userId == request.auth.uid);
+      allow list: if isSignedIn() &&
+                     (isAdmin() || resource.data.userId == request.auth.uid);
+
+      allow create: if isAdmin() &&
+                       isValidId(rechargeId) &&
+                       incoming().actorUid == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'numericId', 'displayName', 'amountInr', 'bonusCoinsGranted', 'previousSvipLevel', 'newSvipLevel', 'cycleStartMs', 'cycleEndMs', 'actorUid', 'note', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'numericId', 'displayName', 'amountInr', 'bonusCoinsGranted', 'previousSvipLevel', 'newSvipLevel', 'cycleStartMs', 'cycleEndMs', 'actorUid', 'note', 'createdAt']) &&
+                       isValidSvipRecharge(incoming());
+
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(rechargeId);
     }
   }
 }
