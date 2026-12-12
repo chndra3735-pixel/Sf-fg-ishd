@@ -4549,6 +4549,10 @@ class SwarRoomViewModel(
   }
 
   fun rechargeWalletPack(pack: com.example.data.model.WalletRechargePack) {
+    if (!isAdminUser) {
+      _events.tryEmit("कॉइंस रिचार्ज केवल एडमिन पैनल द्वारा ही किया जाता है। अपनी 10-अंकीय ID एडमिन को भेजें।")
+      return
+    }
     if (_isRechargingCoins.value) return
     viewModelScope.launch {
       _isRechargingCoins.value = true
@@ -4563,6 +4567,41 @@ class SwarRoomViewModel(
           }
       } finally {
         _isRechargingCoins.value = false
+      }
+    }
+  }
+
+  fun adminRechargeWalletPackById(
+    numericId: String,
+    pack: com.example.data.model.WalletRechargePack,
+  ) {
+    if (!isAdminUser) {
+      _events.tryEmit("केवल एडमिन ही यूज़र्स को रिचार्ज पैक क्रेडिट कर सकते हैं।")
+      return
+    }
+    val cleanId = numericId.filter { it.isDigit() }
+    if (cleanId.length != 10) {
+      _events.tryEmit("कृपया सही 10 अंकों की ID दर्ज करें।")
+      return
+    }
+    if (_isGrantingAdminCoins.value) return
+    viewModelScope.launch {
+      _isGrantingAdminCoins.value = true
+      try {
+        repository.addCoinsByNumericId(cleanId, pack.coins)
+          .onSuccess { summary ->
+            _lastAdminCoinGrant.value = summary
+            val safeName = summary.displayName.ifBlank { "यूज़र" }
+            val formattedNew = com.example.data.model.WalletRechargeCatalog.formatCommaCoins(summary.newBalance)
+            _events.tryEmit(
+              "🪙 $safeName (ID: ${summary.numericId}) में ${pack.priceLabel} पैक (+${pack.displayCoins} कॉइंस) रिचार्ज हो गया! नया बैलेंस: $formattedNew"
+            )
+          }
+          .onFailure { err ->
+            _events.tryEmit(err.message ?: "रिचार्ज पैक क्रेडिट करने में त्रुटि हुई।")
+          }
+      } finally {
+        _isGrantingAdminCoins.value = false
       }
     }
   }

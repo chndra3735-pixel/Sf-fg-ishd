@@ -97,6 +97,7 @@ import com.example.data.model.SvipSystem
 import com.example.data.model.SwarUserIdentity
 import com.example.data.model.UserActivityLog
 import com.example.data.model.UserAuditProfile
+import com.example.data.model.WalletRechargePack
 import com.example.data.repository.AuditDateLocationHelper
 import com.example.ui.theme.SwarCoral
 import com.example.ui.theme.SwarCyan
@@ -247,6 +248,9 @@ fun AdminUserAuditDialog(
   onDeleteSingleUser: (targetUid: String, targetName: String) -> Unit = { _, _ -> },
   isRecordingSvipRecharge: Boolean = false,
   onRecordSvipRechargeById: (numericId: String, amountInrText: String, bonusCoinsText: String) -> Unit = { _, _, _ -> },
+  onRechargeWalletPackById: (numericId: String, pack: WalletRechargePack) -> Unit = { id, pack ->
+    onGrantCoinsById(id, pack.coins.toString())
+  },
 ) {
   var searchQuery by remember { mutableStateOf("") }
   var selectedDateKey by remember { mutableStateOf<String?>(null) }
@@ -258,6 +262,7 @@ fun AdminUserAuditDialog(
   var coinAmountInput by remember { mutableStateOf("1000") }
   var showResetAllConfirmDialog by remember { mutableStateOf(false) }
   var pendingDeleteUser by remember { mutableStateOf<AuditUserSummary?>(null) }
+  var rechargePacksTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
 
   val todayKey = remember { AuditDateLocationHelper.dateKeyFromMillis() }
 
@@ -515,6 +520,15 @@ fun AdminUserAuditDialog(
                   onRecordSvipRecharge = { amountInrText ->
                     onRecordSvipRechargeById(coinIdInput, amountInrText, coinAmountInput)
                   },
+                  onOpenRechargePacks = {
+                    val clean = coinIdInput.filter { it.isDigit() }
+                    if (clean.length == 10) {
+                      if (lastCoinGrantSummary?.numericId != clean) {
+                        onLookupCoinTargetById(clean)
+                      }
+                      rechargePacksTarget = clean to (matchedLocalUser?.displayName.orEmpty())
+                    }
+                  },
                 )
               }
               item(key = "admin_fresh_start_reset_card") {
@@ -573,6 +587,15 @@ fun AdminUserAuditDialog(
                     onRecordSvipRecharge = { amountInrText ->
                       onRecordSvipRechargeById(coinIdInput, amountInrText, coinAmountInput)
                     },
+                    onOpenRechargePacks = {
+                      val clean = coinIdInput.filter { it.isDigit() }
+                      if (clean.length == 10) {
+                        if (lastCoinGrantSummary?.numericId != clean) {
+                          onLookupCoinTargetById(clean)
+                        }
+                        rechargePacksTarget = clean to (matchedLocalUser?.displayName.orEmpty())
+                      }
+                    },
                   )
                 }
               }
@@ -603,6 +626,12 @@ fun AdminUserAuditDialog(
             onRequestDeleteUser = { pendingDeleteUser = selectedUser },
             isRecordingSvipRecharge = isRecordingSvipRecharge,
             onRecordSvipRechargeById = onRecordSvipRechargeById,
+            onOpenRechargePacks = {
+              if (lastCoinGrantSummary?.numericId != selectedUser.numericId) {
+                onLookupCoinTargetById(selectedUser.numericId)
+              }
+              rechargePacksTarget = selectedUser.numericId to selectedUser.displayName
+            },
           )
         }
       }
@@ -769,6 +798,27 @@ fun AdminUserAuditDialog(
           Text("रद्द करें")
         }
       },
+    )
+  }
+
+  val targetPackUser = rechargePacksTarget
+  if (targetPackUser != null) {
+    val targetId = targetPackUser.first
+    val targetName = targetPackUser.second.ifBlank {
+      userSummaries.firstOrNull { it.numericId == targetId }?.displayName.orEmpty()
+    }
+    val liveSummary = lastCoinGrantSummary?.takeIf { it.numericId == targetId }
+    val resolvedName = liveSummary?.displayName?.ifBlank { targetName } ?: targetName.ifBlank { "यूज़र" }
+    GoogleWalletRechargeDialog(
+      currentCoins = liveSummary?.newBalance ?: 0L,
+      userNumericId = targetId,
+      isAdminDirectCreditMode = true,
+      targetUserLabel = "$resolvedName (ID: $targetId)",
+      isProcessing = isGrantingCoins,
+      onSelectPack = { pack ->
+        onRechargeWalletPackById(targetId, pack)
+      },
+      onDismiss = { rechargePacksTarget = null },
     )
   }
 }
@@ -1022,6 +1072,7 @@ private fun AdminCoinTopUpCard(
   onSetLevel: (Int) -> Unit = {},
   isRecordingSvipRecharge: Boolean = false,
   onRecordSvipRecharge: (amountInrText: String) -> Unit = {},
+  onOpenRechargePacks: () -> Unit = {},
 ) {
   val cleanId = coinIdInput.filter { it.isDigit() }
   val isValidId = cleanId.length == 10
@@ -1125,6 +1176,30 @@ private fun AdminCoinTopUpCard(
           style = MaterialTheme.typography.labelSmall,
           color = Color(0xFF006CB5),
           fontWeight = FontWeight.SemiBold,
+        )
+      }
+
+      Button(
+        onClick = onOpenRechargePacks,
+        enabled = isValidId && !isGrantingCoins,
+        colors = ButtonDefaults.buttonColors(
+          containerColor = Color(0xFF537FE7),
+          contentColor = Color.White,
+        ),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("admin_open_wallet_packs_button"),
+      ) {
+        Icon(Icons.Filled.MonetizationOn, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+          text = if (isValidId) {
+            "गूगल बटुआ पैकेट खोलें (₹110 – ₹10,700)"
+          } else {
+            "रिचार्ज पैकेट खोलने के लिए 10-अंक ID डालें"
+          },
+          fontWeight = FontWeight.ExtraBold,
         )
       }
 
@@ -1432,6 +1507,7 @@ private fun AdminAuditUserDetailView(
   onRequestDeleteUser: () -> Unit = {},
   isRecordingSvipRecharge: Boolean = false,
   onRecordSvipRechargeById: (numericId: String, amountInrText: String, bonusCoinsText: String) -> Unit = { _, _, _ -> },
+  onOpenRechargePacks: () -> Unit = {},
 ) {
   var showCoinBox by remember(user.userId) { mutableStateOf(false) }
   var detailCoinAmount by remember(user.userId) { mutableStateOf("1000") }
@@ -1615,6 +1691,23 @@ private fun AdminAuditUserDetailView(
                 ) {
                   Text("बैलेंस जांचें", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                 }
+              }
+
+              Button(
+                onClick = onOpenRechargePacks,
+                enabled = user.numericId.length == 10 && !isGrantingCoins,
+                colors = ButtonDefaults.buttonColors(
+                  containerColor = Color(0xFF537FE7),
+                  contentColor = Color.White,
+                ),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .testTag("audit_detail_open_wallet_packs_button"),
+              ) {
+                Icon(Icons.Filled.MonetizationOn, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("गूगल बटुआ रिचार्ज पैकेट खोलें (₹)", fontWeight = FontWeight.ExtraBold)
               }
 
               if (detailPreview != null) {

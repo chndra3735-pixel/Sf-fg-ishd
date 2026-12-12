@@ -1182,6 +1182,9 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
           onClaimSvipReward = { viewModel.claimSvipGoldReward() },
           isRechargingCoins = isRechargingCoins,
           onRechargePack = { pack -> viewModel.rechargeWalletPack(pack) },
+          onAdminRechargeWalletPackById = { numericId, pack ->
+            viewModel.adminRechargeWalletPackById(numericId, pack)
+          },
         )
       }
 

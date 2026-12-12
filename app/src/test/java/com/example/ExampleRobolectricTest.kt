@@ -2530,7 +2530,7 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
     assertEquals(targetNumericId, updatedId)
     assertEquals(120, updatedLevel)
-    composeTestRule.onNodeWithTag("audit_level_status_banner").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("audit_level_status_banner").performScrollTo().assertIsDisplayed()
 
     // Now reduce by 5 (120 -> 115) and apply
     composeTestRule.onNodeWithTag("audit_level_dec_5").performScrollTo().performClick()
@@ -4194,8 +4194,9 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `tapping profile wallet recharge opens google wallet packs and auto credits selected pack coins`() {
+  fun `tapping profile wallet recharge opens google wallet packs in customer request mode without self credit`() {
     var walletCoins by mutableStateOf(1_500L)
+    var packCallbackTriggered = false
     val baseProfile = com.example.data.model.UserProfile(
       id = "uid_wallet_1",
       userId = "uid_wallet_1",
@@ -4214,6 +4215,7 @@ class ExampleRobolectricTest {
           onUpdateProfile = { _, _, _, _, _ -> },
           onSignOut = {},
           onRechargePack = { pack ->
+            packCallbackTriggered = true
             walletCoins = com.example.data.model.WalletRechargeCatalog.nextCoinsBalance(walletCoins, pack)
           },
         )
@@ -4225,26 +4227,23 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("profile_wallet_card").performClick()
     composeTestRule.waitForIdle()
 
-    // Immediately shows "गूगल बटुआ" with all 4 recharge options
+    // Shows "गूगल बटुआ" with all 4 price packs and user's 10-digit ID
     composeTestRule.onNodeWithTag("google_wallet_recharge_dialog").assertIsDisplayed()
     composeTestRule.onNodeWithText("गूगल बटुआ").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("google_wallet_user_id_text").assertIsDisplayed()
     composeTestRule.onNodeWithTag("recharge_pack_price_pack_4m_110").assertIsDisplayed()
     composeTestRule.onNodeWithTag("recharge_pack_price_pack_20m_520").assertIsDisplayed()
     composeTestRule.onNodeWithTag("recharge_pack_price_pack_100m_2650").assertIsDisplayed()
     composeTestRule.onNodeWithTag("recharge_pack_price_pack_400m_10700").assertIsDisplayed()
 
-    // Tap 110.00 ₹ pill -> automatically credits 4,000,000 coins
+    // Customer tapping 110.00 ₹ pill must NOT auto-credit coins; shows admin recharge request dialog
     composeTestRule.onNodeWithTag("recharge_pack_price_pack_4m_110").performClick()
     composeTestRule.waitForIdle()
-    assertEquals(4_001_500L, walletCoins)
-    composeTestRule.onNodeWithTag("google_wallet_current_balance").assertTextContains("4,001,500")
-    composeTestRule.onNodeWithTag("google_wallet_credit_banner").assertIsDisplayed()
-
-    // Tap 2,650.00 ₹ pack card -> automatically credits 100,000,000 coins
-    composeTestRule.onNodeWithTag("recharge_pack_card_pack_100m_2650").performClick()
+    assertEquals(1_500L, walletCoins)
+    org.junit.Assert.assertFalse("Customer tap must not invoke direct recharge", packCallbackTriggered)
+    composeTestRule.onNodeWithTag("customer_recharge_admin_notice_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("customer_recharge_copy_id_button").performClick()
     composeTestRule.waitForIdle()
-    assertEquals(104_001_500L, walletCoins)
-    composeTestRule.onNodeWithTag("google_wallet_current_balance").assertTextContains("104,001,500")
 
     composeTestRule.onNodeWithTag("google_wallet_back_button").performClick()
     composeTestRule.waitForIdle()
@@ -4252,8 +4251,9 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `tapping gift panel coin balance pill opens google wallet recharge and auto credits coins`() {
+  fun `tapping gift panel coin balance pill shows packs without self credit for customers`() {
     var roomCoins by mutableStateOf(500L)
+    var packCallbackTriggered = false
     val room = com.example.data.model.VoiceRoom(
       id = "room_recharge_gift",
       ownerId = "host_1",
@@ -4303,6 +4303,7 @@ class ExampleRobolectricTest {
           onStartDirectChat = { _, _, _ -> },
           onShowToast = {},
           onRechargePack = { pack ->
+            packCallbackTriggered = true
             roomCoins = com.example.data.model.WalletRechargeCatalog.nextCoinsBalance(roomCoins, pack)
           },
         )
@@ -4320,8 +4321,95 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("recharge_pack_price_pack_20m_520").performClick()
     composeTestRule.waitForIdle()
 
-    assertEquals(20_000_500L, roomCoins)
-    composeTestRule.onNodeWithTag("google_wallet_current_balance").assertTextContains("20,000,500")
+    assertEquals(500L, roomCoins)
+    org.junit.Assert.assertFalse("Customer tap in gift panel must not credit free coins", packCallbackTriggered)
+    composeTestRule.onNodeWithTag("customer_recharge_admin_notice_dialog").assertIsDisplayed()
+  }
+
+  @Test
+  fun `admin panel opens google wallet packets for entered 10 digit ID and auto credits selected pack`() {
+    val targetNumericId = "4829103756"
+    var targetBalance by mutableStateOf(1_500L)
+    var summaryState by mutableStateOf<com.example.data.model.AdminCoinGrantSummary?>(null)
+    val creditedHistory = mutableListOf<Pair<String, com.example.data.model.WalletRechargePack>>()
+
+    composeTestRule.setContent {
+      SwarRoomTheme {
+        com.example.ui.components.AdminUserAuditDialog(
+          auditProfiles = listOf(
+            com.example.data.model.UserAuditProfile(
+              userId = "target_u1",
+              numericId = targetNumericId,
+              displayName = "अमित वर्मा",
+              userEmail = "amit@example.com",
+              onboardingCompleted = true,
+            )
+          ),
+          activityLogs = emptyList(),
+          isPurgingExpired = false,
+          onPurgeExpiredLogs = {},
+          onToggleUserBlock = { _, _, _ -> },
+          onDismiss = {},
+          lastCoinGrantSummary = summaryState,
+          onLookupCoinTargetById = { id ->
+            if (id == targetNumericId) {
+              summaryState = com.example.data.model.AdminCoinGrantSummary(
+                targetUid = "target_u1",
+                numericId = targetNumericId,
+                displayName = "अमित वर्मा",
+                previousCoins = targetBalance,
+                addedCoins = 0L,
+                newBalance = targetBalance,
+                currentHp = 0L,
+                currentLevel = 1,
+              )
+            }
+          },
+          onRechargeWalletPackById = { id, pack ->
+            creditedHistory += id to pack
+            val prev = targetBalance
+            targetBalance = com.example.data.model.WalletRechargeCatalog.nextCoinsBalance(prev, pack)
+            summaryState = com.example.data.model.AdminCoinGrantSummary(
+              targetUid = "target_u1",
+              numericId = id,
+              displayName = "अमित वर्मा",
+              previousCoins = prev,
+              addedCoins = pack.coins,
+              newBalance = targetBalance,
+              currentHp = 0L,
+              currentLevel = 1,
+            )
+          },
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    // Enter customer's 10-digit ID and open the Google Wallet Recharge Packets
+    composeTestRule.onNodeWithTag("audit_coin_id_input").performTextInput(targetNumericId)
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("admin_open_wallet_packs_button").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("google_wallet_recharge_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("google_wallet_admin_target_banner").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("google_wallet_current_balance").assertTextContains("1,500")
+
+    // Admin clicks 110.00 ₹ pack -> credits 4,000,000 coins immediately to target ID
+    composeTestRule.onNodeWithTag("recharge_pack_price_pack_4m_110").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(1, creditedHistory.size)
+    assertEquals(targetNumericId, creditedHistory[0].first)
+    assertEquals(4_000_000L, creditedHistory[0].second.coins)
+    assertEquals(4_001_500L, targetBalance)
+    composeTestRule.onNodeWithTag("google_wallet_current_balance").assertTextContains("4,001,500")
+    composeTestRule.onNodeWithTag("google_wallet_credit_banner").assertIsDisplayed()
+
+    // Admin clicks 2,650.00 ₹ pack -> credits 100,000,000 coins immediately
+    composeTestRule.onNodeWithTag("recharge_pack_card_pack_100m_2650").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(104_001_500L, targetBalance)
+    composeTestRule.onNodeWithTag("google_wallet_current_balance").assertTextContains("104,001,500")
   }
 }
 

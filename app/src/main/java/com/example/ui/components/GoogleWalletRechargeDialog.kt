@@ -1,5 +1,9 @@
 package com.example.ui.components
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -10,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,7 +32,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -35,6 +42,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -56,6 +64,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -70,13 +79,34 @@ import com.example.data.model.WalletRechargePack
 @Composable
 fun GoogleWalletRechargeDialog(
   currentCoins: Long,
+  userNumericId: String = "",
+  isAdminDirectCreditMode: Boolean = false,
+  targetUserLabel: String = "",
   isProcessing: Boolean = false,
-  onSelectPack: (WalletRechargePack) -> Unit,
-  onClaimDailyBonus: (() -> Unit)? = null,
+  onSelectPack: (WalletRechargePack) -> Unit = {},
   onDismiss: () -> Unit,
 ) {
+  val context = LocalContext.current
   var infoPack by remember { mutableStateOf<WalletRechargePack?>(null) }
+  var pendingCustomerPack by remember { mutableStateOf<WalletRechargePack?>(null) }
   var lastCreditedPack by remember { mutableStateOf<WalletRechargePack?>(null) }
+
+  val copyIdAction: (String) -> Unit = { idToCopy ->
+    if (idToCopy.isNotBlank()) {
+      val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+      cm?.setPrimaryClip(ClipData.newPlainText("SwarRoom ID", idToCopy))
+      Toast.makeText(context, "ID कॉपी हो गई: $idToCopy", Toast.LENGTH_SHORT).show()
+    }
+  }
+
+  val handlePackClick: (WalletRechargePack) -> Unit = { pack ->
+    if (isAdminDirectCreditMode) {
+      lastCreditedPack = pack
+      onSelectPack(pack)
+    } else {
+      pendingCustomerPack = pack
+    }
+  }
 
   Dialog(
     onDismissRequest = onDismiss,
@@ -135,45 +165,133 @@ fun GoogleWalletRechargeDialog(
             .padding(horizontal = 16.dp, vertical = 10.dp),
           verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-          // Subtle live coin balance header so user sees coins increase immediately
-          Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = Color(0xFFFFF8EC),
-            modifier = Modifier
-              .fillMaxWidth()
-              .border(1.dp, Color(0xFFFFE3B3), RoundedCornerShape(14.dp)),
-          ) {
-            Row(
+          if (isAdminDirectCreditMode) {
+            Surface(
+              shape = RoundedCornerShape(14.dp),
+              color = Color(0xFFEEF6FF),
               modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.SpaceBetween,
+                .border(1.dp, Color(0xFFBBD9FF), RoundedCornerShape(14.dp))
+                .testTag("google_wallet_admin_target_banner"),
             ) {
               Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
               ) {
-                CoinEmblem(sizeDp = 22)
-                Text(
-                  text = "मेरा कॉइंस बैलेंस",
-                  style = MaterialTheme.typography.bodyMedium,
-                  color = Color(0xFF6B4714),
-                  fontWeight = FontWeight.SemiBold,
-                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                  Text(
+                    text = "एडमिन रिचार्ज मोड",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color(0xFF0A4DA2),
+                    fontWeight = FontWeight.ExtraBold,
+                  )
+                  Text(
+                    text = targetUserLabel.ifBlank { "ID: $userNumericId" },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color(0xFF132645),
+                    fontWeight = FontWeight.Bold,
+                  )
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                  Text(
+                    text = "बैलेंस",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFF47648E),
+                  )
+                  Text(
+                    text = WalletRechargeCatalog.formatCommaCoins(currentCoins),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = Color(0xFF0A397A),
+                    fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier.testTag("google_wallet_current_balance"),
+                  )
+                }
               }
-              Text(
-                text = WalletRechargeCatalog.formatCommaCoins(currentCoins),
-                style = MaterialTheme.typography.titleMedium,
-                color = Color(0xFF3E2200),
-                fontWeight = FontWeight.ExtraBold,
-                modifier = Modifier.testTag("google_wallet_current_balance"),
-              )
+            }
+          } else {
+            // Customer view: live wallet balance + copyable 10-digit ID for admin recharge
+            Surface(
+              shape = RoundedCornerShape(14.dp),
+              color = Color(0xFFFFF8EC),
+              modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, Color(0xFFFFE3B3), RoundedCornerShape(14.dp)),
+            ) {
+              Column(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  ) {
+                    CoinEmblem(sizeDp = 22)
+                    Text(
+                      text = "मेरा कॉइंस बैलेंस",
+                      style = MaterialTheme.typography.bodyMedium,
+                      color = Color(0xFF6B4714),
+                      fontWeight = FontWeight.SemiBold,
+                    )
+                  }
+                  Text(
+                    text = WalletRechargeCatalog.formatCommaCoins(currentCoins),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color(0xFF3E2200),
+                    fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier.testTag("google_wallet_current_balance"),
+                  )
+                }
+                if (userNumericId.isNotBlank()) {
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                  ) {
+                    Text(
+                      text = "मेरी ID: $userNumericId",
+                      style = MaterialTheme.typography.labelMedium,
+                      color = Color(0xFF5D431A),
+                      fontWeight = FontWeight.Bold,
+                      modifier = Modifier.testTag("google_wallet_user_id_text"),
+                    )
+                    OutlinedButton(
+                      onClick = { copyIdAction(userNumericId) },
+                      shape = RoundedCornerShape(999.dp),
+                      contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                      modifier = Modifier.testTag("google_wallet_copy_id_button"),
+                    ) {
+                      Icon(
+                        imageVector = Icons.Filled.ContentCopy,
+                        contentDescription = null,
+                        tint = Color(0xFF6B4714),
+                        modifier = Modifier.size(14.dp),
+                      )
+                      Spacer(modifier = Modifier.width(4.dp))
+                      Text(
+                        text = "ID कॉपी करें",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF6B4714),
+                        fontWeight = FontWeight.Bold,
+                      )
+                    }
+                  }
+                }
+              }
             }
           }
 
           AnimatedVisibility(
-            visible = lastCreditedPack != null,
+            visible = isAdminDirectCreditMode && lastCreditedPack != null,
             enter = fadeIn(),
             exit = fadeOut(),
           ) {
@@ -199,7 +317,7 @@ fun GoogleWalletRechargeDialog(
                     modifier = Modifier.size(18.dp),
                   )
                   Text(
-                    text = "+${credited.displayCoins} कॉइंस (${credited.priceLabel}) ऑटोमेटिक जुड़ गए!",
+                    text = "+${credited.displayCoins} कॉइंस (${credited.priceLabel}) यूज़र खाते में जुड़ गए!",
                     style = MaterialTheme.typography.bodySmall,
                     color = Color(0xFF145E30),
                     fontWeight = FontWeight.Bold,
@@ -214,10 +332,7 @@ fun GoogleWalletRechargeDialog(
             WalletRechargePackCard(
               pack = pack,
               isProcessing = isProcessing,
-              onSelect = {
-                lastCreditedPack = pack
-                onSelectPack(pack)
-              },
+              onSelect = { handlePackClick(pack) },
               onInfoClick = { infoPack = pack },
             )
           }
@@ -225,7 +340,11 @@ fun GoogleWalletRechargeDialog(
           Spacer(modifier = Modifier.height(4.dp))
 
           Text(
-            text = "किसी भी रिचार्ज पैक पर क्लिक करते ही उतने कॉइंस आपके खाते में तुरंत जुड़ जाएंगे।",
+            text = if (isAdminDirectCreditMode) {
+              "किसी भी पैकेट पर क्लिक करते ही चयनित ID के खाते में उतने कॉइंस तुरंत जुड़ जाएंगे।"
+            } else {
+              "रिचार्ज कराने के लिए पैकेट चुनें और अपनी 10-अंकीय ID एडमिन को भेजें। एडमिन की तरफ से रिचार्ज करते ही कॉइंस आपके खाते में जुड़ जाएंगे।"
+            },
             style = MaterialTheme.typography.bodySmall,
             color = Color(0xFF7D8598),
             textAlign = TextAlign.Center,
@@ -233,29 +352,113 @@ fun GoogleWalletRechargeDialog(
               .fillMaxWidth()
               .padding(horizontal = 8.dp),
           )
+        }
+      }
+    }
+  }
 
-          if (onClaimDailyBonus != null) {
-            Box(
-              modifier = Modifier.fillMaxWidth(),
-              contentAlignment = Alignment.Center,
+  val activeCustomerPack = pendingCustomerPack
+  if (activeCustomerPack != null && !isAdminDirectCreditMode) {
+    AlertDialog(
+      onDismissRequest = { pendingCustomerPack = null },
+      containerColor = Color.White,
+      modifier = Modifier.testTag("customer_recharge_admin_notice_dialog"),
+      title = {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Filled.AdminPanelSettings,
+            contentDescription = null,
+            tint = Color(0xFF4C3585),
+          )
+          Text(
+            text = "एडमिन से रिचार्ज कराएं",
+            fontWeight = FontWeight.Bold,
+            color = Color(0xFF1B1F2A),
+          )
+        }
+      },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = Color(0xFFF6F7FA),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Row(
+              modifier = Modifier.padding(10.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-              TextButton(
-                onClick = onClaimDailyBonus,
-                modifier = Modifier
-                  .minimumInteractiveComponentSize()
-                  .testTag("google_wallet_daily_bonus_button"),
-              ) {
+              WalletPackTierArtwork(
+                tier = activeCustomerPack.artworkTier,
+                modifier = Modifier.size(34.dp),
+              )
+              Column {
                 Text(
-                  text = "या मुफ़्त दैनिक +500 बोनस कॉइंस लें",
-                  color = Color(0xFF6B7792),
-                  fontWeight = FontWeight.SemiBold,
+                  text = "${activeCustomerPack.displayCoins} कॉइंस",
+                  fontWeight = FontWeight.ExtraBold,
+                  color = Color(0xFF1F232C),
+                )
+                Text(
+                  text = "मूल्य: ${activeCustomerPack.priceLabel}",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = Color(0xFF5D657A),
                 )
               }
             }
           }
+          Text(
+            text = "सीधे क्लिक करने से कॉइंस ऐड नहीं होंगे। यह पैक रिचार्ज कराने के लिए अपनी 10-अंकीय ID एडमिन को भेजें — एडमिन द्वारा रिचार्ज करते ही कॉइंस आपके वॉलेट में जुड़ जाएंगे।",
+            style = MaterialTheme.typography.bodyMedium,
+            color = Color(0xFF434A59),
+          )
+          if (userNumericId.isNotBlank()) {
+            Surface(
+              shape = RoundedCornerShape(10.dp),
+              color = Color(0xFFFFF8EC),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Text(
+                text = "आपकी 10-अंकीय ID: $userNumericId",
+                style = MaterialTheme.typography.labelLarge,
+                color = Color(0xFF6B4714),
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+              )
+            }
+          }
         }
-      }
-    }
+      },
+      confirmButton = {
+        if (userNumericId.isNotBlank()) {
+          Button(
+            onClick = {
+              copyIdAction(userNumericId)
+              pendingCustomerPack = null
+            },
+            colors = ButtonDefaults.buttonColors(
+              containerColor = Color(0xFF5C8CFF),
+              contentColor = Color.White,
+            ),
+            modifier = Modifier.testTag("customer_recharge_copy_id_button"),
+          ) {
+            Text("ID कॉपी करें", fontWeight = FontWeight.Bold)
+          }
+        } else {
+          Button(onClick = { pendingCustomerPack = null }) {
+            Text("ठीक है")
+          }
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { pendingCustomerPack = null }) {
+          Text("बंद करें", color = Color(0xFF666E80))
+        }
+      },
+    )
   }
 
   val activeInfoPack = infoPack
@@ -281,25 +484,45 @@ fun GoogleWalletRechargeDialog(
       },
       text = {
         Text(
-          text = activeInfoPack.infoNote,
+          text = if (isAdminDirectCreditMode) {
+            activeInfoPack.infoNote
+          } else {
+            "${activeInfoPack.priceLabel} के इस पैक में ${activeInfoPack.displayCoins} कॉइंस मिलते हैं। रिचार्ज कराने के लिए अपनी 10-अंकीय ID एडमिन को भेजें।"
+          },
           style = MaterialTheme.typography.bodyMedium,
           color = Color(0xFF434A59),
         )
       },
       confirmButton = {
-        Button(
-          onClick = {
-            infoPack = null
-            lastCreditedPack = activeInfoPack
-            onSelectPack(activeInfoPack)
-          },
-          enabled = !isProcessing,
-          colors = ButtonDefaults.buttonColors(
-            containerColor = Color(0xFF5C8CFF),
-            contentColor = Color.White,
-          ),
-        ) {
-          Text("अभी जोड़ें (${activeInfoPack.priceLabel})", fontWeight = FontWeight.Bold)
+        if (isAdminDirectCreditMode) {
+          Button(
+            onClick = {
+              infoPack = null
+              lastCreditedPack = activeInfoPack
+              onSelectPack(activeInfoPack)
+            },
+            enabled = !isProcessing,
+            colors = ButtonDefaults.buttonColors(
+              containerColor = Color(0xFF5C8CFF),
+              contentColor = Color.White,
+            ),
+          ) {
+            Text("अभी रिचार्ज करें (${activeInfoPack.priceLabel})", fontWeight = FontWeight.Bold)
+          }
+        } else {
+          Button(
+            onClick = {
+              val selected = activeInfoPack
+              infoPack = null
+              pendingCustomerPack = selected
+            },
+            colors = ButtonDefaults.buttonColors(
+              containerColor = Color(0xFF5C8CFF),
+              contentColor = Color.White,
+            ),
+          ) {
+            Text("रिचार्ज नियम देखें", fontWeight = FontWeight.Bold)
+          }
         }
       },
       dismissButton = {

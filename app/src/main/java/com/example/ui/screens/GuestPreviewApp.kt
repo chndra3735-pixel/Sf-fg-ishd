@@ -431,10 +431,9 @@ fun GuestPreviewSwarRoomApp(
           }
         },
         onClaimBonusCoins = { previewCoins += 500L },
-        onRechargePack = { pack ->
-          previewCoins = WalletRechargeCatalog.nextCoinsBalance(previewCoins, pack)
+        onRechargePack = {
           scope.launch {
-            snackbarHostState.showSnackbar("🪙 ${pack.priceLabel} रिचार्ज सफल! +${pack.displayCoins} कॉइंस जुड़े।")
+            snackbarHostState.showSnackbar("रिचार्ज कराने के लिए अपनी 10-अंकीय ID एडमिन को भेजें।")
           }
         },
         onUpdateRoomSettings = { newTitle, newTheme, newNotice ->
@@ -723,10 +722,9 @@ fun GuestPreviewSwarRoomApp(
           isSigningIn = isSigningIn,
           onSignInClick = ::triggerGoogleSignIn,
           onClaimBonusCoins = { previewCoins += 500L },
-          onRechargePack = { pack ->
-            previewCoins = WalletRechargeCatalog.nextCoinsBalance(previewCoins, pack)
+          onRechargePack = {
             scope.launch {
-              snackbarHostState.showSnackbar("🪙 ${pack.priceLabel} रिचार्ज सफल! +${pack.displayCoins} कॉइंस जुड़े।")
+              snackbarHostState.showSnackbar("रिचार्ज कराने के लिए अपनी 10-अंकीय ID एडमिन को भेजें।")
             }
           },
           giftCatalog = SwarCatalogDefaults.builtInGifts,

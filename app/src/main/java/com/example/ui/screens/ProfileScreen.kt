@@ -243,6 +243,7 @@ fun ProfileScreen(
   onClaimSvipReward: () -> Unit = {},
   isRechargingCoins: Boolean = false,
   onRechargePack: ((WalletRechargePack) -> Unit)? = null,
+  onAdminRechargeWalletPackById: ((numericId: String, pack: WalletRechargePack) -> Unit)? = null,
 ) {
   var showEditDialog by remember { mutableStateOf(false) }
   var showWalletDialog by remember { mutableStateOf(false) }
@@ -837,9 +838,10 @@ fun ProfileScreen(
   if (showWalletDialog) {
     GoogleWalletRechargeDialog(
       currentCoins = coins,
+      userNumericId = numericId,
+      isAdminDirectCreditMode = false,
       isProcessing = isRechargingCoins,
-      onSelectPack = { pack -> onRechargePack?.invoke(pack) },
-      onClaimDailyBonus = onClaimBonusCoins,
+      onSelectPack = {},
       onDismiss = { showWalletDialog = false },
     )
   }
@@ -966,6 +968,13 @@ fun ProfileScreen(
       onDeleteSingleUser = onDeleteSingleUser,
       isRecordingSvipRecharge = isRecordingSvipRecharge,
       onRecordSvipRechargeById = onRecordSvipRechargeById,
+      onRechargeWalletPackById = { id, pack ->
+        if (onAdminRechargeWalletPackById != null) {
+          onAdminRechargeWalletPackById(id, pack)
+        } else {
+          onGrantAdminCoinsById(id, pack.coins.toString())
+        }
+      },
     )
   }
 

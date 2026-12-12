@@ -2259,6 +2259,7 @@ fun VoiceRoomScreen(
       onClearGiftUploadError = onClearGiftUploadError,
       isRechargingCoins = isRechargingCoins,
       onRechargePack = onRechargePack,
+      currentUserNumericId = SwarUserIdentity.numericIdForAccount(currentUserId, currentUserEmail),
     )
   }
 

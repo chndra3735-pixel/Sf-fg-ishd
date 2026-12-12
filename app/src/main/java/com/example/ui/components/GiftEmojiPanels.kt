@@ -519,6 +519,7 @@ fun GiftPanelSheet(
   presenceMembers: List<RoomPresenceMember> = emptyList(),
   isRechargingCoins: Boolean = false,
   onRechargePack: ((WalletRechargePack) -> Unit)? = null,
+  currentUserNumericId: String = "",
 ) {
   val categories = SwarCatalogDefaults.giftCategories
   var selectedCategoryIdx by remember { mutableIntStateOf(0) }
@@ -1154,11 +1155,15 @@ fun GiftPanelSheet(
   }
 
   if (showWalletRechargeDialog) {
+    val resolvedNumericId = currentUserNumericId.ifBlank {
+      if (currentUserId.isNotBlank()) SwarUserIdentity.numericIdForUid(currentUserId) else ""
+    }
     GoogleWalletRechargeDialog(
       currentCoins = userCoins,
+      userNumericId = resolvedNumericId,
+      isAdminDirectCreditMode = false,
       isProcessing = isRechargingCoins,
-      onSelectPack = { pack -> onRechargePack?.invoke(pack) },
-      onClaimDailyBonus = onClaimBonusCoins,
+      onSelectPack = {},
       onDismiss = { showWalletRechargeDialog = false },
     )
   }
