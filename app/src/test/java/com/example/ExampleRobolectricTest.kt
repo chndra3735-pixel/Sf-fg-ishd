@@ -4192,4 +4192,136 @@ class ExampleRobolectricTest {
     assertTrue("Speaker button click must still fire normally", speakerClicked)
     assertTrue("Touch inside room must reset idle activity timer", activityCount > 0)
   }
+
+  @Test
+  fun `tapping profile wallet recharge opens google wallet packs and auto credits selected pack coins`() {
+    var walletCoins by mutableStateOf(1_500L)
+    val baseProfile = com.example.data.model.UserProfile(
+      id = "uid_wallet_1",
+      userId = "uid_wallet_1",
+      displayName = "राहुल",
+      handle = "rahul",
+      coins = 1_500L,
+    )
+
+    composeTestRule.setContent {
+      SwarRoomTheme {
+        com.example.ui.screens.ProfileScreen(
+          profileState = com.example.ui.viewmodel.UiState.Success(baseProfile.copy(coins = walletCoins)),
+          isUploadingMedia = false,
+          isSupabaseConfigured = true,
+          onUploadAvatarDp = {},
+          onUpdateProfile = { _, _, _, _, _ -> },
+          onSignOut = {},
+          onRechargePack = { pack ->
+            walletCoins = com.example.data.model.WalletRechargeCatalog.nextCoinsBalance(walletCoins, pack)
+          },
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("profile_wallet_recharge_badge", useUnmergedTree = true).assertIsDisplayed()
+    composeTestRule.onNodeWithTag("profile_wallet_card").performClick()
+    composeTestRule.waitForIdle()
+
+    // Immediately shows "गूगल बटुआ" with all 4 recharge options
+    composeTestRule.onNodeWithTag("google_wallet_recharge_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithText("गूगल बटुआ").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("recharge_pack_price_pack_4m_110").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("recharge_pack_price_pack_20m_520").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("recharge_pack_price_pack_100m_2650").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("recharge_pack_price_pack_400m_10700").assertIsDisplayed()
+
+    // Tap 110.00 ₹ pill -> automatically credits 4,000,000 coins
+    composeTestRule.onNodeWithTag("recharge_pack_price_pack_4m_110").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(4_001_500L, walletCoins)
+    composeTestRule.onNodeWithTag("google_wallet_current_balance").assertTextContains("4,001,500")
+    composeTestRule.onNodeWithTag("google_wallet_credit_banner").assertIsDisplayed()
+
+    // Tap 2,650.00 ₹ pack card -> automatically credits 100,000,000 coins
+    composeTestRule.onNodeWithTag("recharge_pack_card_pack_100m_2650").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(104_001_500L, walletCoins)
+    composeTestRule.onNodeWithTag("google_wallet_current_balance").assertTextContains("104,001,500")
+
+    composeTestRule.onNodeWithTag("google_wallet_back_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("google_wallet_recharge_dialog").assertDoesNotExist()
+  }
+
+  @Test
+  fun `tapping gift panel coin balance pill opens google wallet recharge and auto credits coins`() {
+    var roomCoins by mutableStateOf(500L)
+    val room = com.example.data.model.VoiceRoom(
+      id = "room_recharge_gift",
+      ownerId = "host_1",
+      ownerName = "होस्ट",
+      title = "गिफ्ट रिचार्ज रूम",
+      roomCode = "445566",
+    )
+
+    composeTestRule.setContent {
+      SwarRoomTheme {
+        com.example.ui.screens.VoiceRoomScreen(
+          room = room,
+          seats = emptyList(),
+          messages = emptyList(),
+          currentUserId = "buyer_1",
+          isAdminUser = false,
+          isUploadingMedia = false,
+          userCoins = roomCoins,
+          emojiCatalog = emptyList(),
+          giftCatalog = com.example.data.model.SwarCatalogDefaults.builtInGifts,
+          latestMarqueeGift = null,
+          activeFullScreenGift = null,
+          isMicMuted = true,
+          isSpeakerOn = true,
+          isMonitorLoopbackOn = false,
+          micAudioLevel = 0f,
+          onLeaveRoom = {},
+          onSeatTapped = { _, _, _ -> },
+          onLeaveSeat = {},
+          onToggleSeatLock = {},
+          onToggleMic = { _, _ -> },
+          onAudioPermissionGranted = {},
+          onToggleSpeaker = {},
+          onToggleMonitorLoopback = {},
+          onSendMessage = { _, _ -> },
+          onSendEmoji = {},
+          onAddCustomEmoji = { _, _, _, _, _, onDone -> onDone() },
+          onUpdateCustomEmoji = { _, _, _, _, _, _, _, onDone -> onDone() },
+          onDeleteCustomEmoji = { _, onDone -> onDone() },
+          onSendGift = { _, _, _, _ -> },
+          onAddCustomGift = { _, _, _, _, _, _, _, onDone -> onDone() },
+          onUpdateCustomGift = { _, _, _, _, _, _, _, _, _, _, onDone -> onDone() },
+          onDeleteCustomGift = { _, onDone -> onDone() },
+          onDismissFullScreenGift = {},
+          onClaimBonusCoins = {},
+          onUpdateRoomSettings = { _, _, _ -> },
+          onStartDirectChat = { _, _, _ -> },
+          onShowToast = {},
+          onRechargePack = { pack ->
+            roomCoins = com.example.data.model.WalletRechargeCatalog.nextCoinsBalance(roomCoins, pack)
+          },
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("open_gift_panel_button").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("coins_balance_pill").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("google_wallet_recharge_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("recharge_pack_price_pack_20m_520").performClick()
+    composeTestRule.waitForIdle()
+
+    assertEquals(20_000_500L, roomCoins)
+    composeTestRule.onNodeWithTag("google_wallet_current_balance").assertTextContains("20,000,500")
+  }
 }
+

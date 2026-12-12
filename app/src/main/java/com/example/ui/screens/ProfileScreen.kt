@@ -103,6 +103,7 @@ import com.example.data.model.SwarUserIdentity
 import com.example.data.model.UserActivityLog
 import com.example.data.model.UserAuditProfile
 import com.example.data.model.UserProfile
+import com.example.data.model.WalletRechargePack
 import com.example.data.repository.AppUpdateInfo
 import com.example.data.repository.LocalCacheStats
 import com.example.ui.components.AdminUserAuditDialog
@@ -113,6 +114,7 @@ import com.example.ui.components.CpPartnerDialog
 import com.example.ui.components.FamilyCrestEmblem
 import com.example.ui.components.FramedUserAvatar
 import com.example.ui.components.GoldenWingedLevelBadge
+import com.example.ui.components.GoogleWalletRechargeDialog
 import com.example.ui.components.JointCpProfileCard
 import com.example.ui.components.LanguageSelectionDialog
 import com.example.ui.components.LevelDetailsDialog
@@ -126,7 +128,6 @@ import com.example.ui.components.SvipScreenDialog
 import com.example.ui.components.SwarStoreDialog
 import com.example.ui.components.UnlockedProfileBadgesLine
 import com.example.ui.components.WalletGradientCard
-import com.example.ui.components.WalletOverviewDialog
 import com.example.ui.theme.SwarCoral
 import com.example.ui.theme.SwarCyan
 import com.example.ui.theme.SwarDeepNight
@@ -240,6 +241,8 @@ fun ProfileScreen(
   isClaimingSvipReward: Boolean = false,
   onRecordSvipRechargeById: (numericId: String, amountInrText: String, bonusCoinsText: String) -> Unit = { _, _, _ -> },
   onClaimSvipReward: () -> Unit = {},
+  isRechargingCoins: Boolean = false,
+  onRechargePack: ((WalletRechargePack) -> Unit)? = null,
 ) {
   var showEditDialog by remember { mutableStateOf(false) }
   var showWalletDialog by remember { mutableStateOf(false) }
@@ -832,11 +835,11 @@ fun ProfileScreen(
   }
 
   if (showWalletDialog) {
-    WalletOverviewDialog(
-      coins = coins,
-      levelInfo = levelInfo,
-      canClaimBonus = onClaimBonusCoins != null,
-      onClaimBonusCoins = { onClaimBonusCoins?.invoke() },
+    GoogleWalletRechargeDialog(
+      currentCoins = coins,
+      isProcessing = isRechargingCoins,
+      onSelectPack = { pack -> onRechargePack?.invoke(pack) },
+      onClaimDailyBonus = onClaimBonusCoins,
       onDismiss = { showWalletDialog = false },
     )
   }

@@ -265,12 +265,31 @@ fun WalletGradientCard(
         .padding(horizontal = 14.dp, vertical = 12.dp),
       verticalArrangement = Arrangement.SpaceBetween,
     ) {
-      Text(
-        text = "वॉलेट",
-        style = MaterialTheme.typography.titleMedium,
-        color = Color.White,
-        fontWeight = FontWeight.Bold,
-      )
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Text(
+          text = "वॉलेट",
+          style = MaterialTheme.typography.titleMedium,
+          color = Color.White,
+          fontWeight = FontWeight.Bold,
+        )
+        Surface(
+          shape = RoundedCornerShape(999.dp),
+          color = Color.White.copy(alpha = 0.26f),
+          modifier = Modifier.testTag("profile_wallet_recharge_badge"),
+        ) {
+          Text(
+            text = "रिचार्ज +",
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White,
+            fontWeight = FontWeight.ExtraBold,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+          )
+        }
+      }
       Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -472,6 +491,7 @@ fun WalletOverviewDialog(
   levelInfo: UserLevelInfo,
   canClaimBonus: Boolean,
   onClaimBonusCoins: () -> Unit,
+  onOpenRecharge: (() -> Unit)? = null,
   onDismiss: () -> Unit,
 ) {
   AlertDialog(
@@ -524,7 +544,17 @@ fun WalletOverviewDialog(
       }
     },
     confirmButton = {
-      if (canClaimBonus) {
+      if (onOpenRecharge != null) {
+        Button(
+          onClick = {
+            onDismiss()
+            onOpenRecharge()
+          },
+          colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF5C8CFF), contentColor = Color.White),
+        ) {
+          Text("रिचार्ज करें")
+        }
+      } else if (canClaimBonus) {
         Button(
           onClick = {
             onClaimBonusCoins()
@@ -539,7 +569,7 @@ fun WalletOverviewDialog(
       }
     },
     dismissButton = {
-      if (canClaimBonus) {
+      if (canClaimBonus || onOpenRecharge != null) {
         TextButton(onClick = onDismiss) { Text("बंद करें") }
       }
     },

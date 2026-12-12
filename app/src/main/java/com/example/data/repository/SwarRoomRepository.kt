@@ -33,6 +33,8 @@ import com.example.data.model.UserActivityLog
 import com.example.data.model.UserAuditProfile
 import com.example.data.model.UserProfile
 import com.example.data.model.VoiceRoom
+import com.example.data.model.WalletRechargeCatalog
+import com.example.data.model.WalletRechargePack
 import com.example.data.remote.OperationType
 import com.example.data.remote.handleFirestoreError
 import com.google.firebase.Firebase
@@ -2618,6 +2620,35 @@ class SwarRoomRepository(
         val snap = tx.get(docRef)
         val current = (snap.getLong("coins") ?: 0L).coerceAtLeast(0L)
         val next = (current + safeBonus).coerceAtMost(999_999_999_999L)
+        tx.update(
+          docRef,
+          mapOf(
+            "coins" to next,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          ),
+        )
+        next
+      }.await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+      throw e
+    }
+  }
+
+  suspend fun rechargeWalletPack(pack: WalletRechargePack): Result<Long> = runCatching {
+    val uid = requireUserId()
+    val verifiedPack = WalletRechargeCatalog.findById(pack.id) ?: pack
+    require(verifiedPack.coins in 1L..WalletRechargeCatalog.MAX_WALLET_COINS) {
+      "अमान्य रिचार्ज पैक चयनित है।"
+    }
+    val docRef = db.collection("users").document(uid)
+    try {
+      db.runTransaction { tx ->
+        val snap = tx.get(docRef)
+        val current = (snap.getLong("coins") ?: 0L).coerceAtLeast(0L)
+        val next = WalletRechargeCatalog.nextCoinsBalance(current, verifiedPack)
         tx.update(
           docRef,
           mapOf(

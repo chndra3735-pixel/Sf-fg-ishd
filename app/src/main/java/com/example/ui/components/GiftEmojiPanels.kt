@@ -91,6 +91,7 @@ import com.example.data.model.RoomSeat
 import com.example.data.model.SwarCatalogDefaults
 import com.example.data.model.SwarUserIdentity
 import com.example.data.model.VoiceRoom
+import com.example.data.model.WalletRechargePack
 import com.example.data.repository.MediaCompressor
 import com.example.ui.theme.SwarCoral
 import com.example.ui.theme.SwarCyan
@@ -516,6 +517,8 @@ fun GiftPanelSheet(
   currentUserId: String = "",
   acceptedCpLinks: List<CpRelationship> = emptyList(),
   presenceMembers: List<RoomPresenceMember> = emptyList(),
+  isRechargingCoins: Boolean = false,
+  onRechargePack: ((WalletRechargePack) -> Unit)? = null,
 ) {
   val categories = SwarCatalogDefaults.giftCategories
   var selectedCategoryIdx by remember { mutableIntStateOf(0) }
@@ -580,6 +583,7 @@ fun GiftPanelSheet(
   }
   var selectedQuantity by remember { mutableIntStateOf(1) }
   var showAdminAddGiftDialog by remember { mutableStateOf(false) }
+  var showWalletRechargeDialog by remember { mutableStateOf(false) }
   var editingGift by remember { mutableStateOf<GiftCatalogItem?>(null) }
   var deletingDefaultGift by remember { mutableStateOf<GiftCatalogItem?>(null) }
 
@@ -621,7 +625,10 @@ fun GiftPanelSheet(
           )
         }
 
-        CoinBalancePill(coins = userCoins, onAddCoinsClick = onClaimBonusCoins)
+        CoinBalancePill(
+          coins = userCoins,
+          onAddCoinsClick = { showWalletRechargeDialog = true },
+        )
 
         // Admin-only '+' Icon (strictly visible only for chndra3735@gmail.com)
         if (isAdminUser) {
@@ -1143,6 +1150,16 @@ fun GiftPanelSheet(
       dismissButton = {
         TextButton(onClick = { deletingDefaultGift = null }) { Text("रद्द करें") }
       },
+    )
+  }
+
+  if (showWalletRechargeDialog) {
+    GoogleWalletRechargeDialog(
+      currentCoins = userCoins,
+      isProcessing = isRechargingCoins,
+      onSelectPack = { pack -> onRechargePack?.invoke(pack) },
+      onClaimDailyBonus = onClaimBonusCoins,
+      onDismiss = { showWalletRechargeDialog = false },
     )
   }
 }

@@ -523,6 +523,7 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
   val svipRecharges by viewModel.svipRecharges.collectAsStateWithLifecycle()
   val isRecordingSvipRecharge by viewModel.isRecordingSvipRecharge.collectAsStateWithLifecycle()
   val isClaimingSvipReward by viewModel.isClaimingSvipReward.collectAsStateWithLifecycle()
+  val isRechargingCoins by viewModel.isRechargingCoins.collectAsStateWithLifecycle()
 
   var currentTab by remember { mutableStateOf(MainTab.ROOMS) }
   var showCreateRoomDialog by remember { mutableStateOf(false) }
@@ -927,6 +928,8 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
         blockedUsersList = blockedUsers,
         ownSvipLevel = SvipSystem.statusForProfile(userProfile).activeLevel,
         onUserRoomActivity = { viewModel.recordRoomUserActivity() },
+        isRechargingCoins = isRechargingCoins,
+        onRechargePack = { pack -> viewModel.rechargeWalletPack(pack) },
       )
       }
       SnackbarHost(
@@ -1177,6 +1180,8 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
             viewModel.recordSvipRechargeByNumericId(targetNumericId, amountInrText, bonusCoinsText)
           },
           onClaimSvipReward = { viewModel.claimSvipGoldReward() },
+          isRechargingCoins = isRechargingCoins,
+          onRechargePack = { pack -> viewModel.rechargeWalletPack(pack) },
         )
       }
 

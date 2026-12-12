@@ -1579,5 +1579,40 @@ class ExampleUnitTest {
       )
     )
   }
+
+  @Test
+  fun walletRechargeCatalog_matchesScreenshotPacksAndCreditsExactCoins() {
+    val packs = com.example.data.model.WalletRechargeCatalog.packs
+    assertEquals(4, packs.size)
+
+    assertEquals(4_000_000L, packs[0].coins)
+    assertEquals("4,000,000", packs[0].displayCoins)
+    assertEquals("110.00 ₹", packs[0].priceLabel)
+
+    assertEquals(20_000_000L, packs[1].coins)
+    assertEquals("20,000,000", packs[1].displayCoins)
+    assertEquals("520.00 ₹", packs[1].priceLabel)
+
+    assertEquals(100_000_000L, packs[2].coins)
+    assertEquals("100,000,000", packs[2].displayCoins)
+    assertEquals("2,650.00 ₹", packs[2].priceLabel)
+
+    assertEquals(400_000_000L, packs[3].coins)
+    assertEquals("400,000,000", packs[3].displayCoins)
+    assertEquals("10,700.00 ₹", packs[3].priceLabel)
+
+    val afterPack1 = com.example.data.model.WalletRechargeCatalog.nextCoinsBalance(1_500L, packs[0])
+    assertEquals(4_001_500L, afterPack1)
+    assertEquals("4,001,500", com.example.data.model.WalletRechargeCatalog.formatCommaCoins(afterPack1))
+
+    val afterPack4 = com.example.data.model.WalletRechargeCatalog.nextCoinsBalance(afterPack1, packs[3])
+    assertEquals(404_001_500L, afterPack4)
+
+    val capped = com.example.data.model.WalletRechargeCatalog.nextCoinsBalance(
+      com.example.data.model.WalletRechargeCatalog.MAX_WALLET_COINS - 100L,
+      packs[3],
+    )
+    assertEquals(com.example.data.model.WalletRechargeCatalog.MAX_WALLET_COINS, capped)
+  }
 }
 

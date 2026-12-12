@@ -151,6 +151,7 @@ import com.example.data.model.SvipSystem
 import com.example.data.model.SwarUserIdentity
 import com.example.data.model.UserProfile
 import com.example.data.model.VoiceRoom
+import com.example.data.model.WalletRechargePack
 import com.example.ui.components.AdjacentCpFloatingCrest
 import com.example.ui.components.AdjacentCpSeatBridgeCanvas
 import com.example.ui.components.BlockedUsersListDialog
@@ -391,6 +392,8 @@ fun VoiceRoomScreen(
   blockedUsersList: List<BlockedUserRecord> = emptyList(),
   ownSvipLevel: Int = 0,
   onUserRoomActivity: () -> Unit = {},
+  isRechargingCoins: Boolean = false,
+  onRechargePack: ((WalletRechargePack) -> Unit)? = null,
 ) {
   val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
   val coroutineScope = rememberCoroutineScope()
@@ -2254,6 +2257,8 @@ fun VoiceRoomScreen(
       onDismiss = { showGiftPanel = false },
       giftUploadError = giftUploadError,
       onClearGiftUploadError = onClearGiftUploadError,
+      isRechargingCoins = isRechargingCoins,
+      onRechargePack = onRechargePack,
     )
   }
 

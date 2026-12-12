@@ -131,6 +131,9 @@ class SwarRoomViewModel(
   private val _emojiUploadError = MutableStateFlow<String?>(null)
   val emojiUploadError: StateFlow<String?> = _emojiUploadError.asStateFlow()
 
+  private val _isRechargingCoins = MutableStateFlow(false)
+  val isRechargingCoins: StateFlow<Boolean> = _isRechargingCoins.asStateFlow()
+
   fun clearEmojiUploadError() {
     _emojiUploadError.value = null
   }
@@ -4542,6 +4545,25 @@ class SwarRoomViewModel(
         .onFailure {
           _events.tryEmit("कॉइंस जोड़ने में त्रुटि")
         }
+    }
+  }
+
+  fun rechargeWalletPack(pack: com.example.data.model.WalletRechargePack) {
+    if (_isRechargingCoins.value) return
+    viewModelScope.launch {
+      _isRechargingCoins.value = true
+      try {
+        repository.rechargeWalletPack(pack)
+          .onSuccess { newBalance ->
+            val formattedBalance = com.example.data.model.WalletRechargeCatalog.formatCommaCoins(newBalance)
+            _events.tryEmit("🪙 ${pack.priceLabel} रिचार्ज सफल! +${pack.displayCoins} कॉइंस जुड़े (कुल: $formattedBalance)")
+          }
+          .onFailure { err ->
+            _events.tryEmit(err.message ?: "रिचार्ज पूरा करने में त्रुटि हुई")
+          }
+      } finally {
+        _isRechargingCoins.value = false
+      }
     }
   }
 

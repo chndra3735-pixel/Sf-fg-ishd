@@ -68,6 +68,7 @@ import com.example.data.model.SwarCatalogDefaults
 import com.example.data.model.SwarUserIdentity
 import com.example.data.model.UserProfile
 import com.example.data.model.VoiceRoom
+import com.example.data.model.WalletRechargeCatalog
 import com.example.ui.auth.attemptAutoSignIn
 import com.example.ui.auth.onGoogleSignInClicked
 import com.example.ui.components.CreateMomentDialog
@@ -430,6 +431,12 @@ fun GuestPreviewSwarRoomApp(
           }
         },
         onClaimBonusCoins = { previewCoins += 500L },
+        onRechargePack = { pack ->
+          previewCoins = WalletRechargeCatalog.nextCoinsBalance(previewCoins, pack)
+          scope.launch {
+            snackbarHostState.showSnackbar("🪙 ${pack.priceLabel} रिचार्ज सफल! +${pack.displayCoins} कॉइंस जुड़े।")
+          }
+        },
         onUpdateRoomSettings = { newTitle, newTheme, newNotice ->
           previewRoom = activePreviewRoom.copy(
             title = newTitle.ifBlank { activePreviewRoom.title },
@@ -716,6 +723,12 @@ fun GuestPreviewSwarRoomApp(
           isSigningIn = isSigningIn,
           onSignInClick = ::triggerGoogleSignIn,
           onClaimBonusCoins = { previewCoins += 500L },
+          onRechargePack = { pack ->
+            previewCoins = WalletRechargeCatalog.nextCoinsBalance(previewCoins, pack)
+            scope.launch {
+              snackbarHostState.showSnackbar("🪙 ${pack.priceLabel} रिचार्ज सफल! +${pack.displayCoins} कॉइंस जुड़े।")
+            }
+          },
           giftCatalog = SwarCatalogDefaults.builtInGifts,
           blockedUsers = blockedPreviewUids.map { blockedUid ->
             BlockedUserRecord(
