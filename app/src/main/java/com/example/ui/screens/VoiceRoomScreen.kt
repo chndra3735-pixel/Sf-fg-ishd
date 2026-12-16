@@ -25,6 +25,10 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -44,6 +48,7 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.zIndex
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -145,9 +150,11 @@ import com.example.data.model.BlockedUserRecord
 import com.example.data.model.CpLevelTierConfig
 import com.example.data.model.CpRelationship
 import com.example.data.model.EmojiCatalogItem
+import com.example.data.model.EntryPattiCategory
 import com.example.data.model.GiftCatalogItem
 import com.example.data.model.GiftEvent
 import com.example.data.model.LevelTierConfig
+import com.example.data.model.ResolvedEntryAppearance
 import com.example.data.model.RocketLaunchEvent
 import com.example.data.model.RocketTierConfig
 import com.example.data.model.RoomKickLog
@@ -177,6 +184,7 @@ import com.example.ui.components.ProfileSideBadgesShowcaseCard
 import com.example.ui.components.RocketDetailsDialog
 import com.example.ui.components.RoomRocketCompactWidget
 import com.example.ui.components.RoomSettingsSheet
+import com.example.ui.components.RoyalGoldenEntryBanner
 import com.example.ui.components.SvipBadgePill
 import com.example.ui.components.TypingBannerChatBubble
 import com.example.ui.components.UserAvatar
@@ -194,6 +202,13 @@ internal data class ActiveSeatEmoji(
   val emojiId: String = "",
   val symbol: String,
   val imageUrl: String,
+)
+
+internal data class ActiveJoinEntryEvent(
+  val keyId: String,
+  val senderUid: String,
+  val senderName: String,
+  val senderAvatarUrl: String,
 )
 
 internal fun resolveSeatEmojiReaction(
@@ -568,6 +583,10 @@ fun VoiceRoomScreen(
   val seenEmojiIds = remember(room.id) { mutableSetOf<String>() }
   var initialEmojiBatchChecked by remember(room.id) { mutableStateOf(false) }
 
+  var activeFloatingJoinEntry by remember(room.id) { mutableStateOf<ActiveJoinEntryEvent?>(null) }
+  val seenJoinEntryIds = remember(room.id) { mutableSetOf<String>() }
+  var initialJoinBatchChecked by remember(room.id) { mutableStateOf(false) }
+
   fun openSeatOrProfileSheet(seat: RoomSeat) {
     if (seat.occupantUid.isNotBlank()) {
       selectedProfileTarget = RoomProfileTarget(
@@ -621,6 +640,51 @@ fun VoiceRoomScreen(
             delay(2800L)
             if (activeSeatReactions[msg.senderUid]?.messageId == reaction.messageId) {
               activeSeatReactions.remove(msg.senderUid)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  LaunchedEffect(visibleMessages) {
+    val joinMessages = visibleMessages.filter { it.messageType == "join" && it.senderUid.isNotBlank() }
+    val now = System.currentTimeMillis()
+    if (!initialJoinBatchChecked && visibleMessages.isNotEmpty()) {
+      initialJoinBatchChecked = true
+      joinMessages.forEachIndexed { index, msg ->
+        val keyId = msg.id.ifBlank {
+          "join_${msg.senderUid}_${msg.createdAt?.seconds ?: 0L}_$index"
+        }
+        val createdMs = msg.createdAt?.toDate()?.time
+        val isRecentJoin = createdMs == null || (now - createdMs) <= 10_000L
+        if (!isRecentJoin) {
+          seenJoinEntryIds.add(keyId)
+        }
+      }
+    }
+
+    joinMessages.forEachIndexed { index, msg ->
+      val keyId = msg.id.ifBlank {
+        "join_${msg.senderUid}_${msg.createdAt?.seconds ?: 0L}_$index"
+      }
+      if (seenJoinEntryIds.add(keyId)) {
+        val createdMs = msg.createdAt?.toDate()?.time
+        if (createdMs == null || (now - createdMs) <= 15_000L) {
+          if (msg.senderUid != currentUserId && msg.senderUid !in userProfiles) {
+            onRequestUserProfile(msg.senderUid)
+          }
+          val entryEvt = ActiveJoinEntryEvent(
+            keyId = keyId,
+            senderUid = msg.senderUid,
+            senderName = msg.senderName,
+            senderAvatarUrl = msg.senderAvatarUrl,
+          )
+          activeFloatingJoinEntry = entryEvt
+          coroutineScope.launch {
+            delay(4_800L)
+            if (activeFloatingJoinEntry?.keyId == entryEvt.keyId) {
+              activeFloatingJoinEntry = null
             }
           }
         }
@@ -1496,9 +1560,87 @@ fun VoiceRoomScreen(
       }
     }
 
+    // Built-in Live Floating Royal Entry Patti Overlay for ALL Room Joins (SVIP 1-5, CP 1-20, Level 1-120)
+    val floatingJoin = activeFloatingJoinEntry
+    val hasFullScreenRoomOverlay = activeFullScreenGift != null && activeFullScreenGift.roomId == room.id
+    AnimatedVisibility(
+      visible = floatingJoin != null && !hasFullScreenRoomOverlay,
+      enter = slideInHorizontally(
+        initialOffsetX = { it },
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+      ) + fadeIn(tween(260)),
+      exit = slideOutHorizontally(
+        targetOffsetX = { -it },
+        animationSpec = tween(320),
+      ) + fadeOut(tween(240)),
+      modifier = Modifier
+        .align(Alignment.TopCenter)
+        .statusBarsPadding()
+        .padding(top = 60.dp, start = 10.dp, end = 10.dp)
+        .zIndex(8f),
+    ) {
+      val joinEvt = floatingJoin
+      if (joinEvt != null) {
+        val joinProfile = userProfiles[joinEvt.senderUid]
+        val isSelfJoin = joinEvt.senderUid == currentUserId
+        val joinLevel = when {
+          isSelfJoin -> SwarUserIdentity.levelForCoins(effectiveOwnHp).level
+          joinProfile != null -> SwarUserIdentity.levelForProfile(joinProfile).level
+          else -> 1
+        }
+        val joinSvip = when {
+          isSelfJoin -> maxOf(ownSvipLevel, SvipSystem.statusForProfile(joinProfile).activeLevel)
+          else -> SvipSystem.statusForProfile(joinProfile).activeLevel
+        }
+        val joinCpRel = SwarUserIdentity.findAcceptedCpForUser(joinEvt.senderUid, acceptedCpLinks)
+        val joinCpLvl = joinCpRel?.let { SwarUserIdentity.cpLevelInfoFor(it.cpXp, it.acceptedAtMs).level } ?: 0
+        val joinPartnerName = joinCpRel?.let { rel ->
+          val partnerUid = rel.memberUids.firstOrNull { it != joinEvt.senderUid }.orEmpty()
+          rel.memberNames[partnerUid] ?: userProfiles[partnerUid]?.displayName.orEmpty()
+        }.orEmpty()
+        val joinCpEntryChoice = if (isSelfJoin) ownEquippedCpEntryVideoLevel else (joinProfile?.equippedCpEntryVideoLevel ?: -1L)
+        val joinRegEntryChoice = if (isSelfJoin) ownEquippedEntryVideoLevel else (joinProfile?.equippedEntryVideoLevel ?: -1L)
+        val joinAppearance = SwarUserIdentity.resolvedUniversalEntryAppearance(
+          senderLevel = joinLevel,
+          svipLevel = joinSvip,
+          cpLevel = joinCpLvl,
+          partnerName = joinPartnerName,
+          equippedEntryVideoLevel = joinRegEntryChoice,
+          equippedCpEntryVideoLevel = joinCpEntryChoice,
+          hasCustomCpVideo = joinCpLvl > 0 && cpLevelConfigs[joinCpLvl]?.entryVideoUrl?.isNotBlank() == true,
+        )
+        val joinFrameUrl = SwarUserIdentity.resolvedCombinedFrameUrl(
+          baseLevel = joinLevel,
+          levelConfigs = levelConfigs,
+          equippedFrameLevel = if (isSelfJoin) ownEquippedFrameLevel else (joinProfile?.equippedFrameLevel ?: -1L),
+          cpLevel = joinCpLvl,
+          cpLevelConfigs = cpLevelConfigs,
+          equippedCpFrameLevel = if (isSelfJoin) ownEquippedCpFrameLevel else (joinProfile?.equippedCpFrameLevel ?: -1L),
+          awardedRocketFrames = if (isSelfJoin) ownAwardedRocketFrames else (joinProfile?.awardedRocketFrames ?: emptyMap()),
+          equippedRocketFrameLevel = if (isSelfJoin) ownEquippedRocketFrameLevel else (joinProfile?.equippedRocketFrameLevel ?: 0L),
+        )
+        RoyalGoldenEntryBanner(
+          senderName = joinEvt.senderName,
+          senderAvatarUrl = joinProfile?.avatarUrl?.ifBlank { joinEvt.senderAvatarUrl } ?: joinEvt.senderAvatarUrl,
+          entryLevel = joinAppearance.displayLevel,
+          frameUrl = joinFrameUrl,
+          compact = true,
+          entryCategory = joinAppearance.category,
+          svipLevel = joinAppearance.svipLevel,
+          cpLevel = joinAppearance.cpLevel,
+          userBaseLevel = joinAppearance.userBaseLevel,
+          partnerName = joinAppearance.partnerName,
+          modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 500.dp)
+            .testTag("room_floating_entry_banner"),
+        )
+      }
+    }
+
     // Full-Screen Gift Playback Overlay (strictly scoped to the active room only)
     if (activeFullScreenGift != null && activeFullScreenGift.roomId == room.id) {
-      val isEntryClip = activeFullScreenGift.giftId.startsWith("entry_lv_")
+      val isEntryClip = SwarUserIdentity.isEntryGiftId(activeFullScreenGift.giftId)
       LaunchedEffect(activeFullScreenGift.id, activeFullScreenGift.senderUid, isEntryClip) {
         if (isEntryClip &&
           activeFullScreenGift.senderUid.isNotBlank() &&
@@ -1509,15 +1651,70 @@ fun VoiceRoomScreen(
         }
       }
       val entrySenderProfile = if (isEntryClip) userProfiles[activeFullScreenGift.senderUid] else null
+      val parsedGiftEntry = if (isEntryClip) SwarUserIdentity.parseEntryFromGiftId(activeFullScreenGift.giftId) else null
       val entrySenderLevel = if (isEntryClip) {
         when {
           activeFullScreenGift.senderUid == currentUserId -> SwarUserIdentity.levelForCoins(effectiveOwnHp).level
           entrySenderProfile != null -> SwarUserIdentity.levelForProfile(entrySenderProfile).level
-          else -> activeFullScreenGift.giftId.removePrefix("entry_lv_").toIntOrNull() ?: 1
+          parsedGiftEntry?.first == EntryPattiCategory.LEVEL -> parsedGiftEntry.second
+          else -> 1
         }
       } else {
         null
       }
+      val entryCpRel = if (isEntryClip) {
+        SwarUserIdentity.findAcceptedCpForUser(activeFullScreenGift.senderUid, acceptedCpLinks)
+      } else null
+      val entryCpLvl = entryCpRel?.let { SwarUserIdentity.cpLevelInfoFor(it.cpXp, it.acceptedAtMs).level } ?: 0
+      val entryPartnerName = entryCpRel?.let { rel ->
+        val pUid = rel.memberUids.firstOrNull { it != activeFullScreenGift.senderUid }.orEmpty()
+        rel.memberNames[pUid] ?: userProfiles[pUid]?.displayName.orEmpty()
+      }.orEmpty()
+      val entrySvipLvl = if (isEntryClip) {
+        if (activeFullScreenGift.senderUid == currentUserId) {
+          maxOf(ownSvipLevel, SvipSystem.statusForProfile(entrySenderProfile).activeLevel)
+        } else {
+          SvipSystem.statusForProfile(entrySenderProfile).activeLevel
+        }
+      } else 0
+      val resolvedEntryAppearance = if (isEntryClip) {
+        val baseAppearance = SwarUserIdentity.resolvedUniversalEntryAppearance(
+          senderLevel = entrySenderLevel ?: 1,
+          svipLevel = maxOf(
+            entrySvipLvl,
+            if (parsedGiftEntry?.first == EntryPattiCategory.SVIP) parsedGiftEntry.second else 0,
+          ),
+          cpLevel = maxOf(
+            entryCpLvl,
+            if (parsedGiftEntry?.first == EntryPattiCategory.CP) parsedGiftEntry.second else 0,
+          ),
+          partnerName = entryPartnerName,
+          equippedEntryVideoLevel = if (activeFullScreenGift.senderUid == currentUserId) {
+            ownEquippedEntryVideoLevel
+          } else {
+            entrySenderProfile?.equippedEntryVideoLevel ?: -1L
+          },
+          equippedCpEntryVideoLevel = if (activeFullScreenGift.senderUid == currentUserId) {
+            ownEquippedCpEntryVideoLevel
+          } else {
+            entrySenderProfile?.equippedCpEntryVideoLevel ?: -1L
+          },
+          hasCustomCpVideo = parsedGiftEntry?.first == EntryPattiCategory.CP,
+        )
+        when (parsedGiftEntry?.first) {
+          EntryPattiCategory.SVIP -> baseAppearance.copy(
+            category = EntryPattiCategory.SVIP,
+            displayLevel = maxOf(baseAppearance.svipLevel, parsedGiftEntry.second).coerceIn(1, SvipSystem.MAX_SVIP_LEVEL),
+            svipLevel = maxOf(baseAppearance.svipLevel, parsedGiftEntry.second).coerceIn(1, SvipSystem.MAX_SVIP_LEVEL),
+          )
+          EntryPattiCategory.CP -> baseAppearance.copy(
+            category = EntryPattiCategory.CP,
+            displayLevel = maxOf(baseAppearance.cpLevel, parsedGiftEntry.second).coerceIn(1, SwarUserIdentity.MAX_CP_LEVEL),
+            cpLevel = maxOf(baseAppearance.cpLevel, parsedGiftEntry.second).coerceIn(1, SwarUserIdentity.MAX_CP_LEVEL),
+          )
+          else -> baseAppearance
+        }
+      } else null
       val entrySenderFrame = if (isEntryClip) {
         val senderRocketFrames = if (activeFullScreenGift.senderUid == currentUserId) {
           ownAwardedRocketFrames
@@ -1529,8 +1726,6 @@ fun VoiceRoomScreen(
         } else {
           entrySenderProfile?.equippedRocketFrameLevel ?: 0L
         }
-        val senderCpRel = SwarUserIdentity.findAcceptedCpForUser(activeFullScreenGift.senderUid, acceptedCpLinks)
-        val senderCpLvl = senderCpRel?.let { SwarUserIdentity.cpLevelInfoFor(it.cpXp, it.acceptedAtMs).level } ?: 0
         val senderCpChoice = if (activeFullScreenGift.senderUid == currentUserId) {
           ownEquippedCpFrameLevel
         } else {
@@ -1544,7 +1739,7 @@ fun VoiceRoomScreen(
           } else {
             entrySenderProfile?.equippedFrameLevel ?: -1L
           },
-          cpLevel = senderCpLvl,
+          cpLevel = entryCpLvl,
           cpLevelConfigs = cpLevelConfigs,
           equippedCpFrameLevel = senderCpChoice,
           awardedRocketFrames = senderRocketFrames,
@@ -1561,6 +1756,7 @@ fun VoiceRoomScreen(
         onToggleAudioMute = if (isEntryClip) onToggleEntryVideoMuted else null,
         senderFrameUrl = entrySenderFrame,
         senderExactLevel = entrySenderLevel,
+        entryAppearance = resolvedEntryAppearance,
       )
     }
 

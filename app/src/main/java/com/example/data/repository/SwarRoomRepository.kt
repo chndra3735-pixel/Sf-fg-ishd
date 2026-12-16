@@ -2857,6 +2857,8 @@ class SwarRoomRepository(
     sender: UserProfile,
     badgeLevel: Int,
     entryVideoUrl: String,
+    entryGiftId: String = "entry_lv_$badgeLevel",
+    entryTitle: String = "LV.$badgeLevel रॉयल एंट्री",
   ): Result<GiftEvent> = runCatching {
     val uid = requireUserId()
     val cleanUrl = entryVideoUrl.trim().take(800)
@@ -2864,8 +2866,8 @@ class SwarRoomRepository(
     val eventId = "ent_${UUID.randomUUID().toString().replace("-", "").take(16)}"
     val eventRef = db.collection("gift_events").document(eventId)
     val safeName = sender.displayName.trim().take(40).ifBlank { "Member" }
-    val giftId = "entry_lv_$badgeLevel"
-    val giftName = "LV.$badgeLevel रॉयल एंट्री"
+    val giftId = entryGiftId.trim().take(128).ifBlank { "entry_lv_$badgeLevel" }
+    val giftName = entryTitle.trim().take(40).ifBlank { "LV.$badgeLevel रॉयल एंट्री" }
     val payload = mapOf(
       "roomId" to room.id,
       "roomTitle" to room.title.take(60).ifBlank { "लाइव रूम" },

@@ -98,6 +98,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.data.model.EntryPattiCategory
 import com.example.data.model.SvipAccountStatus
 import com.example.data.model.SvipPerkSpec
 import com.example.data.model.SvipRechargeRecord
@@ -495,6 +496,40 @@ fun SvipScreenDialog(
               }
             }
 
+            // Live SVIP 1..5 Royal Imperial Entry Patti Preview
+            Surface(
+              shape = RoundedCornerShape(16.dp),
+              color = Color(0xFF1A153A),
+              modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, selectedSpec.rimColor.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                .testTag("svip_entry_patti_preview_card_${selectedSpec.level}"),
+            ) {
+              Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Text(
+                  text = "👑 SVIP ${selectedSpec.level} शाही एंट्री पट्टी (लाइव मॉडल)",
+                  style = MaterialTheme.typography.labelLarge,
+                  color = selectedSpec.rimColor,
+                  fontWeight = FontWeight.ExtraBold,
+                )
+                RoyalGoldenEntryBanner(
+                  senderName = profile?.displayName?.ifBlank { "SVIP ${selectedSpec.level} सम्राट" } ?: "SVIP ${selectedSpec.level} सम्राट",
+                  senderAvatarUrl = profile?.avatarUrl.orEmpty(),
+                  entryLevel = selectedSpec.level,
+                  compact = true,
+                  entryCategory = EntryPattiCategory.SVIP,
+                  svipLevel = selectedSpec.level,
+                  userBaseLevel = SwarUserIdentity.levelForProfile(profile).level,
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("svip_entry_patti_live_${selectedSpec.level}"),
+                )
+              }
+            }
+
             // 3. Complete SVIP 1..5 Tier Roadmap (Monthly ₹ Targets)
             SvipTierRoadmapSection(
               selectedLevel = selectedLevel,
@@ -562,6 +597,18 @@ fun SvipScreenDialog(
               modifier = Modifier
                 .fillMaxWidth()
                 .testTag("svip_chat_bubble_preview_${selectedSpec.level}"),
+            )
+          } else if (perkInfo.id == "gift_float_screen" || perkInfo.id == "wealth_hierarchy") {
+            RoyalGoldenEntryBanner(
+              senderName = profile?.displayName?.ifBlank { "SVIP ${selectedSpec.level}" } ?: "SVIP ${selectedSpec.level}",
+              senderAvatarUrl = profile?.avatarUrl.orEmpty(),
+              entryLevel = selectedSpec.level,
+              compact = true,
+              entryCategory = EntryPattiCategory.SVIP,
+              svipLevel = selectedSpec.level,
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("svip_entry_perk_preview_${selectedSpec.level}"),
             )
           }
           Surface(

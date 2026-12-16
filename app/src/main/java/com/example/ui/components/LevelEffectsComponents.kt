@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -48,11 +49,13 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayCircleFilled
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.WorkspacePremium
 import com.example.data.repository.LocalMediaCacheManager
 import androidx.compose.material3.Button
@@ -109,6 +112,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import com.example.data.model.EntryPattiCategory
 import com.example.data.model.LevelTierConfig
 import com.example.data.model.LevelTierSpec
 import com.example.data.model.SvipSystem
@@ -1253,9 +1257,11 @@ private fun TypingBannerMessageRow(
 }
 
 /**
- * Sovereign 24K Golden Royal Entry Banner ("शाही एंट्री पट्टी") rendered over entry videos and previews.
- * Features sculpted golden wings ("पंख") and crown ("ताज") scaled by level tier, DP with sunburst halo,
- * ornate LV crest badge, member name, and a continuous shimmering golden light-wave floor underneath.
+ * Multi-Model Sovereign Entry Banner ("शाही एंट्री पट्टी") rendered over entry videos, room joins, and previews.
+ * Features 3 unmistakably distinct architectural silhouettes and progressive visual quality:
+ * 1. SVIP (1..5): Imperial Beveled-Chariot Shield with razor-swept Seraphim Wings, Spotlight Auroras & Crown Jewels
+ * 2. CP ("क" Lv.1..20): Celestial Rose-Gold Twin-Heart Crescent with Curved Angel Wings & Intertwined Love Ribbons
+ * 3. LEVEL (1..120): Royal Sunburst Heraldry with Dragon-Feather Wings, Perched 24K Crown & Liquid-Gold Comet Wave
  */
 @Composable
 fun RoyalGoldenEntryBanner(
@@ -1266,17 +1272,57 @@ fun RoyalGoldenEntryBanner(
   modifier: Modifier = Modifier,
   compact: Boolean = false,
   showLevelCrest: Boolean = true,
+  entryCategory: EntryPattiCategory = EntryPattiCategory.LEVEL,
+  svipLevel: Int = 0,
+  cpLevel: Int = 0,
+  userBaseLevel: Int = entryLevel,
+  partnerName: String = "",
 ) {
-  val safeLevel = entryLevel.coerceIn(1, 120)
-  val tier = remember(safeLevel) { SwarUserIdentity.tierForLevel(safeLevel) }
-  val prestigeProgress = ((safeLevel - 1).coerceIn(0, 119) / 119f)
-  val rankTier = remember(safeLevel) {
+  val effectiveCategory = remember(entryCategory, svipLevel, cpLevel) {
     when {
-      safeLevel >= 101 -> 5
-      safeLevel >= 90 -> 4
-      safeLevel >= 60 -> 3
-      safeLevel >= 30 -> 2
-      else -> 1
+      entryCategory == EntryPattiCategory.SVIP || (entryCategory == EntryPattiCategory.LEVEL && svipLevel > 0) ->
+        EntryPattiCategory.SVIP
+      entryCategory == EntryPattiCategory.CP || (entryCategory == EntryPattiCategory.LEVEL && cpLevel > 0) ->
+        EntryPattiCategory.CP
+      else -> EntryPattiCategory.LEVEL
+    }
+  }
+
+  val safeLevel = when (effectiveCategory) {
+    EntryPattiCategory.SVIP -> (if (svipLevel > 0) svipLevel else entryLevel).coerceIn(1, SvipSystem.MAX_SVIP_LEVEL)
+    EntryPattiCategory.CP -> (if (cpLevel > 0) cpLevel else entryLevel).coerceIn(1, SwarUserIdentity.MAX_CP_LEVEL)
+    EntryPattiCategory.LEVEL -> entryLevel.coerceIn(1, 120)
+  }
+  val safeBaseLvl = userBaseLevel.coerceIn(1, 120)
+
+  val levelTier = remember(safeLevel, safeBaseLvl) {
+    SwarUserIdentity.tierForLevel(if (effectiveCategory == EntryPattiCategory.LEVEL) safeLevel else safeBaseLvl)
+  }
+  val svipSpec = remember(safeLevel) { SvipSystem.tierForLevel(safeLevel.coerceIn(1, SvipSystem.MAX_SVIP_LEVEL)) }
+  val cpSpec = remember(safeLevel) { SwarUserIdentity.cpTierForLevel(safeLevel.coerceIn(1, SwarUserIdentity.MAX_CP_LEVEL)) }
+
+  val prestigeProgress = when (effectiveCategory) {
+    EntryPattiCategory.SVIP -> ((safeLevel - 1) / 4f).coerceIn(0.18f, 1f)
+    EntryPattiCategory.CP -> ((safeLevel - 1) / 19f).coerceIn(0.10f, 1f)
+    EntryPattiCategory.LEVEL -> ((safeLevel - 1) / 119f).coerceIn(0.06f, 1f)
+  }
+  val rankTier = remember(effectiveCategory, safeLevel) {
+    when (effectiveCategory) {
+      EntryPattiCategory.SVIP -> safeLevel.coerceIn(1, 5)
+      EntryPattiCategory.CP -> when {
+        safeLevel >= 17 -> 5
+        safeLevel >= 13 -> 4
+        safeLevel >= 9 -> 3
+        safeLevel >= 5 -> 2
+        else -> 1
+      }
+      EntryPattiCategory.LEVEL -> when {
+        safeLevel >= 100 -> 5
+        safeLevel >= 80 -> 4
+        safeLevel >= 50 -> 3
+        safeLevel >= 20 -> 2
+        else -> 1
+      }
     }
   }
 
@@ -1284,13 +1330,16 @@ fun RoyalGoldenEntryBanner(
   val sheenX by infinite.animateFloat(
     initialValue = -0.35f,
     targetValue = 1.35f,
-    animationSpec = infiniteRepeatable(tween(2000, easing = LinearEasing), RepeatMode.Restart),
+    animationSpec = infiniteRepeatable(
+      tween(if (effectiveCategory == EntryPattiCategory.SVIP) 1650 else 2050, easing = LinearEasing),
+      RepeatMode.Restart,
+    ),
     label = "entrySheen",
   )
   val glowPulse by infinite.animateFloat(
-    initialValue = 0.62f,
+    initialValue = 0.65f,
     targetValue = 1f,
-    animationSpec = infiniteRepeatable(tween(980, easing = LinearEasing), RepeatMode.Reverse),
+    animationSpec = infiniteRepeatable(tween(920, easing = LinearEasing), RepeatMode.Reverse),
     label = "entryGlow",
   )
   val sparklePhase by infinite.animateFloat(
@@ -1302,112 +1351,295 @@ fun RoyalGoldenEntryBanner(
   val haloAngleDeg by infinite.animateFloat(
     initialValue = 0f,
     targetValue = 360f,
-    animationSpec = infiniteRepeatable(tween(6500, easing = LinearEasing), RepeatMode.Restart),
+    animationSpec = infiniteRepeatable(
+      tween(if (effectiveCategory == EntryPattiCategory.SVIP) 4800 else 6500, easing = LinearEasing),
+      RepeatMode.Restart,
+    ),
     label = "entryHalo",
   )
 
-  val wingExtend = if (compact) 14.dp else 22.dp
-  val crownHeadroom = if (compact) 12.dp else 18.dp
+  val wingExtend = when (effectiveCategory) {
+    EntryPattiCategory.SVIP -> if (compact) 18.dp else 28.dp
+    EntryPattiCategory.CP -> if (compact) 15.dp else 24.dp
+    EntryPattiCategory.LEVEL -> if (compact) 14.dp else 22.dp
+  }
+  val crownHeadroom = when (effectiveCategory) {
+    EntryPattiCategory.SVIP -> if (compact) 14.dp else 22.dp
+    EntryPattiCategory.CP -> if (compact) 13.dp else 19.dp
+    EntryPattiCategory.LEVEL -> if (compact) 12.dp else 18.dp
+  }
   val avatarSize = if (compact) 30.dp else 46.dp
-  val shape = RoundedCornerShape(if (compact) 14.dp else 20.dp)
 
-  val cardBgGradient = Brush.horizontalGradient(
-    colors = listOf(
-      Color(0xEE1C1003),
-      Color(0xF23A2404),
-      tier.capsuleBottomColor.copy(alpha = 0.88f),
-      Color(0xF23A2404),
-      Color(0xEE180D02),
-    )
-  )
-  val goldRimBrush = Brush.horizontalGradient(
-    colors = listOf(
-      Color(0xFFB8730A),
-      Color(0xFFFFD86B),
-      Color(0xFFFFF8D6).copy(alpha = glowPulse),
-      tier.rimColor,
-      Color(0xFFFFD86B),
-      Color(0xFFB8730A),
-    )
-  )
+  // Distinct geometric plaque silhouette per category
+  val cardShape = remember(effectiveCategory, compact) {
+    when (effectiveCategory) {
+      EntryPattiCategory.SVIP -> GenericShape { sz, _ ->
+        val cut = (if (compact) 12f else 22f).coerceAtMost(sz.height * 0.28f)
+        moveTo(cut, 0f)
+        lineTo(sz.width - cut, 0f)
+        lineTo(sz.width, cut)
+        lineTo(sz.width, sz.height - cut)
+        lineTo(sz.width - cut, sz.height)
+        lineTo(cut, sz.height)
+        lineTo(0f, sz.height - cut)
+        lineTo(0f, cut)
+        close()
+      }
+      EntryPattiCategory.CP -> RoundedCornerShape(if (compact) 22.dp else 30.dp)
+      EntryPattiCategory.LEVEL -> RoundedCornerShape(if (compact) 13.dp else 18.dp)
+    }
+  }
+
+  val (cardBgGradient, goldRimBrush, wingColors, haloAccent, floorColors) = remember(
+    effectiveCategory, safeLevel, rankTier, glowPulse,
+  ) {
+    when (effectiveCategory) {
+      EntryPattiCategory.SVIP -> {
+        val (c1, c2, c3) = when (safeLevel) {
+          1 -> Triple(Color(0xF5071632), Color(0xF511376E), Color(0xF5061024))
+          2 -> Triple(Color(0xF5042419), Color(0xF50A4C34), Color(0xF5031710))
+          3 -> Triple(Color(0xF51A0736), Color(0xF53B146B), Color(0xF5130528))
+          4 -> Triple(Color(0xF52E0511), Color(0xF55E0D23), Color(0xF521030B))
+          else -> Triple(Color(0xF7120C03), Color(0xF74B3003), Color(0xF7120A1E))
+        }
+        val rim = Brush.horizontalGradient(
+          listOf(
+            svipSpec.shieldSecondary,
+            svipSpec.rimColor,
+            Color.White.copy(alpha = glowPulse),
+            svipSpec.shieldPrimary,
+            svipSpec.rimColor,
+            svipSpec.shieldSecondary,
+          )
+        )
+        val wings = listOf(Color(0xFFFFFFFF), svipSpec.rimColor, svipSpec.shieldPrimary, svipSpec.shieldSecondary)
+        val floor = listOf(svipSpec.shieldPrimary, Color(0xFFFFF8D6), Color.White, svipSpec.rimColor, svipSpec.shieldPrimary)
+        FiveTuple(
+          Brush.horizontalGradient(listOf(c1, c2, Color(0xF2332204), c2, c3)),
+          rim,
+          wings,
+          svipSpec.shieldPrimary,
+          floor,
+        )
+      }
+      EntryPattiCategory.CP -> {
+        val c1 = lerp(Color(0xF2240821), cpSpec.secondaryColor, 0.30f)
+        val c2 = lerp(Color(0xF2470F38), cpSpec.primaryColor, 0.25f)
+        val rim = Brush.horizontalGradient(
+          listOf(
+            cpSpec.primaryColor,
+            Color(0xFFFFC1E3),
+            Color(0xFFFFE57F).copy(alpha = glowPulse),
+            Color(0xFFFF80AB),
+            cpSpec.primaryColor,
+          )
+        )
+        val wings = listOf(Color(0xFFFFE5F3), Color(0xFFFF80AB), cpSpec.primaryColor, Color(0xFFFFC107))
+        val floor = listOf(Color(0xFFFF6EC7), Color(0xFFFFD54F), Color.White, Color(0xFFFF80AB), Color(0xFFFF6EC7))
+        FiveTuple(
+          Brush.horizontalGradient(listOf(c1, c2, Color(0xF038180D), c2, c1)),
+          rim,
+          wings,
+          Color(0xFFFF7EB6),
+          floor,
+        )
+      }
+      EntryPattiCategory.LEVEL -> {
+        val c1 = lerp(Color(0xEE181003), levelTier.capsuleBottomColor, 0.45f)
+        val c2 = lerp(Color(0xF23A2404), levelTier.capsuleTopColor, 0.35f)
+        val rim = Brush.horizontalGradient(
+          listOf(
+            Color(0xFFB8730A),
+            Color(0xFFFFD86B),
+            Color(0xFFFFF8D6).copy(alpha = glowPulse),
+            levelTier.rimColor,
+            Color(0xFFFFD86B),
+            Color(0xFFB8730A),
+          )
+        )
+        val wings = listOf(Color(0xFFFFF4B8), SwarGold, levelTier.rimColor, Color(0xFFAA6800))
+        val floor = listOf(Color(0xFFFF9F1C).copy(alpha = 0.48f), Color(0xFFFFE57F), Color.White, Color(0xFFFFE57F), Color(0xFFFF9F1C).copy(alpha = 0.48f))
+        FiveTuple(
+          Brush.horizontalGradient(listOf(c1, c2, levelTier.capsuleBottomColor.copy(alpha = 0.90f), c2, c1)),
+          rim,
+          wings,
+          SwarGold,
+          floor,
+        )
+      }
+    }
+  }
+
+  val chipLabelText = when (effectiveCategory) {
+    EntryPattiCategory.SVIP -> "SVIP $safeLevel"
+    EntryPattiCategory.CP -> "क • CP Lv.$safeLevel"
+    EntryPattiCategory.LEVEL -> if (showLevelCrest) "LV.$safeLevel" else "रॉयल एंट्री"
+  }
+  val titleHindiText = when (effectiveCategory) {
+    EntryPattiCategory.SVIP -> svipSpec.titleHindi
+    EntryPattiCategory.CP -> cpSpec.titleHindi
+    EntryPattiCategory.LEVEL -> levelTier.titleHindi
+  }
+  val subtitleHindiText = when (effectiveCategory) {
+    EntryPattiCategory.SVIP -> "👑 सर्वोच्च SVIP $safeLevel शाही आगमन — स्वागत हो! 👑"
+    EntryPattiCategory.CP -> if (partnerName.isNotBlank()) {
+      "💞 $partnerName संग दिव्य कपल एंट्री 💞"
+    } else {
+      "💞 स्वर्णिम जोड़ी (क) का शाही प्रवेश 💞"
+    }
+    EntryPattiCategory.LEVEL -> "✨ ${levelTier.titleHindi} का शानदार रूम प्रवेश ✨"
+  }
+  val medallionLabelText = when (effectiveCategory) {
+    EntryPattiCategory.SVIP -> "SVIP $safeLevel"
+    EntryPattiCategory.CP -> "CP Lv.$safeLevel"
+    EntryPattiCategory.LEVEL -> if (showLevelCrest) levelTier.badgeLabel else "वीआईपी"
+  }
 
   Box(modifier = modifier.semantics(mergeDescendants = true) {}) {
-    // Back Layer: Sculpted Twin Royal Golden Wings flaring outward on Left & Right
+    // Back Layer: Distinct Wing Architecture per Model (Seraphim Blades vs Curved Swan Plumes vs Royal Feathers)
     Canvas(modifier = Modifier.matchParentSize()) {
       val w = size.width
       val h = size.height
       val bodyTop = crownHeadroom.toPx()
       val cy = bodyTop + (h - bodyTop) * 0.48f
-      val wingReach = wingExtend.toPx() * 1.15f
-      val wingH = (h - bodyTop) * 0.78f
+      val wingReach = wingExtend.toPx() * 1.18f
+      val wingH = (h - bodyTop) * 0.82f
 
       val wingBrush = Brush.linearGradient(
-        colors = listOf(
-          Color(0xFFFFF4B8),
-          SwarGold,
-          tier.rimColor,
-          Color(0xFFAA6800),
-        ),
+        colors = wingColors,
         start = Offset(0f, cy - wingH * 0.5f),
         end = Offset(w, cy + wingH * 0.5f),
       )
 
-      // Outer golden halo behind the whole banner
+      // Outer luminous aura behind the entire banner
       drawRoundRect(
         brush = Brush.radialGradient(
           colors = listOf(
-            SwarGold.copy(alpha = 0.34f * glowPulse),
-            tier.glowColor.copy(alpha = 0.16f * glowPulse),
+            haloAccent.copy(alpha = 0.36f * glowPulse),
+            SwarGold.copy(alpha = 0.20f * glowPulse),
             Color.Transparent,
           ),
           center = Offset(w / 2f, cy),
-          radius = w * 0.55f,
+          radius = w * 0.58f,
         ),
-        topLeft = Offset(0f, bodyTop * 0.5f),
-        size = Size(w, h - bodyTop * 0.5f),
-        cornerRadius = CornerRadius(30f, 30f),
+        topLeft = Offset(0f, bodyTop * 0.4f),
+        size = Size(w, h - bodyTop * 0.4f),
+        cornerRadius = CornerRadius(32f, 32f),
       )
 
-      val featherCount = (rankTier + 1).coerceIn(2, 5)
+      val featherCount = when (effectiveCategory) {
+        EntryPattiCategory.SVIP -> (safeLevel + 1).coerceIn(3, 6)
+        EntryPattiCategory.CP -> (rankTier + 2).coerceIn(3, 5)
+        EntryPattiCategory.LEVEL -> (rankTier + 1).coerceIn(2, 5)
+      }
+
       for (layer in 0 until featherCount) {
-        val scale = 1f - layer * 0.16f
-        val dy = (layer - featherCount / 2f) * (wingH * 0.16f)
+        val scale = 1f - layer * 0.14f
+        val dy = (layer - featherCount / 2f) * (wingH * 0.15f)
         val tipLeftX = (wingReach * (1f - scale)).coerceAtLeast(1.dp.toPx())
         val tipRightX = w - tipLeftX
-        val anchorLeftX = wingReach * 0.92f
+        val anchorLeftX = wingReach * 0.90f
         val anchorRightX = w - anchorLeftX
 
-        val leftFeather = Path().apply {
-          moveTo(anchorLeftX, cy + dy - wingH * 0.11f * scale)
-          lineTo(tipLeftX, cy + dy - wingH * 0.32f * scale)
-          lineTo(tipLeftX + wingReach * 0.28f, cy + dy)
-          lineTo(anchorLeftX, cy + dy + wingH * 0.13f * scale)
-          close()
+        val leftPath = Path()
+        val rightPath = Path()
+        when (effectiveCategory) {
+          EntryPattiCategory.SVIP -> {
+            // Swept sharp armored seraphim wing blades
+            leftPath.apply {
+              moveTo(anchorLeftX, cy + dy - wingH * 0.13f * scale)
+              lineTo(tipLeftX, cy + dy - wingH * 0.38f * scale)
+              lineTo(tipLeftX + wingReach * 0.22f, cy + dy - wingH * 0.04f * scale)
+              lineTo(tipLeftX + wingReach * 0.08f, cy + dy + wingH * 0.12f * scale)
+              lineTo(anchorLeftX, cy + dy + wingH * 0.14f * scale)
+              close()
+            }
+            rightPath.apply {
+              moveTo(anchorRightX, cy + dy - wingH * 0.13f * scale)
+              lineTo(tipRightX, cy + dy - wingH * 0.38f * scale)
+              lineTo(tipRightX - wingReach * 0.22f, cy + dy - wingH * 0.04f * scale)
+              lineTo(tipRightX - wingReach * 0.08f, cy + dy + wingH * 0.12f * scale)
+              lineTo(anchorRightX, cy + dy + wingH * 0.14f * scale)
+              close()
+            }
+          }
+          EntryPattiCategory.CP -> {
+            // Graceful curved angel/swan feather plumes
+            leftPath.apply {
+              moveTo(anchorLeftX, cy + dy - wingH * 0.10f * scale)
+              cubicTo(
+                anchorLeftX - wingReach * 0.45f,
+                cy + dy - wingH * 0.40f * scale,
+                tipLeftX + wingReach * 0.12f,
+                cy + dy - wingH * 0.26f * scale,
+                tipLeftX,
+                cy + dy,
+              )
+              cubicTo(
+                tipLeftX + wingReach * 0.25f,
+                cy + dy + wingH * 0.14f * scale,
+                anchorLeftX - wingReach * 0.25f,
+                cy + dy + wingH * 0.14f * scale,
+                anchorLeftX,
+                cy + dy + wingH * 0.11f * scale,
+              )
+              close()
+            }
+            rightPath.apply {
+              moveTo(anchorRightX, cy + dy - wingH * 0.10f * scale)
+              cubicTo(
+                anchorRightX + wingReach * 0.45f,
+                cy + dy - wingH * 0.40f * scale,
+                tipRightX - wingReach * 0.12f,
+                cy + dy - wingH * 0.26f * scale,
+                tipRightX,
+                cy + dy,
+              )
+              cubicTo(
+                tipRightX - wingReach * 0.25f,
+                cy + dy + wingH * 0.14f * scale,
+                anchorRightX + wingReach * 0.25f,
+                cy + dy + wingH * 0.14f * scale,
+                anchorRightX,
+                cy + dy + wingH * 0.11f * scale,
+              )
+              close()
+            }
+          }
+          EntryPattiCategory.LEVEL -> {
+            // Heroic royal feathered dragon-wings
+            leftPath.apply {
+              moveTo(anchorLeftX, cy + dy - wingH * 0.11f * scale)
+              lineTo(tipLeftX, cy + dy - wingH * 0.32f * scale)
+              lineTo(tipLeftX + wingReach * 0.28f, cy + dy)
+              lineTo(anchorLeftX, cy + dy + wingH * 0.13f * scale)
+              close()
+            }
+            rightPath.apply {
+              moveTo(anchorRightX, cy + dy - wingH * 0.11f * scale)
+              lineTo(tipRightX, cy + dy - wingH * 0.32f * scale)
+              lineTo(tipRightX - wingReach * 0.28f, cy + dy)
+              lineTo(anchorRightX, cy + dy + wingH * 0.13f * scale)
+              close()
+            }
+          }
         }
-        drawPath(leftFeather, wingBrush)
+        drawPath(leftPath, wingBrush)
         drawPath(
-          leftFeather,
+          leftPath,
           color = Color(0xFFFFF5CC).copy(alpha = 0.85f * glowPulse),
           style = Stroke(width = 1.dp.toPx(), join = StrokeJoin.Round),
         )
-
-        val rightFeather = Path().apply {
-          moveTo(anchorRightX, cy + dy - wingH * 0.11f * scale)
-          lineTo(tipRightX, cy + dy - wingH * 0.32f * scale)
-          lineTo(tipRightX - wingReach * 0.28f, cy + dy)
-          lineTo(anchorRightX, cy + dy + wingH * 0.13f * scale)
-          close()
-        }
-        drawPath(rightFeather, wingBrush)
+        drawPath(rightPath, wingBrush)
         drawPath(
-          rightFeather,
+          rightPath,
           color = Color(0xFFFFF5CC).copy(alpha = 0.85f * glowPulse),
           style = Stroke(width = 1.dp.toPx(), join = StrokeJoin.Round),
         )
       }
     }
 
-    // Center Royal 24K Gold Banner Card
+    // Center Plaque Card
     Box(
       modifier = Modifier
         .fillMaxWidth()
@@ -1416,11 +1648,15 @@ fun RoyalGoldenEntryBanner(
           end = wingExtend * 0.68f,
           top = crownHeadroom,
         )
-        .clip(shape)
+        .clip(cardShape)
         .background(cardBgGradient)
-        .border(width = if (compact) 1.5.dp else 2.dp, brush = goldRimBrush, shape = shape),
+        .border(
+          width = if (compact) 1.6.dp else if (effectiveCategory == EntryPattiCategory.SVIP) 2.4.dp else 2.dp,
+          brush = goldRimBrush,
+          shape = cardShape,
+        ),
     ) {
-      // Specular Gold Sweep + Corner Filigree + Stardust Gems
+      // Interior Specular Lighting, Corner Jewels, and Category-Specific Floating Particles
       Canvas(modifier = Modifier.matchParentSize()) {
         val bandW = size.width * 0.32f
         val sx = (size.width + bandW) * sheenX - bandW
@@ -1428,8 +1664,8 @@ fun RoyalGoldenEntryBanner(
           brush = Brush.linearGradient(
             colors = listOf(
               Color.Transparent,
-              Color(0xFFFFE57F).copy(alpha = 0.24f * glowPulse),
-              Color.White.copy(alpha = 0.16f),
+              haloAccent.copy(alpha = 0.22f * glowPulse),
+              Color.White.copy(alpha = 0.18f),
               Color.Transparent,
             ),
             start = Offset(sx, 0f),
@@ -1437,40 +1673,89 @@ fun RoyalGoldenEntryBanner(
           )
         )
 
-        // Engraved inner gold double hairline top accent
+        // SVIP Twin Diagonal Spotlight Aurora Beams
+        if (effectiveCategory == EntryPattiCategory.SVIP) {
+          val beam1X = size.width * ((sparklePhase * 1.4f) % 1.2f - 0.1f)
+          val beam2X = size.width * (1.1f - ((sparklePhase * 1.1f) % 1.2f))
+          drawLine(
+            brush = Brush.verticalGradient(listOf(svipSpec.rimColor.copy(alpha = 0.28f), Color.Transparent)),
+            start = Offset(beam1X, 0f),
+            end = Offset(beam1X + size.height * 0.6f, size.height),
+            strokeWidth = 14.dp.toPx(),
+          )
+          drawLine(
+            brush = Brush.verticalGradient(listOf(svipSpec.shieldPrimary.copy(alpha = 0.22f), Color.Transparent)),
+            start = Offset(beam2X, 0f),
+            end = Offset(beam2X - size.height * 0.5f, size.height),
+            strokeWidth = 10.dp.toPx(),
+          )
+          // 4 Faceted Corner Diamond Cabochons
+          val gemOffset = if (compact) 6.dp.toPx() else 9.dp.toPx()
+          val gemR = if (compact) 2.2.dp.toPx() else 3.4.dp.toPx()
+          listOf(
+            Offset(gemOffset, gemOffset),
+            Offset(size.width - gemOffset, gemOffset),
+            Offset(gemOffset, size.height - gemOffset - 4.dp.toPx()),
+            Offset(size.width - gemOffset, size.height - gemOffset - 4.dp.toPx()),
+          ).forEach { c ->
+            val d = Path().apply {
+              moveTo(c.x, c.y - gemR)
+              lineTo(c.x + gemR, c.y)
+              lineTo(c.x, c.y + gemR)
+              lineTo(c.x - gemR, c.y)
+              close()
+            }
+            drawPath(d, svipSpec.shieldPrimary.copy(alpha = 0.9f * glowPulse))
+            drawPath(d, Color.White.copy(alpha = 0.85f), style = Stroke(0.8.dp.toPx()))
+          }
+        }
+
+        // Engraved top double metallic accent
         drawLine(
           brush = Brush.horizontalGradient(
-            colors = listOf(Color.Transparent, Color(0xFFFFF1A8).copy(alpha = 0.7f), Color.Transparent)
+            colors = listOf(Color.Transparent, Color(0xFFFFF1A8).copy(alpha = 0.78f), Color.Transparent)
           ),
-          start = Offset(12.dp.toPx(), 3.dp.toPx()),
-          end = Offset(size.width - 12.dp.toPx(), 3.dp.toPx()),
+          start = Offset(14.dp.toPx(), 3.dp.toPx()),
+          end = Offset(size.width - 14.dp.toPx(), 3.dp.toPx()),
           strokeWidth = 1.dp.toPx(),
         )
 
-        // Floating 4-point sparkles (richer density from LV.1 up to LV.101-120)
+        // Category-specific floating particles: Hearts for CP, 4-point Diamonds for LEVEL & SVIP
         val sparkleX = if (rankTier >= 5) {
           listOf(0.14f, 0.25f, 0.39f, 0.52f, 0.66f, 0.79f, 0.90f, 0.96f)
         } else {
-          listOf(0.22f, 0.43f, 0.64f, 0.82f, 0.93f)
+          listOf(0.20f, 0.42f, 0.63f, 0.81f, 0.93f)
         }
         sparkleX.forEachIndexed { idx, frac ->
           val wave = sin((sparklePhase * 2f * PI + idx * 1.15).toDouble()).toFloat()
-          val a = (wave * 0.45f + 0.55f).coerceIn(0.2f, 1f) * (0.68f + 0.32f * prestigeProgress)
+          val a = (wave * 0.45f + 0.55f).coerceIn(0.22f, 1f) * (0.68f + 0.32f * prestigeProgress)
           val px = size.width * frac
-          val py = size.height * (if (idx % 2 == 0) 0.22f else 0.72f)
-          val r = ((if (compact) 2f else 3f) + (idx % 2) * 1.1f + prestigeProgress * 0.7f).dp.toPx()
-          val star = Path().apply {
-            moveTo(px, py - r)
-            lineTo(px + r * 0.3f, py - r * 0.3f)
-            lineTo(px + r, py)
-            lineTo(px + r * 0.3f, py + r * 0.3f)
-            lineTo(px, py + r)
-            lineTo(px - r * 0.3f, py + r * 0.3f)
-            lineTo(px - r, py)
-            lineTo(px - r * 0.3f, py - r * 0.3f)
-            close()
+          val py = size.height * (if (idx % 2 == 0) 0.22f else 0.70f)
+          val r = ((if (compact) 2.2f else 3.2f) + (idx % 2) * 1.1f + prestigeProgress * 0.7f).dp.toPx()
+
+          if (effectiveCategory == EntryPattiCategory.CP && idx % 2 == 0) {
+            // Mini floating Rose-Gold Heart
+            val heart = Path().apply {
+              moveTo(px, py + r * 0.65f)
+              cubicTo(px - r * 1.2f, py - r * 0.1f, px - r * 0.55f, py - r * 1.0f, px, py - r * 0.3f)
+              cubicTo(px + r * 0.55f, py - r * 1.0f, px + r * 1.2f, py - r * 0.1f, px, py + r * 0.65f)
+              close()
+            }
+            drawPath(heart, Color(0xFFFF9EC7).copy(alpha = a))
+          } else {
+            val star = Path().apply {
+              moveTo(px, py - r)
+              lineTo(px + r * 0.3f, py - r * 0.3f)
+              lineTo(px + r, py)
+              lineTo(px + r * 0.3f, py + r * 0.3f)
+              lineTo(px, py + r)
+              lineTo(px - r * 0.3f, py + r * 0.3f)
+              lineTo(px - r, py)
+              lineTo(px - r * 0.3f, py - r * 0.3f)
+              close()
+            }
+            drawPath(star, Color(0xFFFFF8D6).copy(alpha = a))
           }
-          drawPath(star, Color(0xFFFFF8D6).copy(alpha = a))
         }
       }
 
@@ -1485,40 +1770,47 @@ fun RoyalGoldenEntryBanner(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp),
         ) {
-          // User DP inside rotating Golden Sunburst Halo + Frame
+          // Left: Avatar with Category-Custom Animated Halo (Imperial Diamond Ring vs Rose-Heart Orbit vs Golden Sunburst)
           Box(
-            modifier = Modifier.size(avatarSize + (if (compact) 10.dp else 14.dp)),
+            modifier = Modifier.size(avatarSize + (if (compact) 11.dp else 16.dp)),
             contentAlignment = Alignment.Center,
           ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
               val c = Offset(size.width / 2f, size.height / 2f)
               val outerR = size.minDimension * 0.5f
-              val innerR = size.minDimension * 0.36f
+              val innerR = size.minDimension * 0.35f
               drawCircle(
                 brush = Brush.radialGradient(
-                  colors = listOf(SwarGold.copy(alpha = 0.52f * glowPulse), Color.Transparent),
+                  colors = listOf(haloAccent.copy(alpha = 0.58f * glowPulse), Color.Transparent),
                   center = c,
                   radius = outerR,
                 ),
                 center = c,
                 radius = outerR,
               )
-              val rayCount = 8 + rankTier * 2
+              if (effectiveCategory == EntryPattiCategory.SVIP) {
+                // Double counter-rotating Imperial Ring + Diamond Rays
+                drawCircle(
+                  color = svipSpec.rimColor.copy(alpha = 0.72f * glowPulse),
+                  radius = innerR + 2.dp.toPx(),
+                  center = c,
+                  style = Stroke(width = 1.6.dp.toPx()),
+                )
+              }
+              val rayCount = when (effectiveCategory) {
+                EntryPattiCategory.SVIP -> 12 + safeLevel * 2
+                EntryPattiCategory.CP -> 10 + rankTier * 2
+                EntryPattiCategory.LEVEL -> 8 + rankTier * 2
+              }
               for (rIdx in 0 until rayCount) {
                 val theta = Math.toRadians((haloAngleDeg + rIdx * (360f / rayCount)).toDouble())
-                val p1 = Offset(
-                  c.x + (cos(theta) * innerR).toFloat(),
-                  c.y + (sin(theta) * innerR).toFloat(),
-                )
-                val p2 = Offset(
-                  c.x + (cos(theta) * outerR).toFloat(),
-                  c.y + (sin(theta) * outerR).toFloat(),
-                )
+                val p1 = Offset(c.x + (cos(theta) * innerR).toFloat(), c.y + (sin(theta) * innerR).toFloat())
+                val p2 = Offset(c.x + (cos(theta) * outerR).toFloat(), c.y + (sin(theta) * outerR).toFloat())
                 drawLine(
-                  color = Color(0xFFFFE57F).copy(alpha = 0.7f * glowPulse),
+                  color = haloAccent.copy(alpha = 0.75f * glowPulse),
                   start = p1,
                   end = p2,
-                  strokeWidth = 1.4.dp.toPx(),
+                  strokeWidth = (if (effectiveCategory == EntryPattiCategory.SVIP) 1.7f else 1.3f).dp.toPx(),
                   cap = StrokeCap.Round,
                 )
               }
@@ -1528,12 +1820,12 @@ fun RoyalGoldenEntryBanner(
               name = senderName,
               avatarSize = avatarSize,
               frameUrl = frameUrl,
-              borderColor = Color(0xFFFFE57F),
-              borderWidth = if (compact) 1.5.dp else 2.2.dp,
+              borderColor = haloAccent,
+              borderWidth = if (compact) 1.6.dp else 2.4.dp,
             )
           }
 
-          // Center: Level Crest + Royal Title + Member Name
+          // Center: Category Rank Pill + Title + Member Name + Subtitle
           Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp),
@@ -1546,7 +1838,7 @@ fun RoyalGoldenEntryBanner(
                 colors = listOf(
                   Color(0xFFFFE57F),
                   Color(0xFFFFFBE6),
-                  if (rankTier >= 5) Color(0xFFFFD54F) else Color.White,
+                  haloAccent,
                   Color(0xFFFFE57F),
                 ),
                 start = Offset((sheenX - 0.25f) * 180f, 0f),
@@ -1557,11 +1849,15 @@ fun RoyalGoldenEntryBanner(
                   .clip(RoundedCornerShape(10.dp))
                   .background(
                     Brush.horizontalGradient(
-                      listOf(Color(0xEE2B1600), tier.capsuleBottomColor.copy(alpha = 0.92f), Color(0xEE2B1600))
+                      when (effectiveCategory) {
+                        EntryPattiCategory.SVIP -> listOf(Color(0xFF0A1228), svipSpec.shieldSecondary, Color(0xFF0A1228))
+                        EntryPattiCategory.CP -> listOf(Color(0xFF330A26), cpSpec.secondaryColor.copy(alpha = 0.9f), Color(0xFF330A26))
+                        EntryPattiCategory.LEVEL -> listOf(Color(0xEE2B1600), levelTier.capsuleBottomColor.copy(alpha = 0.92f), Color(0xEE2B1600))
+                      }
                     )
                   )
                   .border(
-                    width = if (rankTier >= 5) 1.3.dp else 1.dp,
+                    width = if (rankTier >= 4 || effectiveCategory == EntryPattiCategory.SVIP) 1.3.dp else 1.dp,
                     brush = goldRimBrush,
                     shape = RoundedCornerShape(10.dp),
                   )
@@ -1588,13 +1884,17 @@ fun RoyalGoldenEntryBanner(
                   horizontalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                   Icon(
-                    imageVector = Icons.Filled.WorkspacePremium,
+                    imageVector = when (effectiveCategory) {
+                      EntryPattiCategory.SVIP -> Icons.Filled.Shield
+                      EntryPattiCategory.CP -> Icons.Filled.Favorite
+                      EntryPattiCategory.LEVEL -> Icons.Filled.WorkspacePremium
+                    },
                     contentDescription = null,
-                    tint = Color(0xFFFFDF6B),
+                    tint = haloAccent,
                     modifier = Modifier.size(if (compact) 11.dp else 14.dp),
                   )
                   Text(
-                    text = if (showLevelCrest) "LV.$safeLevel" else "रॉयल एंट्री",
+                    text = chipLabelText,
                     style = TextStyle(
                       brush = chipTextBrush,
                       fontSize = if (compact) 10.sp else 12.sp,
@@ -1606,8 +1906,8 @@ fun RoyalGoldenEntryBanner(
                 }
               }
               Text(
-                text = tier.titleHindi,
-                color = Color(0xFFFFDF8E),
+                text = titleHindiText,
+                color = if (effectiveCategory == EntryPattiCategory.CP) Color(0xFFFFC1E3) else Color(0xFFFFDF8E),
                 fontSize = if (compact) 10.sp else 12.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
@@ -1630,25 +1930,30 @@ fun RoyalGoldenEntryBanner(
 
             if (!compact) {
               Text(
-                text = "✨ रूम में शानदार प्रवेश पधारे ✨",
-                color = Color(0xFFFFE699),
+                text = subtitleHindiText,
+                color = if (effectiveCategory == EntryPattiCategory.CP) Color(0xFFFFD1EC) else Color(0xFFFFE699),
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
               )
             }
           }
 
-          // Right: Royal Tier Medallion Crest with inner sheen & LV shimmer text
+          // Right: Distinct Medallion Emblem per Model (Heraldic SVIP Shield vs Twin-Heart Love Crest vs Royal Level Medallion)
           Box(
             modifier = Modifier
-              .clip(RoundedCornerShape(12.dp))
+              .clip(RoundedCornerShape(if (effectiveCategory == EntryPattiCategory.CP) 16.dp else 12.dp))
               .background(
                 Brush.verticalGradient(
-                  listOf(tier.capsuleTopColor.copy(alpha = 0.92f), tier.capsuleBottomColor.copy(alpha = 0.92f))
+                  when (effectiveCategory) {
+                    EntryPattiCategory.SVIP -> listOf(svipSpec.shieldPrimary.copy(alpha = 0.28f), svipSpec.shieldSecondary.copy(alpha = 0.92f))
+                    EntryPattiCategory.CP -> listOf(cpSpec.primaryColor.copy(alpha = 0.35f), cpSpec.secondaryColor.copy(alpha = 0.88f))
+                    EntryPattiCategory.LEVEL -> listOf(levelTier.capsuleTopColor.copy(alpha = 0.92f), levelTier.capsuleBottomColor.copy(alpha = 0.92f))
+                  }
                 )
               )
-              .border(1.3.dp, goldRimBrush, RoundedCornerShape(12.dp)),
+              .border(1.4.dp, goldRimBrush, RoundedCornerShape(if (effectiveCategory == EntryPattiCategory.CP) 16.dp else 12.dp)),
             contentAlignment = Alignment.Center,
           ) {
             Canvas(modifier = Modifier.matchParentSize()) {
@@ -1671,16 +1976,24 @@ fun RoyalGoldenEntryBanner(
               horizontalAlignment = Alignment.CenterHorizontally,
             ) {
               Icon(
-                imageVector = Icons.Filled.AutoAwesome,
+                imageVector = when (effectiveCategory) {
+                  EntryPattiCategory.SVIP -> Icons.Filled.Shield
+                  EntryPattiCategory.CP -> Icons.Filled.Favorite
+                  EntryPattiCategory.LEVEL -> Icons.Filled.AutoAwesome
+                },
                 contentDescription = null,
-                tint = Color(0xFFFFF6C7),
+                tint = when (effectiveCategory) {
+                  EntryPattiCategory.SVIP -> svipSpec.rimColor
+                  EntryPattiCategory.CP -> Color(0xFFFFA6D1)
+                  EntryPattiCategory.LEVEL -> Color(0xFFFFF6C7)
+                },
                 modifier = Modifier.size(if (compact) 13.dp else 18.dp),
               )
               Text(
-                text = if (showLevelCrest) tier.badgeLabel else "वीआईपी",
+                text = medallionLabelText,
                 style = TextStyle(
                   brush = Brush.linearGradient(
-                    colors = listOf(tier.textColor, Color(0xFFFFFBE6), SwarGold, tier.textColor),
+                    colors = listOf(haloAccent, Color(0xFFFFFBE6), SwarGold, haloAccent),
                     start = Offset((sheenX - 0.25f) * 140f, 0f),
                     end = Offset((sheenX + 0.25f) * 140f, 50f),
                   ),
@@ -1694,24 +2007,24 @@ fun RoyalGoldenEntryBanner(
           }
         }
 
-        // Bottom Floor: Radiant 24K Gold Animated Under-Glow & Flowing Energy Wave
+        // Bottom Floor: Category-Distinct Dual Harmonic Aura & Comet Spark Floor
         Canvas(
           modifier = Modifier
             .fillMaxWidth()
-            .height(if (compact) 7.dp else 11.dp),
+            .height(if (compact) 7.dp else if (effectiveCategory == EntryPattiCategory.SVIP) 13.dp else 11.dp),
         ) {
           drawRect(
             brush = Brush.verticalGradient(
               colors = listOf(
                 Color.Transparent,
-                SwarGold.copy(alpha = 0.38f * glowPulse),
-                Color(0xFFFFF4BD).copy(alpha = 0.72f * glowPulse),
+                haloAccent.copy(alpha = 0.34f * glowPulse),
+                Color(0xFFFFF4BD).copy(alpha = 0.68f * glowPulse),
               )
             )
           )
 
           val wavePath = Path()
-          val baseY = size.height * 0.58f
+          val baseY = size.height * 0.56f
           val amp = size.height * 0.28f
           wavePath.moveTo(0f, baseY)
           val steps = 28
@@ -1723,17 +2036,26 @@ fun RoyalGoldenEntryBanner(
           }
           drawPath(
             path = wavePath,
-            brush = Brush.horizontalGradient(
-              colors = listOf(
-                Color(0xFFFF9F1C).copy(alpha = 0.45f),
-                Color(0xFFFFE57F),
-                Color.White,
-                Color(0xFFFFE57F),
-                Color(0xFFFF9F1C).copy(alpha = 0.45f),
-              )
-            ),
+            brush = Brush.horizontalGradient(colors = floorColors),
             style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round),
           )
+
+          // Intertwined secondary wave for CP (Love ribbon) & SVIP & Grade 3+ Level
+          if (effectiveCategory != EntryPattiCategory.LEVEL || rankTier >= 3) {
+            val wave2 = Path()
+            wave2.moveTo(0f, baseY)
+            for (i in 0..steps) {
+              val t = i.toFloat() / steps
+              val x = size.width * t
+              val y = baseY + cos((t * 4.5f - sparklePhase * 2f) * PI).toFloat() * (amp * 0.78f)
+              wave2.lineTo(x, y)
+            }
+            drawPath(
+              path = wave2,
+              color = SwarGold.copy(alpha = 0.65f * glowPulse),
+              style = Stroke(width = 1.3.dp.toPx(), cap = StrokeCap.Round),
+            )
+          }
 
           val cometX = size.width * sparklePhase
           val cometR = (size.width * 0.24f).coerceAtLeast(22f)
@@ -1741,7 +2063,7 @@ fun RoyalGoldenEntryBanner(
             brush = Brush.radialGradient(
               colors = listOf(
                 Color.White,
-                Color(0xFFFFE885).copy(alpha = 0.78f),
+                haloAccent.copy(alpha = 0.80f),
                 Color.Transparent,
               ),
               center = Offset(cometX, size.height * 0.75f),
@@ -1752,9 +2074,7 @@ fun RoyalGoldenEntryBanner(
           )
 
           drawLine(
-            brush = Brush.horizontalGradient(
-              colors = listOf(Color.Transparent, Color(0xFFFFE066), Color.White, Color(0xFFFFE066), Color.Transparent)
-            ),
+            brush = Brush.horizontalGradient(colors = floorColors),
             start = Offset(0f, size.height - 1.dp.toPx()),
             end = Offset(size.width, size.height - 1.dp.toPx()),
             strokeWidth = 2.2.dp.toPx(),
@@ -1763,68 +2083,121 @@ fun RoyalGoldenEntryBanner(
       }
     }
 
-    // Floating 24K Golden Royal Crown ("ताज") perched right over the User DP
-    val crownW = if (compact) 30.dp else 44.dp
-    val crownH = if (compact) 16.dp else 24.dp
+    // Top-Perched Crest Ornament: Twin Interlocked Hearts for CP vs Royal/Imperial Multi-Jewel Crown for LEVEL & SVIP
+    val crownW = if (compact) 32.dp else 48.dp
+    val crownH = if (compact) 16.dp else 25.dp
     val crownStart = wingExtend * 0.68f + (if (compact) 12.dp else 21.dp)
     Canvas(
       modifier = Modifier
-        .align(Alignment.TopStart)
-        .padding(start = crownStart, top = 1.dp)
+        .align(if (effectiveCategory == EntryPattiCategory.SVIP) Alignment.TopCenter else Alignment.TopStart)
+        .padding(
+          start = if (effectiveCategory == EntryPattiCategory.SVIP) 0.dp else crownStart,
+          top = 1.dp,
+        )
         .size(width = crownW, height = crownH),
     ) {
       val cw = size.width
       val ch = size.height
-      val crownPath = Path().apply {
-        moveTo(cw * 0.08f, ch * 0.88f)
-        lineTo(cw * 0.04f, ch * 0.28f)
-        lineTo(cw * 0.28f, ch * 0.56f)
-        if (rankTier >= 3) {
-          lineTo(cw * 0.39f, ch * 0.16f)
-          lineTo(cw * 0.45f, ch * 0.44f)
+      if (effectiveCategory == EntryPattiCategory.CP) {
+        // Twin Romantic Interlocked Rose-Gold Hearts above avatar
+        val leftHeart = Path().apply {
+          val cx = cw * 0.40f
+          val cy = ch * 0.56f
+          val r = ch * 0.38f
+          moveTo(cx, cy + r * 0.85f)
+          cubicTo(cx - r * 1.3f, cy - r * 0.1f, cx - r * 0.6f, cy - r * 1.1f, cx, cy - r * 0.35f)
+          cubicTo(cx + r * 0.6f, cy - r * 1.1f, cx + r * 1.3f, cy - r * 0.1f, cx, cy + r * 0.85f)
+          close()
         }
-        lineTo(cw * 0.50f, ch * 0.04f)
-        if (rankTier >= 3) {
-          lineTo(cw * 0.55f, ch * 0.44f)
-          lineTo(cw * 0.61f, ch * 0.16f)
+        val rightHeart = Path().apply {
+          val cx = cw * 0.63f
+          val cy = ch * 0.50f
+          val r = ch * 0.34f
+          moveTo(cx, cy + r * 0.85f)
+          cubicTo(cx - r * 1.3f, cy - r * 0.1f, cx - r * 0.6f, cy - r * 1.1f, cx, cy - r * 0.35f)
+          cubicTo(cx + r * 0.6f, cy - r * 1.1f, cx + r * 1.3f, cy - r * 0.1f, cx, cy + r * 0.85f)
+          close()
         }
-        lineTo(cw * 0.72f, ch * 0.56f)
-        lineTo(cw * 0.96f, ch * 0.28f)
-        lineTo(cw * 0.92f, ch * 0.88f)
-        close()
+        drawPath(
+          rightHeart,
+          Brush.verticalGradient(listOf(Color(0xFFFFE57F), Color(0xFFFF80AB))),
+        )
+        drawPath(
+          rightHeart,
+          Color.White.copy(alpha = 0.85f),
+          style = Stroke(1.dp.toPx()),
+        )
+        drawPath(
+          leftHeart,
+          Brush.verticalGradient(listOf(Color(0xFFFF9EC7), Color(0xFFFF4081))),
+        )
+        drawPath(
+          leftHeart,
+          Color(0xFFFFF8E1),
+          style = Stroke(1.1.dp.toPx()),
+        )
+      } else {
+        val crownPath = Path().apply {
+          moveTo(cw * 0.08f, ch * 0.88f)
+          lineTo(cw * 0.04f, ch * 0.28f)
+          lineTo(cw * 0.28f, ch * 0.56f)
+          if (rankTier >= 3 || effectiveCategory == EntryPattiCategory.SVIP) {
+            lineTo(cw * 0.39f, ch * 0.16f)
+            lineTo(cw * 0.45f, ch * 0.44f)
+          }
+          lineTo(cw * 0.50f, ch * 0.04f)
+          if (rankTier >= 3 || effectiveCategory == EntryPattiCategory.SVIP) {
+            lineTo(cw * 0.55f, ch * 0.44f)
+            lineTo(cw * 0.61f, ch * 0.16f)
+          }
+          lineTo(cw * 0.72f, ch * 0.56f)
+          lineTo(cw * 0.96f, ch * 0.28f)
+          lineTo(cw * 0.92f, ch * 0.88f)
+          close()
+        }
+        drawPath(
+          path = crownPath,
+          brush = Brush.verticalGradient(
+            colors = if (effectiveCategory == EntryPattiCategory.SVIP) {
+              listOf(Color(0xFFFFFFFF), svipSpec.rimColor, svipSpec.shieldPrimary)
+            } else {
+              listOf(Color(0xFFFFF8CC), Color(0xFFFFD54F), Color(0xFFC67B00))
+            }
+          ),
+        )
+        drawPath(
+          path = crownPath,
+          color = Color(0xFFFFF8E1),
+          style = Stroke(width = 1.2.dp.toPx(), join = StrokeJoin.Round),
+        )
+        drawRoundRect(
+          color = if (effectiveCategory == EntryPattiCategory.SVIP) svipSpec.shieldSecondary else Color(0xFFD98700),
+          topLeft = Offset(cw * 0.08f, ch * 0.78f),
+          size = Size(cw * 0.84f, ch * 0.18f),
+          cornerRadius = CornerRadius(4f, 4f),
+        )
+        drawCircle(
+          color = haloAccent.copy(alpha = glowPulse),
+          radius = ch * 0.14f,
+          center = Offset(cw * 0.50f, ch * 0.64f),
+        )
+        drawCircle(
+          color = Color.White,
+          radius = ch * 0.06f,
+          center = Offset(cw * 0.48f, ch * 0.61f),
+        )
       }
-      drawPath(
-        path = crownPath,
-        brush = Brush.verticalGradient(
-          colors = listOf(Color(0xFFFFF8CC), Color(0xFFFFD54F), Color(0xFFC67B00))
-        ),
-      )
-      drawPath(
-        path = crownPath,
-        color = Color(0xFFFFF8E1),
-        style = Stroke(width = 1.2.dp.toPx(), join = StrokeJoin.Round),
-      )
-      // Base crown band
-      drawRoundRect(
-        color = Color(0xFFD98700),
-        topLeft = Offset(cw * 0.08f, ch * 0.78f),
-        size = Size(cw * 0.84f, ch * 0.18f),
-        cornerRadius = CornerRadius(4f, 4f),
-      )
-      // Center jewel gem on the crown
-      drawCircle(
-        color = tier.gemColor.copy(alpha = glowPulse),
-        radius = ch * 0.14f,
-        center = Offset(cw * 0.50f, ch * 0.64f),
-      )
-      drawCircle(
-        color = Color.White,
-        radius = ch * 0.06f,
-        center = Offset(cw * 0.48f, ch * 0.61f),
-      )
     }
   }
 }
+
+private data class FiveTuple<A, B, C, D, E>(
+  val first: A,
+  val second: B,
+  val third: C,
+  val fourth: D,
+  val fifth: E,
+)
 
 /**
  * Interactive Live Preview & Admin 5-Reward Configurator Dialog for any selected Level Card.
@@ -2127,7 +2500,7 @@ fun LevelTierDetailConfiguratorDialog(
               }
             }
 
-            // Live Entry Video Auto-Playing Preview Box with Royal Golden Entry Banner over it
+            // Live Entry Video Auto-Playing Preview Box (with Royal Entry Patti over it) OR Built-in Entry Patti Preview
             if (previewVideoSource.isNotBlank()) {
               LevelEntryVideoPreviewBox(
                 videoSource = previewVideoSource,
@@ -2137,7 +2510,28 @@ fun LevelTierDetailConfiguratorDialog(
                 frameUrl = previewFrameModel,
                 isMuted = isEntryVideoMuted,
                 onToggleMute = onToggleEntryVideoMuted,
+                entryCategory = EntryPattiCategory.LEVEL,
               )
+            } else {
+              Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                  text = "👑 ${tier.badgeLabel} शाही एंट्री पट्टी (लाइव प्रीव्यू):",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = SwarGold,
+                  fontWeight = FontWeight.Bold,
+                )
+                RoyalGoldenEntryBanner(
+                  senderName = sampleDisplayName.ifBlank { "Swar स्टार" },
+                  senderAvatarUrl = sampleAvatarUrl,
+                  entryLevel = tier.badgeLevel,
+                  frameUrl = previewFrameModel,
+                  compact = true,
+                  entryCategory = EntryPattiCategory.LEVEL,
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("tier_entry_patti_preview_${tier.badgeLevel}"),
+                )
+              }
             }
 
             // Live Typing Patti ("टाइपिंग पट्टी") Chat Bubble Preview — exclusively for LV.30 / 60 / 90 / 120
@@ -2570,6 +2964,10 @@ internal fun LevelEntryVideoPreviewBox(
   isMuted: Boolean = true,
   onToggleMute: (() -> Unit)? = null,
   showLevelCrest: Boolean = true,
+  entryCategory: EntryPattiCategory = EntryPattiCategory.LEVEL,
+  svipLevel: Int = 0,
+  cpLevel: Int = 0,
+  partnerName: String = "",
 ) {
   val context = LocalContext.current
   var playbackUri by remember(videoSource) {
@@ -2749,7 +3147,7 @@ internal fun LevelEntryVideoPreviewBox(
       }
     }
 
-    // Floating Royal Golden Entry Patti Preview right on top of the Entry Video
+    // Floating Royal Entry Patti Preview right on top of the Entry Video
     RoyalGoldenEntryBanner(
       senderName = senderName.ifBlank { "Swar स्टार" },
       senderAvatarUrl = senderAvatarUrl,
@@ -2757,6 +3155,10 @@ internal fun LevelEntryVideoPreviewBox(
       frameUrl = frameUrl,
       compact = true,
       showLevelCrest = showLevelCrest,
+      entryCategory = entryCategory,
+      svipLevel = svipLevel,
+      cpLevel = cpLevel,
+      partnerName = partnerName,
       modifier = Modifier
         .align(Alignment.TopCenter)
         .fillMaxWidth()

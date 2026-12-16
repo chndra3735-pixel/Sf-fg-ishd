@@ -1758,4 +1758,51 @@ class ExampleUnitTest {
     // 5. Explicit plain opt-out (0L) for CP remains blank
     assertEquals("", SwarUserIdentity.resolvedCpTypingBannerUrl(12, emptyMap(), 0L))
   }
+
+  @Test
+  fun universalEntryAppearance_resolvesDistinctCategoriesForLevel1To120Cp1To20AndSvip1To5() {
+    // 1. Every user level 1..120 resolves LEVEL category with exact LV badge
+    for (lvl in listOf(1, 10, 30, 60, 90, 120)) {
+      val app = SwarUserIdentity.resolvedUniversalEntryAppearance(senderLevel = lvl)
+      assertEquals(com.example.data.model.EntryPattiCategory.LEVEL, app.category)
+      assertEquals(lvl, app.displayLevel)
+      assertEquals("LV.$lvl", app.badgeLabel)
+      val giftId = SwarUserIdentity.entryGiftIdFor(app)
+      assertEquals("entry_lv_$lvl", giftId)
+      assertTrue(SwarUserIdentity.isEntryGiftId(giftId))
+      assertEquals(com.example.data.model.EntryPattiCategory.LEVEL to lvl, SwarUserIdentity.parseEntryFromGiftId(giftId))
+    }
+
+    // 2. Every CP level 1..20 resolves CP ("क") category cleanly
+    for (cp in 1..20) {
+      val app = SwarUserIdentity.resolvedUniversalEntryAppearance(
+        senderLevel = 5,
+        svipLevel = 0,
+        cpLevel = cp,
+        partnerName = "मीरा",
+      )
+      assertEquals(com.example.data.model.EntryPattiCategory.CP, app.category)
+      assertEquals(cp, app.displayLevel)
+      assertTrue(app.badgeLabel.contains("क • CP Lv.$cp"))
+      assertTrue(app.subtitleHindi.contains("मीरा"))
+      val giftId = SwarUserIdentity.entryGiftIdFor(app)
+      assertEquals("entry_cp_$cp", giftId)
+      assertEquals(com.example.data.model.EntryPattiCategory.CP to cp, SwarUserIdentity.parseEntryFromGiftId(giftId))
+    }
+
+    // 3. Every SVIP level 1..5 resolves SVIP Shield category cleanly
+    for (svip in 1..5) {
+      val app = SwarUserIdentity.resolvedUniversalEntryAppearance(
+        senderLevel = 45,
+        svipLevel = svip,
+        cpLevel = 4,
+      )
+      assertEquals(com.example.data.model.EntryPattiCategory.SVIP, app.category)
+      assertEquals(svip, app.displayLevel)
+      assertEquals("SVIP $svip", app.badgeLabel)
+      val giftId = SwarUserIdentity.entryGiftIdFor(app)
+      assertEquals("entry_svip_$svip", giftId)
+      assertEquals(com.example.data.model.EntryPattiCategory.SVIP to svip, SwarUserIdentity.parseEntryFromGiftId(giftId))
+    }
+  }
 }

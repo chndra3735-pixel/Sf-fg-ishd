@@ -1577,12 +1577,13 @@ class SwarRoomViewModel(
           badgeTag = profile.clubTag,
         )
       }
-      // Play user's chosen (or highest unlocked) royal entry video — supporting both regular & unlocked CP entry video
+      // Play user's chosen (or highest unlocked) royal entry video — supporting SVIP, CP, and Level 1..120
       if (room != null && _activeRoomId.value == roomId) {
         val userLevel = SwarUserIdentity.levelForProfile(profile).level
         val configs = levelConfigs.value
         val activeCp = activeCpLink.value
         val cpLevel = activeCp?.let { SwarUserIdentity.cpLevelInfoFor(it.cpXp, it.acceptedAtMs).level } ?: 0
+        val svipLevel = com.example.data.model.SvipSystem.statusForProfile(profile).activeLevel
         val cpEntryMatch = if (cpLevel > 0 && profile.equippedCpEntryVideoLevel != 0L) {
           SwarUserIdentity.resolvedCpEntryVideo(cpLevel, cpLevelConfigs.value, profile.equippedCpEntryVideoLevel)
         } else null
@@ -1594,11 +1595,21 @@ class SwarRoomViewModel(
           else -> 0 to ""
         }
         if (entryUrl.isNotBlank()) {
+          val entryAppearance = SwarUserIdentity.resolvedUniversalEntryAppearance(
+            senderLevel = userLevel,
+            svipLevel = svipLevel,
+            cpLevel = cpLevel,
+            equippedEntryVideoLevel = profile.equippedEntryVideoLevel,
+            equippedCpEntryVideoLevel = profile.equippedCpEntryVideoLevel,
+            hasCustomCpVideo = cpEntryMatch != null && profile.equippedCpEntryVideoLevel > 0L,
+          )
           repository.broadcastRoomEntryVideo(
             room = room,
             sender = profile,
             badgeLevel = resolvedBadgeLevel,
             entryVideoUrl = entryUrl,
+            entryGiftId = SwarUserIdentity.entryGiftIdFor(entryAppearance),
+            entryTitle = "${entryAppearance.badgeLabel} रॉयल एंट्री",
           ).onSuccess { entryEvent ->
             if (_activeRoomId.value == room.id && seenGiftEventIds.add(entryEvent.id)) {
               enqueueFullScreenGift(entryEvent)

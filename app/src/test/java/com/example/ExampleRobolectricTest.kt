@@ -4656,12 +4656,115 @@ class ExampleRobolectricTest {
 
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("svip_typing_box_preview_card_1").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("svip_entry_patti_preview_card_1").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("svip_tier_tab_5").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("svip_typing_box_preview_card_5").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("svip_entry_patti_preview_card_5").performScrollTo().assertIsDisplayed()
 
     composeTestRule.onNodeWithTag("svip_perk_chat_bubble").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("svip_chat_bubble_preview_5").assertIsDisplayed()
+  }
+
+  @Test
+  fun `voice room renders distinct entry pattis for level cp and svip on joins and over entry video`() {
+    val room = com.example.data.model.VoiceRoom(
+      id = "room_entry_patti_3models",
+      title = "शाही एंट्री पट्टी रूम",
+      roomCode = "777888",
+      ownerId = "host_1",
+      ownerName = "होस्ट",
+      seatCount = 10L,
+    )
+    var activeEvent by androidx.compose.runtime.mutableStateOf<com.example.data.model.GiftEvent?>(null)
+    val joinMsg = com.example.data.model.RoomMessage(
+      id = "join_lv1_msg",
+      roomId = room.id,
+      senderUid = "u_lv1_entrant",
+      senderName = "आरव",
+      text = "आरव का कमरे में स्वागत है",
+      messageType = "join",
+    )
+
+    composeTestRule.setContent {
+      SwarRoomTheme {
+        com.example.ui.screens.VoiceRoomScreen(
+          room = room,
+          seats = emptyList(),
+          messages = listOf(joinMsg),
+          currentUserId = "u_lv1_entrant",
+          isAdminUser = false,
+          isUploadingMedia = false,
+          userCoins = 100L,
+          userHp = 0L,
+          emojiCatalog = emptyList(),
+          giftCatalog = emptyList(),
+          latestMarqueeGift = null,
+          activeFullScreenGift = activeEvent,
+          isMicMuted = true,
+          isSpeakerOn = true,
+          isMonitorLoopbackOn = false,
+          micAudioLevel = 0f,
+          onLeaveRoom = {},
+          onSeatTapped = { _, _, _ -> },
+          onLeaveSeat = {},
+          onToggleSeatLock = {},
+          onToggleMic = { _, _ -> },
+          onAudioPermissionGranted = {},
+          onToggleSpeaker = {},
+          onToggleMonitorLoopback = {},
+          onSendMessage = { _, _ -> },
+          onSendEmoji = {},
+          onAddCustomEmoji = { _, _, _, _, _, _ -> },
+          onUpdateCustomEmoji = { _, _, _, _, _, _, _, _ -> },
+          onDeleteCustomEmoji = { _, _ -> },
+          onSendGift = { _, _, _, _ -> },
+          onAddCustomGift = { _, _, _, _, _, _, _, _ -> },
+          onUpdateCustomGift = { _, _, _, _, _, _, _, _, _, _, _ -> },
+          onDeleteCustomGift = { _, _ -> },
+          onDismissFullScreenGift = {},
+          onClaimBonusCoins = {},
+          onUpdateRoomSettings = { _, _, _ -> },
+          onStartDirectChat = { _, _, _ -> },
+          onShowToast = {},
+        )
+      }
+    }
+
+    // 1. Even with zero video links, LV.1 room join displays built-in floating Royal Entry Patti
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("room_floating_entry_banner").assertIsDisplayed()
+    composeTestRule.onAllNodesWithText("LV.1", substring = true, useUnmergedTree = true).onFirst().assertIsDisplayed()
+
+    // 2. CP ("क") Entry Event displays Twin-Heart CP Entry Patti over the overlay
+    activeEvent = com.example.data.model.GiftEvent(
+      id = "ent_cp_12",
+      roomId = room.id,
+      senderUid = "u_cp_star",
+      senderName = "काव्या & विवान",
+      giftId = "entry_cp_12",
+      giftName = "क • CP Lv.12 रॉयल एंट्री",
+      giftMediaUrl = "",
+      giftMediaType = "video",
+    )
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("entry_video_royal_banner").assertIsDisplayed()
+    composeTestRule.onAllNodesWithText("क • CP Lv.12", substring = true, useUnmergedTree = true).onFirst().assertIsDisplayed()
+
+    // 3. SVIP 5 Entry Event displays Imperial SVIP Shield Entry Patti over the overlay
+    activeEvent = com.example.data.model.GiftEvent(
+      id = "ent_svip_5",
+      roomId = room.id,
+      senderUid = "u_svip5_star",
+      senderName = "महाराजा रुद्र",
+      giftId = "entry_svip_5",
+      giftName = "SVIP 5 रॉयल एंट्री",
+      giftMediaUrl = "",
+      giftMediaType = "video",
+    )
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("entry_video_royal_banner").assertIsDisplayed()
+    composeTestRule.onAllNodesWithText("SVIP 5", substring = true, useUnmergedTree = true).onFirst().assertIsDisplayed()
   }
 }

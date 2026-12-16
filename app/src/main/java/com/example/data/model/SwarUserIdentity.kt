@@ -122,6 +122,24 @@ data class ResolvedTypingAppearance(
   val rankTitle: String,
 )
 
+enum class EntryPattiCategory {
+  LEVEL,
+  CP,
+  SVIP,
+}
+
+data class ResolvedEntryAppearance(
+  val category: EntryPattiCategory,
+  val displayLevel: Int,
+  val userBaseLevel: Int,
+  val svipLevel: Int,
+  val cpLevel: Int,
+  val partnerName: String = "",
+  val titleHindi: String = "",
+  val subtitleHindi: String = "",
+  val badgeLabel: String = "",
+)
+
 object SwarUserIdentity {
 
   const val MAX_LEVEL_120_HP: Long = 4_778_163L
@@ -1129,6 +1147,125 @@ object SwarUserIdentity {
       cpLevel = safeCp,
       rankTitle = typingBoxThemeTitle(chosenBanner),
     )
+  }
+
+  /**
+   * Resolves the built-in luxury Entry Patti appearance across all 3 distinct categories:
+   * - SVIP 1..5 ("VIP शाही एंट्री पट्टी"): Imperial Platinum/Diamond Shield & Seraphim Wings
+   * - CP ("क") Lv.1..20 ("कपल प्रेम एंट्री पट्टी"): Celestial Twin-Heart & Rose-Gold Swan Wings
+   * - Level 1..120 ("शाही स्तर एंट्री पट्टी"): Heroic Royal Sunburst & Dragon-Feather Wings
+   */
+  fun resolvedUniversalEntryAppearance(
+    senderLevel: Int,
+    svipLevel: Int = 0,
+    cpLevel: Int = 0,
+    partnerName: String = "",
+    equippedEntryVideoLevel: Long = -1L,
+    equippedCpEntryVideoLevel: Long = -1L,
+    hasCustomCpVideo: Boolean = false,
+  ): ResolvedEntryAppearance {
+    val safeLevel = senderLevel.coerceIn(1, 120)
+    val safeSvip = svipLevel.coerceIn(0, SvipSystem.MAX_SVIP_LEVEL)
+    val safeCp = cpLevel.coerceIn(0, MAX_CP_LEVEL)
+
+    val useCp = when {
+      safeCp > 0 && equippedCpEntryVideoLevel > 0L -> true
+      safeSvip > 0 -> false
+      safeCp > 0 && equippedCpEntryVideoLevel != 0L && (hasCustomCpVideo || safeCp * 6 >= safeLevel) -> true
+      else -> false
+    }
+
+    return when {
+      useCp -> {
+        val chosenCp = if (equippedCpEntryVideoLevel in 1L..safeCp.toLong()) {
+          equippedCpEntryVideoLevel.toInt()
+        } else {
+          safeCp
+        }
+        val cpSpec = cpTierForLevel(chosenCp)
+        val cleanPartner = partnerName.trim()
+        ResolvedEntryAppearance(
+          category = EntryPattiCategory.CP,
+          displayLevel = chosenCp,
+          userBaseLevel = safeLevel,
+          svipLevel = safeSvip,
+          cpLevel = chosenCp,
+          partnerName = cleanPartner,
+          titleHindi = "क • ${cpSpec.titleHindi}",
+          subtitleHindi = if (cleanPartner.isNotBlank()) {
+            "💞 $cleanPartner संग दिव्य कपल एंट्री 💞"
+          } else {
+            "💞 स्वर्णिम जोड़ी (क) का शाही प्रवेश 💞"
+          },
+          badgeLabel = "क • CP Lv.$chosenCp",
+        )
+      }
+      safeSvip > 0 -> {
+        val svipSpec = SvipSystem.tierForLevel(safeSvip)
+        ResolvedEntryAppearance(
+          category = EntryPattiCategory.SVIP,
+          displayLevel = safeSvip,
+          userBaseLevel = safeLevel,
+          svipLevel = safeSvip,
+          cpLevel = safeCp,
+          partnerName = partnerName.trim(),
+          titleHindi = "SVIP $safeSvip • ${svipSpec.titleHindi}",
+          subtitleHindi = "👑 सर्वोच्च SVIP $safeSvip शाही आगमन — स्वागत हो! 👑",
+          badgeLabel = "SVIP $safeSvip",
+        )
+      }
+      else -> {
+        val chosenLvl = if (equippedEntryVideoLevel in 1L..safeLevel.toLong()) {
+          equippedEntryVideoLevel.toInt()
+        } else {
+          safeLevel
+        }
+        val tier = tierForLevel(chosenLvl)
+        ResolvedEntryAppearance(
+          category = EntryPattiCategory.LEVEL,
+          displayLevel = safeLevel,
+          userBaseLevel = safeLevel,
+          svipLevel = 0,
+          cpLevel = safeCp,
+          partnerName = partnerName.trim(),
+          titleHindi = tier.titleHindi,
+          subtitleHindi = "✨ ${tier.titleHindi} का शानदार रूम प्रवेश ✨",
+          badgeLabel = "LV.$safeLevel",
+        )
+      }
+    }
+  }
+
+  fun entryGiftIdFor(appearance: ResolvedEntryAppearance): String {
+    return when (appearance.category) {
+      EntryPattiCategory.SVIP -> "entry_svip_${appearance.displayLevel.coerceIn(1, SvipSystem.MAX_SVIP_LEVEL)}"
+      EntryPattiCategory.CP -> "entry_cp_${appearance.displayLevel.coerceIn(1, MAX_CP_LEVEL)}"
+      EntryPattiCategory.LEVEL -> "entry_lv_${appearance.displayLevel.coerceIn(1, 120)}"
+    }
+  }
+
+  fun isEntryGiftId(giftId: String): Boolean {
+    return giftId.startsWith("entry_lv_") ||
+      giftId.startsWith("entry_cp_") ||
+      giftId.startsWith("entry_svip_")
+  }
+
+  fun parseEntryFromGiftId(giftId: String): Pair<EntryPattiCategory, Int>? {
+    return when {
+      giftId.startsWith("entry_svip_") -> {
+        val lvl = giftId.removePrefix("entry_svip_").toIntOrNull()?.coerceIn(1, SvipSystem.MAX_SVIP_LEVEL) ?: 1
+        EntryPattiCategory.SVIP to lvl
+      }
+      giftId.startsWith("entry_cp_") -> {
+        val lvl = giftId.removePrefix("entry_cp_").toIntOrNull()?.coerceIn(1, MAX_CP_LEVEL) ?: 1
+        EntryPattiCategory.CP to lvl
+      }
+      giftId.startsWith("entry_lv_") -> {
+        val lvl = giftId.removePrefix("entry_lv_").toIntOrNull()?.coerceIn(1, 120) ?: 1
+        EntryPattiCategory.LEVEL to lvl
+      }
+      else -> null
+    }
   }
 
   fun resolvedCpEntryVideo(

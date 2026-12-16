@@ -99,7 +99,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
+import com.example.data.model.EntryPattiCategory
 import com.example.data.model.GiftEvent
+import com.example.data.model.ResolvedEntryAppearance
+import com.example.data.model.SwarUserIdentity
 import com.example.data.repository.LocalMediaCacheManager
 import com.example.data.repository.SupabaseNetworkClient
 import com.example.data.repository.VideoLinkResolution
@@ -434,6 +437,7 @@ fun FullScreenGiftOverlay(
   onToggleAudioMute: (() -> Unit)? = null,
   senderFrameUrl: String = "",
   senderExactLevel: Int? = null,
+  entryAppearance: ResolvedEntryAppearance? = null,
 ) {
   val context = LocalContext.current
   var videoFailed by remember(event.id) { mutableStateOf(false) }
@@ -1003,9 +1007,26 @@ fun FullScreenGiftOverlay(
       }
     }
 
-    if (isOverlayVisible && event.giftId.startsWith("entry_lv_")) {
-      val parsedBadgeLevel = event.giftId.removePrefix("entry_lv_").toIntOrNull() ?: 1
-      val displayEntryLevel = (senderExactLevel ?: parsedBadgeLevel).coerceIn(1, 120)
+    if (isOverlayVisible && SwarUserIdentity.isEntryGiftId(event.giftId)) {
+      val parsedPair = SwarUserIdentity.parseEntryFromGiftId(event.giftId)
+      val effectiveAppearance = entryAppearance ?: run {
+        val cat = parsedPair?.first ?: EntryPattiCategory.LEVEL
+        val parsedLvl = parsedPair?.second ?: 1
+        when (cat) {
+          EntryPattiCategory.SVIP -> SwarUserIdentity.resolvedUniversalEntryAppearance(
+            senderLevel = (senderExactLevel ?: 1).coerceIn(1, 120),
+            svipLevel = parsedLvl,
+          )
+          EntryPattiCategory.CP -> SwarUserIdentity.resolvedUniversalEntryAppearance(
+            senderLevel = (senderExactLevel ?: 1).coerceIn(1, 120),
+            cpLevel = parsedLvl,
+            hasCustomCpVideo = true,
+          )
+          EntryPattiCategory.LEVEL -> SwarUserIdentity.resolvedUniversalEntryAppearance(
+            senderLevel = (senderExactLevel ?: parsedLvl).coerceIn(1, 120),
+          )
+        }
+      }
       val bannerScale = remember(event.id) { Animatable(0.84f) }
       LaunchedEffect(event.id, isOverlayVisible) {
         bannerScale.animateTo(
@@ -1019,9 +1040,14 @@ fun FullScreenGiftOverlay(
       RoyalGoldenEntryBanner(
         senderName = event.senderName,
         senderAvatarUrl = event.senderAvatarUrl,
-        entryLevel = displayEntryLevel,
+        entryLevel = effectiveAppearance.displayLevel,
         frameUrl = senderFrameUrl,
         compact = false,
+        entryCategory = effectiveAppearance.category,
+        svipLevel = effectiveAppearance.svipLevel,
+        cpLevel = effectiveAppearance.cpLevel,
+        userBaseLevel = effectiveAppearance.userBaseLevel,
+        partnerName = effectiveAppearance.partnerName,
         modifier = Modifier
           .align(Alignment.TopCenter)
           .statusBarsPadding()

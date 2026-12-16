@@ -91,6 +91,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import com.example.data.model.EntryPattiCategory
 import com.example.data.model.LevelRoadmapMilestone
 import com.example.data.model.LevelTierConfig
 import com.example.data.model.LevelTierSpec
@@ -1363,6 +1364,7 @@ private fun MyStyleCosmeticsTab(
           entryLevel = userLevel,
           frameUrl = activeFrameUrl,
           compact = true,
+          entryCategory = EntryPattiCategory.LEVEL,
           modifier = Modifier
             .fillMaxWidth()
             .testTag("style_entry_banner_preview"),

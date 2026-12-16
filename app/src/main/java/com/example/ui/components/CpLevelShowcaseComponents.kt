@@ -102,6 +102,7 @@ import com.example.data.model.CpLevelInfo
 import com.example.data.model.CpLevelTierConfig
 import com.example.data.model.CpLevelTierSpec
 import com.example.data.model.CpRelationship
+import com.example.data.model.EntryPattiCategory
 import com.example.data.model.SwarUserIdentity
 import com.example.ui.theme.SwarCoral
 import com.example.ui.theme.SwarCyan
@@ -1004,6 +1005,23 @@ private fun LoveHouseFullUnlockedCard(
           frameUrl = config.avatarFrameUrl,
           isMuted = isEntryVideoMuted,
           onToggleMute = onToggleEntryVideoMuted,
+          entryCategory = EntryPattiCategory.CP,
+          cpLevel = tier.cpLevel,
+          partnerName = partnerName,
+        )
+      } else {
+        RoyalGoldenEntryBanner(
+          senderName = sampleDisplayName.ifBlank { "Swar" },
+          senderAvatarUrl = sampleAvatarUrl,
+          entryLevel = tier.cpLevel,
+          frameUrl = config.avatarFrameUrl,
+          compact = true,
+          entryCategory = EntryPattiCategory.CP,
+          cpLevel = tier.cpLevel,
+          partnerName = partnerName,
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("love_house_entry_patti_preview_${tier.cpLevel}"),
         )
       }
 
@@ -1521,6 +1539,20 @@ private fun CpUnlockedStyleTab(
             modifier = Modifier.fillMaxWidth(),
           )
         }
+        if (activeUserCpLevel > 0) {
+          RoyalGoldenEntryBanner(
+            senderName = sampleDisplayName.ifBlank { "Swar" },
+            senderAvatarUrl = sampleAvatarUrl,
+            entryLevel = activeUserCpLevel,
+            frameUrl = activeFrame,
+            compact = true,
+            entryCategory = EntryPattiCategory.CP,
+            cpLevel = activeUserCpLevel,
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("cp_style_entry_patti_preview"),
+          )
+        }
       }
     }
 
@@ -1854,6 +1886,29 @@ fun CpLevelTierDetailConfiguratorDialog(
             frameUrl = previewFrame,
             isMuted = isEntryVideoMuted,
             onToggleMute = onToggleEntryVideoMuted,
+            entryCategory = EntryPattiCategory.CP,
+            cpLevel = tier.cpLevel,
+            partnerName = partnerName,
+          )
+        } else {
+          Text(
+            text = "💞 क • CP ${tier.badgeLabel} एंट्री पट्टी (लाइव प्रीव्यू):",
+            style = MaterialTheme.typography.labelSmall,
+            color = Color(0xFFFF9EC7),
+            fontWeight = FontWeight.Bold,
+          )
+          RoyalGoldenEntryBanner(
+            senderName = sampleDisplayName.ifBlank { "Swar" },
+            senderAvatarUrl = sampleAvatarUrl,
+            entryLevel = tier.cpLevel,
+            frameUrl = previewFrame,
+            compact = true,
+            entryCategory = EntryPattiCategory.CP,
+            cpLevel = tier.cpLevel,
+            partnerName = partnerName,
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("cp_card_entry_patti_preview_${tier.cpLevel}"),
           )
         }
 
