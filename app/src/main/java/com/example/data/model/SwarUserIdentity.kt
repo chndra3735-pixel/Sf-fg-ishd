@@ -114,6 +114,14 @@ data class GiftProgressionDelta(
   val senderIdHpDelta: Long,
 )
 
+data class ResolvedTypingAppearance(
+  val bannerUrl: String,
+  val senderLevel: Int,
+  val svipLevel: Int,
+  val cpLevel: Int,
+  val rankTitle: String,
+)
+
 object SwarUserIdentity {
 
   const val MAX_LEVEL_120_HP: Long = 4_778_163L
@@ -672,12 +680,47 @@ object SwarUserIdentity {
   }
 
   const val BUILTIN_TYPING_PREFIX = "builtin://golden_typing_"
+  const val BUILTIN_SVIP_TYPING_PREFIX = "builtin://svip_typing_"
+  const val BUILTIN_LEVEL_TYPING_PREFIX = "builtin://level_typing_"
+  const val BUILTIN_CP_TYPING_PREFIX = "builtin://cp_typing_"
   val TYPING_BOX_TIER_LEVELS: Set<Int> = setOf(30, 60, 90, 120)
 
   fun isTypingBoxTier(badgeLevel: Int): Boolean = badgeLevel in TYPING_BOX_TIER_LEVELS
 
   fun defaultTypingBannerForTier(badgeLevel: Int): String {
     return if (isTypingBoxTier(badgeLevel)) "$BUILTIN_TYPING_PREFIX$badgeLevel" else ""
+  }
+
+  fun builtinSvipTypingBannerUrl(svipLevel: Int): String {
+    if (svipLevel <= 0) return ""
+    return "$BUILTIN_SVIP_TYPING_PREFIX${svipLevel.coerceIn(1, SvipSystem.MAX_SVIP_LEVEL)}"
+  }
+
+  fun builtinSvipTypingLevelFromUrl(bannerUrl: String): Int? {
+    val trimmed = bannerUrl.trim()
+    if (!trimmed.startsWith(BUILTIN_SVIP_TYPING_PREFIX)) return null
+    return trimmed.removePrefix(BUILTIN_SVIP_TYPING_PREFIX).toIntOrNull()?.coerceIn(1, SvipSystem.MAX_SVIP_LEVEL)
+  }
+
+  fun builtinLevelTypingBannerUrl(level: Int): String {
+    return "$BUILTIN_LEVEL_TYPING_PREFIX${level.coerceIn(1, 120)}"
+  }
+
+  fun builtinLevelTypingFromUrl(bannerUrl: String): Int? {
+    val trimmed = bannerUrl.trim()
+    if (!trimmed.startsWith(BUILTIN_LEVEL_TYPING_PREFIX)) return null
+    return trimmed.removePrefix(BUILTIN_LEVEL_TYPING_PREFIX).toIntOrNull()?.coerceIn(1, 120)
+  }
+
+  fun builtinCpTypingBannerUrl(cpLevel: Int): String {
+    if (cpLevel <= 0) return ""
+    return "$BUILTIN_CP_TYPING_PREFIX${cpLevel.coerceIn(1, MAX_CP_LEVEL)}"
+  }
+
+  fun builtinCpTypingLevelFromUrl(bannerUrl: String): Int? {
+    val trimmed = bannerUrl.trim()
+    if (!trimmed.startsWith(BUILTIN_CP_TYPING_PREFIX)) return null
+    return trimmed.removePrefix(BUILTIN_CP_TYPING_PREFIX).toIntOrNull()?.coerceIn(1, MAX_CP_LEVEL)
   }
 
   fun effectiveTierTypingBannerUrl(
@@ -695,12 +738,31 @@ object SwarUserIdentity {
     return trimmed.removePrefix(BUILTIN_TYPING_PREFIX).toIntOrNull()?.takeIf { isTypingBoxTier(it) }
   }
 
-  fun typingBoxThemeTitle(bannerUrl: String): String = when (builtinTypingTierFromUrl(bannerUrl)) {
-    30 -> "गोल्डन चैंपेन प्रीमियम (LV.30)"
-    60 -> "रॉयल सफायर गोल्ड (LV.60)"
-    90 -> "इंपीरियल रूबी गोल्ड (LV.90)"
-    120 -> "सुप्रीम 24K महाराजा गोल्ड (LV.120)"
-    else -> "गोल्डन प्रीमियम टाइपिंग पट्टी"
+  fun typingBoxThemeTitle(bannerUrl: String): String {
+    builtinSvipTypingLevelFromUrl(bannerUrl)?.let { svip ->
+      return when (svip) {
+        1 -> "SVIP 1 एमराल्ड गोल्ड बॉक्स"
+        2 -> "SVIP 2 सफायर गोल्ड बॉक्स"
+        3 -> "SVIP 3 अमेथिस्ट रॉयल गोल्ड बॉक्स"
+        4 -> "SVIP 4 इंपीरियल रूबी गोल्ड बॉक्स"
+        else -> "SVIP 5 महाराजा 24K गोल्ड बॉक्स"
+      }
+    }
+    builtinCpTypingLevelFromUrl(bannerUrl)?.let { cp ->
+      val spec = cpTierForLevel(cp)
+      return "CP Lv.$cp गोल्डन कपल बॉक्स • ${spec.titleHindi}"
+    }
+    builtinLevelTypingFromUrl(bannerUrl)?.let { lvl ->
+      val spec = tierForLevel(lvl)
+      return "LV.$lvl गोल्डन प्रीमियम बॉक्स • ${spec.titleHindi}"
+    }
+    return when (builtinTypingTierFromUrl(bannerUrl)) {
+      30 -> "गोल्डन चैंपेन प्रीमियम (LV.30)"
+      60 -> "रॉयल सफायर गोल्ड (LV.60)"
+      90 -> "इंपीरियल रूबी गोल्ड (LV.90)"
+      120 -> "सुप्रीम 24K महाराजा गोल्ड (LV.120)"
+      else -> "गोल्डन प्रीमियम टाइपिंग पट्टी"
+    }
   }
 
   fun highestUnlockedTypingBannerUrl(
@@ -1001,13 +1063,72 @@ object SwarUserIdentity {
     if (equippedLevel == 0L || cpLevel <= 0) return ""
     val capped = cpLevel.coerceIn(1, MAX_CP_LEVEL)
     if (equippedLevel in 1L..capped.toLong()) {
-      return configs[equippedLevel.toInt()]?.typingBannerUrl?.trim().orEmpty()
+      val chosen = equippedLevel.toInt()
+      return configs[chosen]?.typingBannerUrl?.trim().orEmpty().ifBlank { builtinCpTypingBannerUrl(chosen) }
     }
     for (tier in unlockedCpTiersForLevel(capped).asReversed()) {
       val url = configs[tier.cpLevel]?.typingBannerUrl?.trim().orEmpty()
       if (url.isNotBlank()) return url
     }
-    return ""
+    return builtinCpTypingBannerUrl(capped)
+  }
+
+  /**
+   * Resolves the glowing golden chat typing box across ALL tiers (SVIP 1..5, Level 1..120, CP Lv.1..20)
+   * with zero external links required, while still honoring custom admin-uploaded banners when configured.
+   */
+  fun resolvedUniversalTypingAppearance(
+    senderLevel: Int,
+    svipLevel: Int = 0,
+    cpLevel: Int = 0,
+    levelConfigs: Map<Int, LevelTierConfig> = emptyMap(),
+    cpLevelConfigs: Map<Int, CpLevelTierConfig> = emptyMap(),
+    equippedTypingLevel: Long = -1L,
+    equippedCpTypingLevel: Long = -1L,
+  ): ResolvedTypingAppearance {
+    val safeLevel = senderLevel.coerceIn(1, 120)
+    val safeSvip = svipLevel.coerceIn(0, SvipSystem.MAX_SVIP_LEVEL)
+    val safeCp = cpLevel.coerceIn(0, MAX_CP_LEVEL)
+
+    // 1. Respect explicit user unequip ONLY when user has no active SVIP or CP override,
+    //    or specifically chose plain bubble on base cosmetics while SVIP is 0.
+    val cpExplicit = if (safeCp > 0 && equippedCpTypingLevel > 0L) {
+      resolvedCpTypingBannerUrl(safeCp, cpLevelConfigs, equippedCpTypingLevel)
+    } else ""
+
+    val regularCustomOrMilestone = if (equippedTypingLevel != 0L) {
+      resolvedTypingBannerUrl(safeLevel, levelConfigs, equippedTypingLevel)
+    } else ""
+
+    val hasExternalCustomMilestone = regularCustomOrMilestone.isNotBlank() &&
+      !regularCustomOrMilestone.startsWith(BUILTIN_TYPING_PREFIX)
+
+    val chosenBanner = when {
+      cpExplicit.isNotBlank() -> cpExplicit
+      equippedTypingLevel > 0L && regularCustomOrMilestone.isNotBlank() -> regularCustomOrMilestone
+      equippedTypingLevel == 0L && safeSvip <= 0 && (safeCp <= 0 || equippedCpTypingLevel == 0L) -> ""
+      hasExternalCustomMilestone && safeSvip <= 0 -> regularCustomOrMilestone
+      safeSvip > 0 -> builtinSvipTypingBannerUrl(safeSvip)
+      safeCp > 0 && equippedCpTypingLevel != 0L -> {
+        val cpCustom = unlockedCpTiersForLevel(safeCp).asReversed().firstNotNullOfOrNull { tier ->
+          cpLevelConfigs[tier.cpLevel]?.typingBannerUrl?.trim()?.takeIf { it.isNotBlank() }
+        }
+        when {
+          cpCustom != null -> cpCustom
+          safeCp * 6 >= safeLevel -> builtinCpTypingBannerUrl(safeCp)
+          else -> builtinLevelTypingBannerUrl(safeLevel)
+        }
+      }
+      else -> builtinLevelTypingBannerUrl(safeLevel)
+    }
+
+    return ResolvedTypingAppearance(
+      bannerUrl = chosenBanner,
+      senderLevel = safeLevel,
+      svipLevel = safeSvip,
+      cpLevel = safeCp,
+      rankTitle = typingBoxThemeTitle(chosenBanner),
+    )
   }
 
   fun resolvedCpEntryVideo(

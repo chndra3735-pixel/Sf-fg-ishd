@@ -1614,5 +1614,148 @@ class ExampleUnitTest {
     )
     assertEquals(com.example.data.model.WalletRechargeCatalog.MAX_WALLET_COINS, capped)
   }
-}
 
+  @Test
+  fun audioRoutingPolicy_prioritizesBluetoothAndWiredHeadsetBeforeSpeakerphone() {
+    // No external devices -> main loudspeaker (never earpiece)
+    assertEquals(
+      com.example.audio.VoiceAudioEngine.AudioOutputRoute.SPEAKERPHONE,
+      com.example.audio.VoiceAudioEngine.resolvePreferredAudioRoute(
+        outputDeviceTypes = listOf(
+          android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE,
+          android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER,
+        ),
+        communicationDeviceTypes = listOf(
+          android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE,
+          android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER,
+        ),
+      ),
+    )
+
+    // Bluetooth SCO headset present -> Bluetooth wins over built-in speaker and wired headset
+    assertEquals(
+      com.example.audio.VoiceAudioEngine.AudioOutputRoute.BLUETOOTH,
+      com.example.audio.VoiceAudioEngine.resolvePreferredAudioRoute(
+        outputDeviceTypes = listOf(
+          android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER,
+          android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET,
+          android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+        ),
+      ),
+    )
+
+    // BLE Audio headset (type 26) present in communication devices -> Bluetooth
+    assertEquals(
+      com.example.audio.VoiceAudioEngine.AudioOutputRoute.BLUETOOTH,
+      com.example.audio.VoiceAudioEngine.resolvePreferredAudioRoute(
+        outputDeviceTypes = emptyList(),
+        communicationDeviceTypes = listOf(
+          android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER,
+          26, // TYPE_BLE_HEADSET
+        ),
+      ),
+    )
+
+    // Wired headset without Bluetooth -> Wired Headset
+    assertEquals(
+      com.example.audio.VoiceAudioEngine.AudioOutputRoute.WIRED_HEADSET,
+      com.example.audio.VoiceAudioEngine.resolvePreferredAudioRoute(
+        outputDeviceTypes = listOf(
+          android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER,
+          android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET,
+        ),
+      ),
+    )
+
+    // Preferred communication device selection order: BLE Headset -> SCO -> USB/Wired -> Speaker
+    assertEquals(
+      26,
+      com.example.audio.VoiceAudioEngine.selectPreferredCommunicationDeviceType(
+        listOf(
+          android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER,
+          android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+          26,
+        ),
+      ),
+    )
+    assertEquals(
+      android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+      com.example.audio.VoiceAudioEngine.selectPreferredCommunicationDeviceType(
+        listOf(
+          android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER,
+          android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET,
+          android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+        ),
+      ),
+    )
+    assertEquals(
+      android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER,
+      com.example.audio.VoiceAudioEngine.selectPreferredCommunicationDeviceType(
+        listOf(
+          android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE,
+          android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER,
+        ),
+      ),
+    )
+  }
+
+  @Test
+  fun universalTypingAppearance_providesBuiltInBoxesForSvip1To5Level1To120AndCp1To20WithoutLinks() {
+    // 1. Every level LV.1..LV.120 gets a built-in golden typing box without requiring external links
+    for (lvl in listOf(1, 10, 20, 30, 50, 60, 80, 90, 100, 110, 120)) {
+      val app = SwarUserIdentity.resolvedUniversalTypingAppearance(
+        senderLevel = lvl,
+        svipLevel = 0,
+        cpLevel = 0,
+      )
+      assertEquals("builtin://level_typing_$lvl", app.bannerUrl)
+      assertEquals(lvl, app.senderLevel)
+      assertTrue(app.rankTitle.contains("LV.$lvl"))
+    }
+
+    // 2. Every SVIP 1..5 unlocks its SVIP golden box automatically
+    for (svip in 1..5) {
+      val app = SwarUserIdentity.resolvedUniversalTypingAppearance(
+        senderLevel = 5,
+        svipLevel = svip,
+        cpLevel = 0,
+      )
+      assertEquals("builtin://svip_typing_$svip", app.bannerUrl)
+      assertEquals(svip, app.svipLevel)
+      assertTrue(app.rankTitle.contains("SVIP $svip"))
+    }
+
+    // 3. Every CP Lv.1..20 unlocks a built-in CP golden box even when cpLevelConfigs is empty
+    for (cp in 1..20) {
+      val url = SwarUserIdentity.resolvedCpTypingBannerUrl(cp, emptyMap(), -1L)
+      assertEquals("builtin://cp_typing_$cp", url)
+
+      val app = SwarUserIdentity.resolvedUniversalTypingAppearance(
+        senderLevel = 1,
+        svipLevel = 0,
+        cpLevel = cp,
+      )
+      assertEquals("builtin://cp_typing_$cp", app.bannerUrl)
+      assertEquals(cp, app.cpLevel)
+      assertTrue(app.rankTitle.contains("CP Lv.$cp"))
+    }
+
+    // 4. Custom admin-uploaded banner on a milestone still takes priority when present
+    val customLevelConfigs = mapOf(
+      60 to com.example.data.model.LevelTierConfig(
+        badgeLevel = 60,
+        typingBannerUrl = "https://cdn.example.com/custom_60.png",
+      )
+    )
+    val customResolved = SwarUserIdentity.resolvedUniversalTypingAppearance(
+      senderLevel = 75,
+      svipLevel = 0,
+      cpLevel = 0,
+      levelConfigs = customLevelConfigs,
+    )
+    assertEquals("https://cdn.example.com/custom_60.png", customResolved.bannerUrl)
+
+    // 5. Explicit plain opt-out (0L) for CP remains blank
+    assertEquals("", SwarUserIdentity.resolvedCpTypingBannerUrl(12, emptyMap(), 0L))
+  }
+}

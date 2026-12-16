@@ -20,6 +20,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -4411,5 +4412,256 @@ class ExampleRobolectricTest {
     assertEquals(104_001_500L, targetBalance)
     composeTestRule.onNodeWithTag("google_wallet_current_balance").assertTextContains("104,001,500")
   }
-}
 
+  @Test
+  fun `voice room shows bluetooth audio route indicator and manifest declares bluetooth permissions`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val pkgInfo = context.packageManager.getPackageInfo(
+      context.packageName,
+      android.content.pm.PackageManager.GET_PERMISSIONS,
+    )
+    val permissions = pkgInfo.requestedPermissions?.toSet().orEmpty()
+    assertTrue(permissions.contains(android.Manifest.permission.BLUETOOTH_CONNECT))
+    assertTrue(permissions.contains(android.Manifest.permission.RECORD_AUDIO))
+    assertTrue(permissions.contains(android.Manifest.permission.MODIFY_AUDIO_SETTINGS))
+
+    val room = com.example.data.model.VoiceRoom(
+      id = "room_bt_test",
+      ownerId = "host_1",
+      ownerName = "होस्ट",
+      title = "ब्लूटूथ ऑडियो टेस्ट",
+      roomCode = "998877",
+    )
+    composeTestRule.setContent {
+      SwarRoomTheme {
+        com.example.ui.screens.VoiceRoomScreen(
+          room = room,
+          seats = emptyList(),
+          messages = emptyList(),
+          currentUserId = "listener_bt",
+          isAdminUser = false,
+          isUploadingMedia = false,
+          userCoins = 1000L,
+          emojiCatalog = emptyList(),
+          giftCatalog = emptyList(),
+          latestMarqueeGift = null,
+          activeFullScreenGift = null,
+          isMicMuted = true,
+          isSpeakerOn = true,
+          isBluetoothAudioRoute = true,
+          isMonitorLoopbackOn = false,
+          micAudioLevel = 0f,
+          onLeaveRoom = {},
+          onSeatTapped = { _, _, _ -> },
+          onLeaveSeat = {},
+          onToggleSeatLock = {},
+          onToggleMic = { _, _ -> },
+          onAudioPermissionGranted = {},
+          onToggleSpeaker = {},
+          onToggleMonitorLoopback = {},
+          onSendMessage = { _, _ -> },
+          onSendEmoji = {},
+          onAddCustomEmoji = { _, _, _, _, _, onDone -> onDone() },
+          onUpdateCustomEmoji = { _, _, _, _, _, _, _, onDone -> onDone() },
+          onDeleteCustomEmoji = { _, onDone -> onDone() },
+          onSendGift = { _, _, _, _ -> },
+          onAddCustomGift = { _, _, _, _, _, _, _, onDone -> onDone() },
+          onUpdateCustomGift = { _, _, _, _, _, _, _, _, _, _, onDone -> onDone() },
+          onDeleteCustomGift = { _, onDone -> onDone() },
+          onDismissFullScreenGift = {},
+          onClaimBonusCoins = {},
+          onUpdateRoomSettings = { _, _, _ -> },
+          onStartDirectChat = { _, _, _ -> },
+          onShowToast = {},
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("room_speaker_toggle").assertIsDisplayed()
+    composeTestRule.onNodeWithContentDescription("ब्लूटूथ ऑडियो सक्रिय — म्यूट करें").assertIsDisplayed()
+  }
+
+  @Test
+  fun `inbox and voice room render golden typing boxes for lv1 svip1_to_5 and cp levels without admin links`() {
+    val nowMs = System.currentTimeMillis()
+    val myUid = "u_svip5_me"
+    val otherUid = "u_cp_partner"
+    val myProfile = com.example.data.model.UserProfile(
+      id = myUid,
+      userId = myUid,
+      displayName = "सम्राट आरव",
+      hp = SwarUserIdentity.requiredHpForLevel(115),
+      svipLevel = 5L,
+      svipCycleStartMs = nowMs - 2L * com.example.data.model.SvipSystem.DAY_MS,
+      svipCycleEndMs = nowMs + 28L * com.example.data.model.SvipSystem.DAY_MS,
+    )
+    val otherProfile = com.example.data.model.UserProfile(
+      id = otherUid,
+      userId = otherUid,
+      displayName = "काव्या",
+      hp = SwarUserIdentity.requiredHpForLevel(45),
+    )
+    val cpLink = com.example.data.model.CpRelationship(
+      id = SwarUserIdentity.cpPairId(myUid, otherUid),
+      memberUids = listOf(myUid, otherUid),
+      memberNames = mapOf(myUid to "सम्राट आरव", otherUid to "काव्या"),
+      status = "accepted",
+      cpXp = SwarUserIdentity.requiredXpForCpLevel(10),
+      acceptedAtMs = nowMs - 12L * 86_400_000L,
+    )
+    val convo = com.example.data.model.Conversation(
+      id = "convo_golden_1",
+      participantUids = listOf(myUid, otherUid),
+      participantNames = mapOf(myUid to "सम्राट आरव", otherUid to "काव्या"),
+      lastMessage = "गोल्डन इनबॉक्स टेस्ट",
+      lastSenderUid = myUid,
+    )
+    val dmList = listOf(
+      com.example.data.model.DirectMessage(
+        id = "dm_1",
+        conversationId = convo.id,
+        senderUid = otherUid,
+        senderName = "काव्या",
+        text = "सीपी गोल्डन पट्टी संदेश!",
+      ),
+      com.example.data.model.DirectMessage(
+        id = "dm_2",
+        conversationId = convo.id,
+        senderUid = myUid,
+        senderName = "सम्राट आरव",
+        text = "वीआईपी 5 रॉयल जवाब!",
+      ),
+    )
+
+    var showRoomMode by mutableStateOf(false)
+    val lv1Room = com.example.data.model.VoiceRoom(
+      id = "room_lv1_typing",
+      ownerId = myUid,
+      ownerName = "सम्राट आरव",
+      title = "गोल्डन टाइपिंग रूम",
+      roomCode = "445566",
+    )
+    val roomMsgs = listOf(
+      com.example.data.model.RoomMessage(
+        id = "msg_lv1",
+        roomId = lv1Room.id,
+        senderUid = "u_new_lv1",
+        senderName = "नया दोस्त",
+        text = "मेरा पहला लेवल 1 गोल्डन बॉक्स!",
+        messageType = "text",
+        badgeTag = "LV.1",
+      ),
+    )
+
+    composeTestRule.setContent {
+      SwarRoomTheme {
+        if (!showRoomMode) {
+          com.example.ui.screens.MessagesScreen(
+            conversationsState = com.example.ui.viewmodel.UiState.Success(listOf(convo)),
+            activeConversationId = convo.id,
+            directMessages = dmList,
+            currentUserId = myUid,
+            onOpenConversation = {},
+            onCloseConversation = {},
+            onSendDirectMessage = { _, _ -> },
+            ownProfile = myProfile,
+            userProfiles = mapOf(myUid to myProfile, otherUid to otherProfile),
+            acceptedCpLinks = listOf(cpLink),
+          )
+        } else {
+          com.example.ui.screens.VoiceRoomScreen(
+            room = lv1Room,
+            seats = emptyList(),
+            messages = roomMsgs,
+            currentUserId = "u_new_lv1",
+            isAdminUser = false,
+            isUploadingMedia = false,
+            userCoins = 500L,
+            userHp = 0L,
+            emojiCatalog = emptyList(),
+            giftCatalog = emptyList(),
+            latestMarqueeGift = null,
+            activeFullScreenGift = null,
+            isMicMuted = true,
+            isSpeakerOn = true,
+            isMonitorLoopbackOn = false,
+            micAudioLevel = 0f,
+            levelConfigs = emptyMap(),
+            onLeaveRoom = {},
+            onSeatTapped = { _, _, _ -> },
+            onLeaveSeat = {},
+            onToggleSeatLock = {},
+            onToggleMic = { _, _ -> },
+            onAudioPermissionGranted = {},
+            onToggleSpeaker = {},
+            onToggleMonitorLoopback = {},
+            onSendMessage = { _, _ -> },
+            onSendEmoji = {},
+            onAddCustomEmoji = { _, _, _, _, _, _ -> },
+            onUpdateCustomEmoji = { _, _, _, _, _, _, _, _ -> },
+            onDeleteCustomEmoji = { _, _ -> },
+            onSendGift = { _, _, _, _ -> },
+            onAddCustomGift = { _, _, _, _, _, _, _, _ -> },
+            onUpdateCustomGift = { _, _, _, _, _, _, _, _, _, _, _ -> },
+            onDeleteCustomGift = { _, _ -> },
+            onDismissFullScreenGift = {},
+            onClaimBonusCoins = {},
+            onUpdateRoomSettings = { _, _, _ -> },
+            onStartDirectChat = { _, _, _ -> },
+            onShowToast = {},
+          )
+        }
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    // Inbox messages render with rank-matched golden typing boxes & live composer preview
+    composeTestRule.onNodeWithTag("dm_message_typing_banner_dm_1").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("dm_message_typing_banner_dm_2").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("dm_live_typing_preview").assertIsDisplayed()
+    composeTestRule.onAllNodesWithText("CP Lv.10 • LV.45", substring = true, useUnmergedTree = true).onFirst().assertIsDisplayed()
+    composeTestRule.onAllNodesWithText("SVIP5 • LV.115", substring = true, useUnmergedTree = true).onFirst().assertIsDisplayed()
+
+    // Switch to Voice Room at LV.1 (zero links configured): LV.1 still gets a glowing golden typing banner & composer preview
+    showRoomMode = true
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("room_message_typing_banner_msg_lv1").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("say_hello_bar").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("room_live_typing_preview").assertIsDisplayed()
+  }
+
+  @Test
+  fun `svip dialog displays live golden typing box preview for svip 1 to 5 and chat bubble perk`() {
+    val nowMs = System.currentTimeMillis()
+    val profile = com.example.data.model.UserProfile(
+      id = "svip_u_preview",
+      userId = "svip_u_preview",
+      displayName = "वीआईपी सदस्य",
+      svipLevel = 1L,
+      svipCycleStartMs = nowMs - 2L * com.example.data.model.SvipSystem.DAY_MS,
+      svipCycleEndMs = nowMs + 28L * com.example.data.model.SvipSystem.DAY_MS,
+    )
+    composeTestRule.setContent {
+      SwarRoomTheme {
+        com.example.ui.components.SvipScreenDialog(
+          profile = profile,
+          numericId = "888881",
+          svipRecharges = emptyList(),
+          isAdminUser = false,
+          onDismiss = {},
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("svip_typing_box_preview_card_1").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("svip_tier_tab_5").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("svip_typing_box_preview_card_5").performScrollTo().assertIsDisplayed()
+
+    composeTestRule.onNodeWithTag("svip_perk_chat_bubble").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("svip_chat_bubble_preview_5").assertIsDisplayed()
+  }
+}

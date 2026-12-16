@@ -1339,11 +1339,15 @@ private fun MyStyleCosmeticsTab(
           }
         }
 
+        val previewTypingUrl = activeTypingUrl.ifBlank {
+          if (equippedTypingLevel == 0L) "" else SwarUserIdentity.builtinLevelTypingBannerUrl(userLevel)
+        }
         TypingBannerChatBubble(
           senderName = sampleDisplayName.ifBlank { "Swar" },
           messageText = "मेरा चुना हुआ स्टाइल कैसा लग रहा है? ✨",
           badgeTag = "LV.$userLevel",
-          bannerUrl = activeTypingUrl,
+          bannerUrl = previewTypingUrl,
+          senderLevel = if (equippedTypingLevel == 0L) 0 else userLevel,
           modifier = Modifier.fillMaxWidth(),
         )
 

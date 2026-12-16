@@ -576,6 +576,11 @@ class SwarRoomViewModel(
   val micAudioLevel: StateFlow<Float> = audioEngine.audioLevel
   val isLocalSpeaking: StateFlow<Boolean> = audioEngine.isSpeaking
   val isMicCapturing: StateFlow<Boolean> = audioEngine.isCapturing
+  internal val activeAudioRoute: StateFlow<VoiceAudioEngine.AudioOutputRoute> = audioEngine.activeAudioRoute
+
+  fun refreshAudioRouting() {
+    audioEngine.refreshAudioRouting()
+  }
 
   private val musicTreePrefs by lazy {
     appContext?.applicationContext?.getSharedPreferences("swarroom_music_trees", Context.MODE_PRIVATE)
@@ -2182,6 +2187,7 @@ class SwarRoomViewModel(
     val mySeat = activeRoomSeats.value.firstOrNull { it.occupantUid == currentUserId } ?: return
     _isMicMuted.value = false
     audioEngine.updateSeatPublishState(isSeated = true, isMuted = false)
+    audioEngine.refreshAudioRouting()
     viewModelScope.launch {
       repository.updateSeatAudioState(room.id, mySeat.seatIndex.toInt(), isMuted = false, isSpeaking = false)
     }

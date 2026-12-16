@@ -1,8 +1,16 @@
 package com.example.audio
 
+import android.Manifest
 import android.annotation.SuppressLint
+import android.bluetooth.BluetoothHeadset
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
@@ -10,7 +18,11 @@ import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
+import androidx.core.content.ContextCompat
 import com.example.BuildConfig
 import com.example.data.repository.SupabaseNetworkClient
 import io.agora.rtc2.ChannelMediaOptions
@@ -24,6 +36,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -120,6 +133,19 @@ class VoiceAudioEngine(private val appContext: Context) {
   )
   val agoraStatusText: StateFlow<String> = _agoraStatusText.asStateFlow()
 
+  private val _activeAudioRoute = MutableStateFlow(AudioOutputRoute.SPEAKERPHONE)
+  internal val activeAudioRoute: StateFlow<AudioOutputRoute> = _activeAudioRoute.asStateFlow()
+
+  @Volatile
+  private var routingListenersRegistered: Boolean = false
+
+  @Volatile
+  private var routeVerifyJob: Job? = null
+
+  private var audioDeviceCallback: AudioDeviceCallback? = null
+  private var bluetoothRoutingReceiver: BroadcastReceiver? = null
+  private var communicationDeviceChangedListener: Any? = null
+
   @Volatile
   var monitorLoopbackEnabled: Boolean = false
     set(value) {
@@ -215,6 +241,31 @@ class VoiceAudioEngine(private val appContext: Context) {
       }
     }
 
+    override fun onAudioRouteChanged(routing: Int) {
+      Log.d(TAG, "Agora audio route changed -> $routing")
+      if (isReleased) return
+      when (routing) {
+        Constants.AUDIO_ROUTE_BLUETOOTH_DEVICE_HFP,
+        Constants.AUDIO_ROUTE_BLUETOOTH_DEVICE_A2DP -> {
+          _activeAudioRoute.value = AudioOutputRoute.BLUETOOTH
+        }
+        Constants.AUDIO_ROUTE_HEADSET,
+        Constants.AUDIO_ROUTE_HEADSETNOMIC,
+        Constants.AUDIO_ROUTE_USBDEVICE,
+        Constants.AUDIO_ROUTE_USB_HEADSET -> {
+          _activeAudioRoute.value = AudioOutputRoute.WIRED_HEADSET
+        }
+        Constants.AUDIO_ROUTE_SPEAKERPHONE,
+        Constants.AUDIO_ROUTE_LOUDSPEAKER -> {
+          _activeAudioRoute.value = AudioOutputRoute.SPEAKERPHONE
+        }
+        Constants.AUDIO_ROUTE_EARPIECE -> {
+          // Never stay on calling earpiece; switch to Bluetooth / Wired / Main Loudspeaker
+          agoraScope.launch { applySpeakerOutputAndRouting(rtcEngine) }
+        }
+      }
+    }
+
     override fun onAudioVolumeIndication(speakers: Array<out AudioVolumeInfo>?, totalVolume: Int) {
       if (speakers == null) return
       val localInfo = speakers.firstOrNull { it.uid == 0 }
@@ -245,7 +296,6 @@ class VoiceAudioEngine(private val appContext: Context) {
         applyAudioBandwidthProfile(this)
         enableAudioVolumeIndication(200, 3, true)
         setDefaultAudioRoutetoSpeakerphone(true)
-        setEnableSpeakerphone(true)
         applySpeakerOutputAndRouting(this)
       }.also { engine ->
         rtcEngine = engine
@@ -271,6 +321,7 @@ class VoiceAudioEngine(private val appContext: Context) {
 
     tokenFetchJob?.cancel()
     tokenFetchJob = null
+    registerAudioRoutingListeners()
 
     agoraScope.launch {
       if (isReleased || desiredChannelName != safeChannel) return@launch
@@ -356,6 +407,7 @@ class VoiceAudioEngine(private val appContext: Context) {
       engine.enableLocalAudio(policy.enableLocalAudio)
       engine.muteLocalAudioStream(policy.muteLocalAudioStream)
       applySpeakerOutputAndRouting(engine)
+      scheduleRoutingVerification()
       _isCapturing.value = policy.isMicCapturing
     } else {
       Log.w(TAG, "Agora joinChannel returned error code=$rc")
@@ -436,11 +488,14 @@ class VoiceAudioEngine(private val appContext: Context) {
   fun leaveRoomVoice() {
     tokenFetchJob?.cancel()
     tokenFetchJob = null
+    routeVerifyJob?.cancel()
+    routeVerifyJob = null
     desiredChannelName = null
     currentIsBroadcaster = false
     currentBroadcasterMuted = true
     isMusicMixingActive = false
     _isAgoraConnected.value = false
+    unregisterAudioRoutingListeners()
     if (isAgoraConfigured && !isReleased) {
       agoraScope.launch {
         activeChannelName = null
@@ -453,18 +508,15 @@ class VoiceAudioEngine(private val appContext: Context) {
           rtcEngine?.leaveChannel()
           rtcEngine?.disableAudio()
         }
-        runCatching {
-          val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-          @Suppress("DEPRECATION")
-          audioManager?.isSpeakerphoneOn = false
-          audioManager?.mode = AudioManager.MODE_NORMAL
-        }
+        resetAudioManagerRouting()
       }
     } else {
       activeChannelName = null
       lastJoinedRole = "subscriber"
+      resetAudioManagerRouting()
     }
     stopCapture()
+    _activeAudioRoute.value = AudioOutputRoute.SPEAKERPHONE
     _agoraStatusText.value = if (isAgoraConfigured) "Agora लाइव वॉइस तैयार" else "Agora App ID आवश्यक है"
   }
 
@@ -670,23 +722,246 @@ class VoiceAudioEngine(private val appContext: Context) {
 
   fun setSpeakerphone(enabled: Boolean) {
     currentSpeakerEnabled = enabled
-    if (!isReleased && isAgoraConfigured) {
+    if (isReleased) return
+    if (isAgoraConfigured) {
       agoraScope.launch {
         applySpeakerOutputAndRouting(rtcEngine)
       }
+    } else {
+      scope.launch {
+        applySpeakerOutputAndRouting(null)
+      }
+    }
+  }
+
+  fun refreshAudioRouting() {
+    if (isReleased) return
+    if (!hasActiveSession() && captureJob?.isActive != true) return
+    if (isAgoraConfigured) {
+      agoraScope.launch {
+        applySpeakerOutputAndRouting(rtcEngine)
+        scheduleRoutingVerification()
+      }
+    } else {
+      scope.launch {
+        applySpeakerOutputAndRouting(null)
+      }
+    }
+  }
+
+  private fun scheduleRoutingVerification() {
+    routeVerifyJob?.cancel()
+    routeVerifyJob = agoraScope.launch {
+      delay(450L)
+      if (!isReleased && desiredChannelName != null) {
+        applySpeakerOutputAndRouting(rtcEngine)
+      }
+    }
+  }
+
+  private fun registerAudioRoutingListeners() {
+    if (routingListenersRegistered || isReleased) return
+    routingListenersRegistered = true
+    val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    runCatching {
+      val callback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+          if (isReleased || desiredChannelName == null && captureJob?.isActive != true) return
+          refreshAudioRouting()
+        }
+
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+          if (isReleased || desiredChannelName == null && captureJob?.isActive != true) return
+          refreshAudioRouting()
+        }
+      }
+      audioDeviceCallback = callback
+      audioManager?.registerAudioDeviceCallback(callback, Handler(Looper.getMainLooper()))
+    }.onFailure { Log.w(TAG, "AudioDeviceCallback register warning: ${it.message}") }
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && audioManager != null) {
+      runCatching {
+        val listener = AudioManager.OnCommunicationDeviceChangedListener { device ->
+          if (isReleased || (desiredChannelName == null && captureJob?.isActive != true)) return@OnCommunicationDeviceChangedListener
+          if (device == null || device.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE) {
+            refreshAudioRouting()
+          }
+        }
+        communicationDeviceChangedListener = listener
+        audioManager.addOnCommunicationDeviceChangedListener(agoraExecutor, listener)
+      }.onFailure { Log.w(TAG, "CommDeviceListener register warning: ${it.message}") }
+    }
+
+    runCatching {
+      val receiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+          if (isReleased || (desiredChannelName == null && captureJob?.isActive != true)) return
+          when (intent?.action) {
+            AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED -> {
+              val state = intent.getIntExtra(
+                AudioManager.EXTRA_SCO_AUDIO_STATE,
+                AudioManager.SCO_AUDIO_STATE_DISCONNECTED,
+              )
+              if (state == AudioManager.SCO_AUDIO_STATE_CONNECTED) {
+                _activeAudioRoute.value = AudioOutputRoute.BLUETOOTH
+              } else if (state == AudioManager.SCO_AUDIO_STATE_DISCONNECTED) {
+                refreshAudioRouting()
+              }
+            }
+            BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED,
+            AudioManager.ACTION_HEADSET_PLUG -> {
+              refreshAudioRouting()
+            }
+          }
+        }
+      }
+      val filter = IntentFilter().apply {
+        addAction(AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED)
+        addAction(BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED)
+        addAction(AudioManager.ACTION_HEADSET_PLUG)
+      }
+      bluetoothRoutingReceiver = receiver
+      ContextCompat.registerReceiver(appContext, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
+    }.onFailure { Log.w(TAG, "Bluetooth BroadcastReceiver register warning: ${it.message}") }
+  }
+
+  private fun unregisterAudioRoutingListeners() {
+    if (!routingListenersRegistered) return
+    routingListenersRegistered = false
+    val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    audioDeviceCallback?.let { cb ->
+      runCatching { audioManager?.unregisterAudioDeviceCallback(cb) }
+    }
+    audioDeviceCallback = null
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      val listener = communicationDeviceChangedListener as? AudioManager.OnCommunicationDeviceChangedListener
+      if (listener != null) {
+        runCatching { audioManager?.removeOnCommunicationDeviceChangedListener(listener) }
+      }
+    }
+    communicationDeviceChangedListener = null
+    bluetoothRoutingReceiver?.let { rx ->
+      runCatching { appContext.unregisterReceiver(rx) }
+    }
+    bluetoothRoutingReceiver = null
+  }
+
+  private fun resetAudioManagerRouting() {
+    runCatching {
+      val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        runCatching { audioManager.clearCommunicationDevice() }
+      }
+      @Suppress("DEPRECATION")
+      runCatching { audioManager.stopBluetoothSco() }
+      @Suppress("DEPRECATION")
+      audioManager.isBluetoothScoOn = false
+      @Suppress("DEPRECATION")
+      audioManager.isSpeakerphoneOn = false
+      audioManager.mode = AudioManager.MODE_NORMAL
     }
   }
 
   private fun applySpeakerOutputAndRouting(engine: RtcEngine? = rtcEngine) {
     val speakerOn = currentSpeakerEnabled
     runCatching {
-      // ALWAYS force audio route to the Main Loudspeaker ("बड़ा वाला स्पीकर"), NEVER fallback to calling earpiece ("छोटा वाला स्पीकर")!
-      engine?.setDefaultAudioRoutetoSpeakerphone(true)
-      engine?.setEnableSpeakerphone(true)
       val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+      val outputDevices = runCatching {
+        audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)?.toList().orEmpty()
+      }.getOrDefault(emptyList())
+      val commDevices = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        runCatching { audioManager?.availableCommunicationDevices.orEmpty() }.getOrDefault(emptyList())
+      } else {
+        emptyList()
+      }
+
+      val preferredRoute = resolvePreferredAudioRoute(
+        outputDeviceTypes = outputDevices.map { it.type },
+        communicationDeviceTypes = commDevices.map { it.type },
+      )
+      _activeAudioRoute.value = preferredRoute
+
+      // Set default fallback to main loudspeaker (never earpiece) when no BT/wired headset is connected.
+      engine?.setDefaultAudioRoutetoSpeakerphone(true)
       audioManager?.mode = AudioManager.MODE_IN_COMMUNICATION
-      @Suppress("DEPRECATION")
-      audioManager?.isSpeakerphoneOn = true
+
+      when (preferredRoute) {
+        AudioOutputRoute.BLUETOOTH -> {
+          engine?.setEnableSpeakerphone(false)
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && audioManager != null) {
+            val targetType = selectPreferredCommunicationDeviceType(commDevices.map { it.type })
+            val btCommDevice = targetType?.let { type ->
+              if (type in BLUETOOTH_COMM_DEVICE_TYPES) commDevices.firstOrNull { it.type == type } else null
+            }
+            if (btCommDevice != null) {
+              if (audioManager.communicationDevice?.id != btCommDevice.id) {
+                audioManager.setCommunicationDevice(btCommDevice)
+              }
+              engine?.setRouteInCommunicationMode(Constants.AUDIO_ROUTE_BLUETOOTH_DEVICE_HFP)
+            } else {
+              // Output-only Bluetooth (e.g., A2DP speaker without HFP mic)
+              runCatching { audioManager.clearCommunicationDevice() }
+              engine?.setRouteInCommunicationMode(Constants.AUDIO_ROUTE_BLUETOOTH_DEVICE_A2DP)
+            }
+          } else {
+            @Suppress("DEPRECATION")
+            audioManager?.isSpeakerphoneOn = false
+            val hasScoDevice = outputDevices.any { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
+            if (hasScoDevice && hasBluetoothAudioPermission(appContext)) {
+              @Suppress("DEPRECATION")
+              audioManager?.isBluetoothScoOn = true
+              @Suppress("DEPRECATION")
+              runCatching { audioManager?.startBluetoothSco() }
+              engine?.setRouteInCommunicationMode(Constants.AUDIO_ROUTE_BLUETOOTH_DEVICE_HFP)
+            } else {
+              engine?.setRouteInCommunicationMode(Constants.AUDIO_ROUTE_BLUETOOTH_DEVICE_A2DP)
+            }
+          }
+        }
+        AudioOutputRoute.WIRED_HEADSET -> {
+          engine?.setEnableSpeakerphone(false)
+          val isUsbHeadset = (commDevices + outputDevices).any { it.type == AudioDeviceInfo.TYPE_USB_HEADSET }
+          engine?.setRouteInCommunicationMode(
+            if (isUsbHeadset) Constants.AUDIO_ROUTE_USB_HEADSET else Constants.AUDIO_ROUTE_HEADSET
+          )
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && audioManager != null) {
+            val wiredCommDevice = commDevices.firstOrNull { it.type in WIRED_HEADSET_DEVICE_TYPES }
+            if (wiredCommDevice != null && audioManager.communicationDevice?.id != wiredCommDevice.id) {
+              audioManager.setCommunicationDevice(wiredCommDevice)
+            }
+          } else {
+            @Suppress("DEPRECATION")
+            runCatching { audioManager?.stopBluetoothSco() }
+            @Suppress("DEPRECATION")
+            audioManager?.isBluetoothScoOn = false
+            @Suppress("DEPRECATION")
+            audioManager?.isSpeakerphoneOn = false
+          }
+        }
+        AudioOutputRoute.SPEAKERPHONE -> {
+          engine?.setEnableSpeakerphone(true)
+          engine?.setRouteInCommunicationMode(Constants.AUDIO_ROUTE_SPEAKERPHONE)
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && audioManager != null) {
+            val speakerCommDevice = commDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+            if (speakerCommDevice != null) {
+              if (audioManager.communicationDevice?.id != speakerCommDevice.id) {
+                audioManager.setCommunicationDevice(speakerCommDevice)
+              }
+            } else {
+              runCatching { audioManager.clearCommunicationDevice() }
+              @Suppress("DEPRECATION")
+              audioManager.isSpeakerphoneOn = true
+            }
+          } else {
+            @Suppress("DEPRECATION")
+            runCatching { audioManager?.stopBluetoothSco() }
+            @Suppress("DEPRECATION")
+            audioManager?.isBluetoothScoOn = false
+            @Suppress("DEPRECATION")
+            audioManager?.isSpeakerphoneOn = true
+          }
+        }
+      }
 
       // When muted (speakerOn=false), silence ALL incoming remote streams + local music playout completely!
       engine?.muteAllRemoteAudioStreams(!speakerOn)
@@ -696,7 +971,7 @@ class VoiceAudioEngine(private val appContext: Context) {
         engine?.adjustAudioMixingPlayoutVolume(if (speakerOn) currentMusicVolumePercent else 0)
       }
       engine?.enableInEarMonitoring(speakerOn && monitorLoopbackEnabled)
-    }.onFailure { Log.w(TAG, "Speaker toggle warning: ${it.message}") }
+    }.onFailure { Log.w(TAG, "Speaker/Bluetooth routing warning: ${it.message}") }
   }
 
   @SuppressLint("MissingPermission")
@@ -706,6 +981,8 @@ class VoiceAudioEngine(private val appContext: Context) {
       return
     }
     if (captureJob?.isActive == true) return
+    registerAudioRoutingListeners()
+    applySpeakerOutputAndRouting(null)
     captureJob = scope.launch {
       val sampleRate = 16000
       val channelIn = AudioFormat.CHANNEL_IN_MONO
@@ -830,11 +1107,15 @@ class VoiceAudioEngine(private val appContext: Context) {
     isReleased = true
     tokenFetchJob?.cancel()
     tokenFetchJob = null
+    routeVerifyJob?.cancel()
+    routeVerifyJob = null
     desiredChannelName = null
     currentIsBroadcaster = false
     currentBroadcasterMuted = true
     isMusicMixingActive = false
     _isAgoraConnected.value = false
+    unregisterAudioRoutingListeners()
+    resetAudioManagerRouting()
     stopCapture()
     scope.cancel()
     agoraScope.cancel()
@@ -854,6 +1135,12 @@ class VoiceAudioEngine(private val appContext: Context) {
         runCatching { agoraExecutor.shutdown() }
       }
     }
+  }
+
+  internal enum class AudioOutputRoute {
+    BLUETOOTH,
+    WIRED_HEADSET,
+    SPEAKERPHONE,
   }
 
   internal data class AudioPublishPolicy(
@@ -880,6 +1167,78 @@ class VoiceAudioEngine(private val appContext: Context) {
     const val VOICE_CHAT_TARGET_BITRATE_BPS = 20_000
     const val MUSIC_MIX_TARGET_BITRATE_BPS = 24_000
     const val USES_AI_VOICE_AGENT = false
+
+    private const val TYPE_BLE_HEADSET_COMPAT = 26
+    private const val TYPE_BLE_SPEAKER_COMPAT = 27
+    private const val TYPE_HEARING_AID_COMPAT = 23
+    private const val TYPE_USB_HEADSET_COMPAT = 22
+
+    private val BLUETOOTH_COMM_DEVICE_TYPES = setOf(
+      TYPE_BLE_HEADSET_COMPAT,
+      AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+      TYPE_HEARING_AID_COMPAT,
+      TYPE_BLE_SPEAKER_COMPAT,
+    )
+
+    private val BLUETOOTH_OUTPUT_DEVICE_TYPES = BLUETOOTH_COMM_DEVICE_TYPES + setOf(
+      AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+    )
+
+    private val WIRED_HEADSET_DEVICE_TYPES = setOf(
+      TYPE_USB_HEADSET_COMPAT,
+      AudioDeviceInfo.TYPE_WIRED_HEADSET,
+      AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+    )
+
+    private val COMMUNICATION_PRIORITY_ORDER = listOf(
+      TYPE_BLE_HEADSET_COMPAT,
+      AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+      TYPE_HEARING_AID_COMPAT,
+      TYPE_BLE_SPEAKER_COMPAT,
+      TYPE_USB_HEADSET_COMPAT,
+      AudioDeviceInfo.TYPE_WIRED_HEADSET,
+      AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+      AudioDeviceInfo.TYPE_BUILTIN_SPEAKER,
+    )
+
+    fun resolvePreferredAudioRoute(
+      outputDeviceTypes: Collection<Int>,
+      communicationDeviceTypes: Collection<Int> = emptyList(),
+    ): AudioOutputRoute {
+      val hasBluetooth = communicationDeviceTypes.any { it in BLUETOOTH_COMM_DEVICE_TYPES } ||
+        outputDeviceTypes.any { it in BLUETOOTH_OUTPUT_DEVICE_TYPES }
+      if (hasBluetooth) return AudioOutputRoute.BLUETOOTH
+
+      val hasWired = communicationDeviceTypes.any { it in WIRED_HEADSET_DEVICE_TYPES } ||
+        outputDeviceTypes.any { it in WIRED_HEADSET_DEVICE_TYPES }
+      if (hasWired) return AudioOutputRoute.WIRED_HEADSET
+
+      return AudioOutputRoute.SPEAKERPHONE
+    }
+
+    fun selectPreferredCommunicationDeviceType(availableDeviceTypes: Collection<Int>): Int? {
+      return COMMUNICATION_PRIORITY_ORDER.firstOrNull { it in availableDeviceTypes }
+    }
+
+    fun hasBluetoothAudioPermission(context: Context): Boolean {
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+      return ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.BLUETOOTH_CONNECT,
+      ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun isBluetoothAudioDeviceConnected(context: Context): Boolean {
+      val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+      val outputs = runCatching { audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { it.type } }
+        .getOrDefault(emptyList())
+      val comm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        runCatching { audioManager.availableCommunicationDevices.map { it.type } }.getOrDefault(emptyList())
+      } else {
+        emptyList()
+      }
+      return resolvePreferredAudioRoute(outputs, comm) == AudioOutputRoute.BLUETOOTH
+    }
 
     /**
      * Standard RTC Audio only (no AI Voice Agent), optimized for lightweight 16-24 kbps voice chat

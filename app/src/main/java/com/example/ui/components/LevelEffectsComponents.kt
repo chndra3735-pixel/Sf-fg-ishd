@@ -87,6 +87,7 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import kotlin.math.PI
 import kotlin.math.cos
@@ -110,6 +111,7 @@ import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.data.model.LevelTierConfig
 import com.example.data.model.LevelTierSpec
+import com.example.data.model.SvipSystem
 import com.example.data.model.SwarUserIdentity
 import com.example.data.repository.SupabaseNetworkClient
 import com.example.data.repository.VideoLinkResolution
@@ -486,17 +488,27 @@ fun TypingBannerChatBubble(
   messageType: String = "text",
   emojiImageUrl: String = "",
   modifier: Modifier = Modifier,
+  senderLevel: Int = 0,
+  svipLevel: Int = 0,
+  cpLevel: Int = 0,
+  mediaUrl: String = "",
+  isOutgoing: Boolean = false,
+  showSenderPrefix: Boolean = true,
   onClick: (() -> Unit)? = null,
 ) {
   val trimmedBanner = bannerUrl.trim()
-  val hasBanner = trimmedBanner.isNotBlank()
-  val builtinTier = remember(trimmedBanner) { SwarUserIdentity.builtinTypingTierFromUrl(trimmedBanner) }
-  val shape = RoundedCornerShape(if (hasBanner) 16.dp else 14.dp)
+  val hasBanner = trimmedBanner.isNotBlank() || svipLevel > 0 || cpLevel > 0 || senderLevel > 0
+  val effectiveShape = RoundedCornerShape(
+    topStart = 18.dp,
+    topEnd = 18.dp,
+    bottomStart = if (!showSenderPrefix && !isOutgoing) 6.dp else 18.dp,
+    bottomEnd = if (!showSenderPrefix && isOutgoing) 6.dp else 18.dp,
+  )
 
   if (!hasBanner) {
     Box(
       modifier = modifier
-        .clip(shape)
+        .clip(RoundedCornerShape(14.dp))
         .background(Color(0x66000000))
         .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
     ) {
@@ -506,6 +518,8 @@ fun TypingBannerChatBubble(
         badgeTag = badgeTag,
         messageType = messageType,
         emojiImageUrl = emojiImageUrl,
+        mediaUrl = mediaUrl,
+        showSenderPrefix = showSenderPrefix,
         hasBanner = false,
         titleColor = SwarCyan,
         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -514,15 +528,27 @@ fun TypingBannerChatBubble(
     return
   }
 
+  val palette = remember(trimmedBanner, senderLevel, svipLevel, cpLevel) {
+    resolveGoldenTypingPalette(
+      bannerUrl = trimmedBanner,
+      senderLevel = senderLevel,
+      svipLevel = svipLevel,
+      cpLevel = cpLevel,
+    )
+  }
+
   val infiniteTransition = rememberInfiniteTransition(label = "goldenTypingAnim")
   val sheenX by infiniteTransition.animateFloat(
-    initialValue = -0.35f,
-    targetValue = 1.35f,
-    animationSpec = infiniteRepeatable(tween(2200, easing = LinearEasing), RepeatMode.Restart),
+    initialValue = -0.4f,
+    targetValue = 1.4f,
+    animationSpec = infiniteRepeatable(
+      tween(durationMillis = (2500 - palette.rankGrade * 220).coerceIn(1350, 2500), easing = LinearEasing),
+      RepeatMode.Restart,
+    ),
     label = "sheen",
   )
   val glowPulse by infiniteTransition.animateFloat(
-    initialValue = 0.55f,
+    initialValue = 0.58f,
     targetValue = 1f,
     animationSpec = infiniteRepeatable(tween(1150, easing = LinearEasing), RepeatMode.Reverse),
     label = "glow",
@@ -530,60 +556,19 @@ fun TypingBannerChatBubble(
   val sparklePhase by infiniteTransition.animateFloat(
     initialValue = 0f,
     targetValue = 1f,
-    animationSpec = infiniteRepeatable(tween(2800, easing = LinearEasing), RepeatMode.Restart),
+    animationSpec = infiniteRepeatable(
+      tween(durationMillis = (3000 - palette.rankGrade * 250).coerceIn(1600, 3000), easing = LinearEasing),
+      RepeatMode.Restart,
+    ),
     label = "sparkle",
   )
 
-  val palette = remember(builtinTier) {
-    when (builtinTier) {
-      30 -> GoldenTypingPalette(
-        topBg = Color(0xFF211428),
-        bottomBg = Color(0xFF33200B),
-        rimPrimary = Color(0xFFFFD875),
-        rimSecondary = Color(0xFFFFA96B),
-        underGlowCore = Color(0xFFFFE588),
-        underGlowEdge = Color(0xFFFF9A3C),
-        badgeBg = Color(0xDD2C1930),
-        titleColor = Color(0xFFFFDF7C),
-      )
-      60 -> GoldenTypingPalette(
-        topBg = Color(0xFF0E1A3B),
-        bottomBg = Color(0xFF2C2109),
-        rimPrimary = Color(0xFFFFD54F),
-        rimSecondary = Color(0xFF56E4FF),
-        underGlowCore = Color(0xFFFFEA8A),
-        underGlowEdge = Color(0xFF38D4FF),
-        badgeBg = Color(0xDD132248),
-        titleColor = Color(0xFFFFE066),
-      )
-      90 -> GoldenTypingPalette(
-        topBg = Color(0xFF2E0B1A),
-        bottomBg = Color(0xFF3B2106),
-        rimPrimary = Color(0xFFFFD740),
-        rimSecondary = Color(0xFFFF5277),
-        underGlowCore = Color(0xFFFFEE99),
-        underGlowEdge = Color(0xFFFF4D6D),
-        badgeBg = Color(0xDD380F21),
-        titleColor = Color(0xFFFFE47A),
-      )
-      else -> GoldenTypingPalette(
-        topBg = Color(0xFF140F07),
-        bottomBg = Color(0xFF3F2B04),
-        rimPrimary = Color(0xFFFFF3B0),
-        rimSecondary = Color(0xFFFFAE00),
-        underGlowCore = Color(0xFFFFF8D6),
-        underGlowEdge = Color(0xFFFFB703),
-        badgeBg = Color(0xDD261904),
-        titleColor = Color(0xFFFFE885),
-      )
-    }
-  }
-
+  val rimWidth = (1.25f + palette.rankGrade * 0.22f).dp
   val animatedRimBrush = Brush.horizontalGradient(
     colors = listOf(
       palette.rimSecondary,
       palette.rimPrimary,
-      Color.White.copy(alpha = 0.85f * glowPulse),
+      Color(0xFFFFFDF0).copy(alpha = (0.75f + 0.25f * palette.prestige) * glowPulse),
       palette.rimPrimary,
       palette.rimSecondary,
     )
@@ -591,12 +576,12 @@ fun TypingBannerChatBubble(
 
   Box(
     modifier = modifier
-      .widthIn(min = 188.dp)
-      .clip(shape)
-      .border(width = 1.5.dp, brush = animatedRimBrush, shape = shape)
+      .widthIn(min = if (showSenderPrefix) 196.dp else 136.dp)
+      .clip(effectiveShape)
+      .border(width = rimWidth, brush = animatedRimBrush, shape = effectiveShape)
       .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
   ) {
-    if (builtinTier == null) {
+    if (palette.isCustomExternal && trimmedBanner.isNotBlank()) {
       AsyncImage(
         model = trimmedBanner,
         contentDescription = "गोल्डन टाइपिंग पट्टी बैकग्राउंड",
@@ -609,9 +594,9 @@ fun TypingBannerChatBubble(
           .background(
             Brush.verticalGradient(
               colors = listOf(
-                Color(0xA610091F),
-                Color(0x7A140D22),
-                Color(0xBF281B05),
+                Color(0xA8110A22),
+                Color(0x82160F24),
+                Color(0xC92D1E06),
               )
             )
           ),
@@ -621,23 +606,29 @@ fun TypingBannerChatBubble(
         modifier = Modifier
           .matchParentSize()
           .background(
-            Brush.verticalGradient(
-              colors = listOf(palette.topBg, palette.topBg.copy(alpha = 0.94f), palette.bottomBg)
+            Brush.linearGradient(
+              colors = listOf(
+                palette.topBg,
+                palette.midBg,
+                palette.bottomBg,
+              ),
+              start = Offset(0f, 0f),
+              end = Offset(900f, 450f),
             )
           ),
       )
     }
 
-    // Specular golden light sweep + sparkling luxury diamond glints across background
+    // 3D Royal Gold Ornamental Plaque Canvas: metallic sheen, inner bevel, crown/wing filigree, gems & diamond stardust
     Canvas(modifier = Modifier.matchParentSize()) {
-      val bandW = size.width * 0.34f
+      val bandW = size.width * (0.28f + palette.prestige * 0.14f)
       val startX = (size.width + bandW) * sheenX - bandW
       drawRect(
         brush = Brush.linearGradient(
           colors = listOf(
             Color.Transparent,
-            palette.rimPrimary.copy(alpha = 0.16f * glowPulse),
-            Color.White.copy(alpha = 0.12f),
+            palette.rimPrimary.copy(alpha = (0.12f + 0.14f * palette.prestige) * glowPulse),
+            Color(0xFFFFFBE6).copy(alpha = 0.09f + 0.10f * palette.prestige),
             Color.Transparent,
           ),
           start = Offset(startX, 0f),
@@ -645,40 +636,146 @@ fun TypingBannerChatBubble(
         )
       )
 
-      // Delicate inner corner golden filigree brackets
-      val bracket = 9.dp.toPx()
-      val inset = 4.dp.toPx()
-      val accentStroke = 1.4.dp.toPx()
-      val cornerColor = palette.rimPrimary.copy(alpha = 0.72f * glowPulse)
-      drawLine(cornerColor, Offset(inset, inset + bracket), Offset(inset, inset), strokeWidth = accentStroke, cap = StrokeCap.Round)
-      drawLine(cornerColor, Offset(inset, inset), Offset(inset + bracket, inset), strokeWidth = accentStroke, cap = StrokeCap.Round)
-      drawLine(cornerColor, Offset(size.width - inset - bracket, inset), Offset(size.width - inset, inset), strokeWidth = accentStroke, cap = StrokeCap.Round)
-      drawLine(cornerColor, Offset(size.width - inset, inset), Offset(size.width - inset, inset + bracket), strokeWidth = accentStroke, cap = StrokeCap.Round)
+      // Subtle inner engraved champagne-gold bevel frame
+      val inset = 3.5.dp.toPx()
+      val innerRadius = 14.dp.toPx()
+      drawRoundRect(
+        brush = Brush.horizontalGradient(
+          listOf(
+            palette.rimPrimary.copy(alpha = 0.25f + 0.15f * palette.prestige),
+            Color(0xFFFFF8D6).copy(alpha = 0.35f * glowPulse),
+            palette.rimSecondary.copy(alpha = 0.28f),
+          )
+        ),
+        topLeft = Offset(inset, inset),
+        size = Size((size.width - inset * 2f).coerceAtLeast(1f), (size.height - inset * 2f).coerceAtLeast(1f)),
+        cornerRadius = CornerRadius(innerRadius, innerRadius),
+        style = Stroke(width = (0.7f + palette.rankGrade * 0.12f).dp.toPx()),
+      )
 
-      // Twinkling golden stardust above & along the glowing floor
-      val starPositions = listOf(0.14f, 0.36f, 0.58f, 0.79f, 0.91f)
-      starPositions.forEachIndexed { idx, xFrac ->
-        val angle = (sparklePhase * 2f * PI + idx * 1.3).toFloat()
-        val alpha = ((sin(angle) * 0.5f) + 0.5f).coerceIn(0.15f, 0.95f)
-        val sx = size.width * xFrac
-        val sy = size.height * (if (idx % 2 == 0) 0.24f else 0.72f)
-        val r = (2.2f + (idx % 3) * 1.1f).dp.toPx()
-        val starPath = Path().apply {
-          moveTo(sx, sy - r)
-          lineTo(sx + r * 0.32f, sy - r * 0.32f)
-          lineTo(sx + r, sy)
-          lineTo(sx + r * 0.32f, sy + r * 0.32f)
-          lineTo(sx, sy + r)
-          lineTo(sx - r * 0.32f, sy + r * 0.32f)
-          lineTo(sx - r, sy)
-          lineTo(sx - r * 0.32f, sy - r * 0.32f)
+      // Soft ambient golden halo behind top-right crest
+      drawCircle(
+        brush = Brush.radialGradient(
+          colors = listOf(
+            palette.underGlowCore.copy(alpha = (0.14f + 0.12f * palette.prestige) * glowPulse),
+            Color.Transparent,
+          ),
+          center = Offset(size.width * 0.88f, size.height * 0.28f),
+          radius = size.minDimension * 0.72f,
+        ),
+        radius = size.minDimension * 0.72f,
+        center = Offset(size.width * 0.88f, size.height * 0.28f),
+      )
+
+      // Corner metallic L-filigree brackets & diamond corner rivets (All Tiers, stronger at higher rank)
+      val bracket = (8.dp + palette.rankGrade.dp).toPx()
+      val cInset = 5.dp.toPx()
+      val cornerStroke = (1.2f + palette.rankGrade * 0.18f).dp.toPx()
+      val cornerColor = palette.rimPrimary.copy(alpha = (0.65f + 0.3f * palette.prestige) * glowPulse)
+      drawLine(cornerColor, Offset(cInset, cInset + bracket), Offset(cInset, cInset), strokeWidth = cornerStroke, cap = StrokeCap.Round)
+      drawLine(cornerColor, Offset(cInset, cInset), Offset(cInset + bracket, cInset), strokeWidth = cornerStroke, cap = StrokeCap.Round)
+      drawLine(cornerColor, Offset(size.width - cInset - bracket, cInset), Offset(size.width - cInset, cInset), strokeWidth = cornerStroke, cap = StrokeCap.Round)
+      drawLine(cornerColor, Offset(size.width - cInset, cInset), Offset(size.width - cInset, cInset + bracket), strokeWidth = cornerStroke, cap = StrokeCap.Round)
+
+      // Progressive Wing Plumes & Royal Arch Filigree (Grades 2..5)
+      if (palette.rankGrade >= 2) {
+        val wingColor = palette.rimPrimary.copy(alpha = 0.28f + 0.12f * glowPulse)
+        val featherCount = if (palette.rankGrade >= 4) 3 else 2
+        for (i in 0 until featherCount) {
+          val yOff = (9f + i * 6.5f).dp.toPx()
+          val wLen = (15f - i * 3.5f + palette.rankGrade * 2f).dp.toPx()
+          if (yOff < size.height * 0.78f) {
+            // Left golden wing flourish
+            val lw = Path().apply {
+              moveTo(cInset + 2f, yOff)
+              quadraticTo(cInset + wLen * 0.6f, yOff - 3.dp.toPx(), cInset + wLen, yOff + 2.dp.toPx())
+            }
+            drawPath(lw, color = wingColor, style = Stroke(width = 1.3.dp.toPx(), cap = StrokeCap.Round))
+            // Right golden wing flourish
+            val rw = Path().apply {
+              moveTo(size.width - cInset - 2f, yOff)
+              quadraticTo(size.width - cInset - wLen * 0.6f, yOff - 3.dp.toPx(), size.width - cInset - wLen, yOff + 2.dp.toPx())
+            }
+            drawPath(rw, color = wingColor, style = Stroke(width = 1.3.dp.toPx(), cap = StrokeCap.Round))
+          }
+        }
+      }
+
+      // Faceted Gem Cabochons on Corners (Grades 3..5)
+      if (palette.rankGrade >= 3) {
+        val gemRadius = (2.6f + palette.rankGrade * 0.35f).dp.toPx()
+        val leftGem = Offset(cInset + 2.dp.toPx(), cInset + 2.dp.toPx())
+        val rightGem = Offset(size.width - cInset - 2.dp.toPx(), cInset + 2.dp.toPx())
+        listOf(leftGem, rightGem).forEach { center ->
+          val diamond = Path().apply {
+            moveTo(center.x, center.y - gemRadius)
+            lineTo(center.x + gemRadius, center.y)
+            lineTo(center.x, center.y + gemRadius)
+            lineTo(center.x - gemRadius, center.y)
+            close()
+          }
+          drawPath(diamond, color = palette.gemColor.copy(alpha = 0.92f))
+          drawPath(diamond, color = Color(0xFFFFF8D6), style = Stroke(width = 0.9.dp.toPx()))
+        }
+      }
+
+      // Top-Right Imperial Crown Silhouette Filigree (Grades 4..5)
+      if (palette.rankGrade >= 4) {
+        val crownW = (18.dp + (palette.rankGrade - 3).dp * 4f).toPx()
+        val crownH = 9.dp.toPx()
+        val cx = size.width - 20.dp.toPx()
+        val cy = 12.dp.toPx()
+        val crownPath = Path().apply {
+          moveTo(cx - crownW * 0.5f, cy + crownH * 0.4f)
+          lineTo(cx - crownW * 0.45f, cy - crownH * 0.45f)
+          lineTo(cx - crownW * 0.18f, cy + crownH * 0.05f)
+          lineTo(cx, cy - crownH * 0.6f)
+          lineTo(cx + crownW * 0.18f, cy + crownH * 0.05f)
+          lineTo(cx + crownW * 0.45f, cy - crownH * 0.45f)
+          lineTo(cx + crownW * 0.5f, cy + crownH * 0.4f)
           close()
         }
-        drawPath(starPath, color = Color(0xFFFFF4C2).copy(alpha = alpha))
+        drawPath(
+          path = crownPath,
+          brush = Brush.verticalGradient(
+            listOf(
+              Color(0xFFFFF8D6).copy(alpha = 0.28f * glowPulse),
+              palette.rimPrimary.copy(alpha = 0.14f),
+            )
+          ),
+        )
+      }
+
+      // Twinkling Golden Stardust Field (density scales with rankGrade 1..5)
+      val starCoords = when (palette.rankGrade) {
+        5 -> listOf(0.10f, 0.24f, 0.39f, 0.54f, 0.69f, 0.83f, 0.93f)
+        4 -> listOf(0.12f, 0.31f, 0.50f, 0.68f, 0.84f, 0.92f)
+        3 -> listOf(0.14f, 0.36f, 0.58f, 0.79f, 0.91f)
+        2 -> listOf(0.16f, 0.46f, 0.74f, 0.90f)
+        else -> listOf(0.20f, 0.58f, 0.86f)
+      }
+      starCoords.forEachIndexed { idx, xFrac ->
+        val angle = (sparklePhase * 2f * PI + idx * 1.25).toFloat()
+        val alpha = (((sin(angle) * 0.5f) + 0.5f) * (0.65f + 0.35f * palette.prestige)).coerceIn(0.16f, 0.98f)
+        val sx = size.width * xFrac
+        val sy = size.height * (if (idx % 2 == 0) 0.22f else 0.70f)
+        val r = (1.9f + (idx % 3) * 0.85f + palette.rankGrade * 0.22f).dp.toPx()
+        val starPath = Path().apply {
+          moveTo(sx, sy - r)
+          lineTo(sx + r * 0.30f, sy - r * 0.30f)
+          lineTo(sx + r, sy)
+          lineTo(sx + r * 0.30f, sy + r * 0.30f)
+          lineTo(sx, sy + r)
+          lineTo(sx - r * 0.30f, sy + r * 0.30f)
+          lineTo(sx - r, sy)
+          lineTo(sx - r * 0.30f, sy - r * 0.30f)
+          close()
+        }
+        drawPath(starPath, color = Color(0xFFFFF6C9).copy(alpha = alpha))
       }
     }
 
-    // Typed text sits cleanly on TOP; radiant golden animated floor shines UNDERNEATH
+    // Foreground Content: Text + Optional Inbox Photo + Rank Badges on Top; Golden Comet Floor Below
     Column(modifier = Modifier.fillMaxWidth()) {
       TypingBannerMessageRow(
         senderName = senderName,
@@ -686,35 +783,41 @@ fun TypingBannerChatBubble(
         badgeTag = badgeTag,
         messageType = messageType,
         emojiImageUrl = emojiImageUrl,
+        mediaUrl = mediaUrl,
+        showSenderPrefix = showSenderPrefix,
         hasBanner = true,
         titleColor = palette.titleColor,
         badgeBgColor = palette.badgeBg,
-        modifier = Modifier.padding(start = 13.dp, end = 13.dp, top = 8.dp, bottom = 5.dp),
+        modifier = Modifier.padding(
+          start = 13.dp,
+          end = 13.dp,
+          top = if (palette.rankGrade >= 4) 9.dp else 8.dp,
+          bottom = 5.dp,
+        ),
       )
 
-      // Luminous shimmering golden under-glow beam & rising light wave underneath the text
+      // Shimmering Golden Under-Glow Wave Floor & Gliding Energy Comet
       Canvas(
         modifier = Modifier
           .fillMaxWidth()
-          .height(10.dp),
+          .height((8 + palette.rankGrade).coerceIn(9, 13).dp),
       ) {
-        // Soft golden upward aura bloom underneath the text line
         drawRect(
           brush = Brush.verticalGradient(
             colors = listOf(
               Color.Transparent,
-              palette.underGlowEdge.copy(alpha = 0.28f * glowPulse),
-              palette.rimPrimary.copy(alpha = 0.55f * glowPulse),
+              palette.underGlowEdge.copy(alpha = (0.24f + 0.12f * palette.prestige) * glowPulse),
+              palette.rimPrimary.copy(alpha = (0.48f + 0.20f * palette.prestige) * glowPulse),
             )
           )
         )
 
-        // Flowing dual golden wave ribbons
+        // Primary flowing golden energy wave ribbon
         val wavePath = Path()
-        val baseY = size.height * 0.62f
+        val baseY = size.height * 0.58f
         val amp = size.height * 0.24f
         wavePath.moveTo(0f, baseY)
-        val steps = 24
+        val steps = 26
         for (i in 0..steps) {
           val t = i.toFloat() / steps
           val x = size.width * t
@@ -725,47 +828,64 @@ fun TypingBannerChatBubble(
           path = wavePath,
           brush = Brush.horizontalGradient(
             colors = listOf(
-              palette.underGlowEdge.copy(alpha = 0.4f),
-              palette.underGlowCore.copy(alpha = 0.95f * glowPulse),
-              Color.White.copy(alpha = 0.9f),
-              palette.underGlowCore.copy(alpha = 0.95f * glowPulse),
-              palette.underGlowEdge.copy(alpha = 0.4f),
+              palette.underGlowEdge.copy(alpha = 0.38f),
+              palette.underGlowCore.copy(alpha = 0.96f * glowPulse),
+              Color.White.copy(alpha = 0.92f),
+              palette.underGlowCore.copy(alpha = 0.96f * glowPulse),
+              palette.underGlowEdge.copy(alpha = 0.38f),
             )
           ),
-          style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round),
+          style = Stroke(width = (1.6f + palette.rankGrade * 0.16f).dp.toPx(), cap = StrokeCap.Round),
         )
 
-        // Bright gliding golden energy comet along the bottom shimmer bar
+        // Secondary counter-phase golden harmonic filament for high tiers (Grades 3..5)
+        if (palette.rankGrade >= 3) {
+          val wave2 = Path()
+          wave2.moveTo(0f, baseY)
+          for (i in 0..steps) {
+            val t = i.toFloat() / steps
+            val x = size.width * t
+            val y = baseY + cos((t * 3.5f - sparklePhase * 2f) * PI).toFloat() * (amp * 0.72f)
+            wave2.lineTo(x, y)
+          }
+          drawPath(
+            path = wave2,
+            color = palette.rimSecondary.copy(alpha = 0.55f * glowPulse),
+            style = Stroke(width = 1.2.dp.toPx(), cap = StrokeCap.Round),
+          )
+        }
+
+        // Gliding luminous golden comet spark
         val cometCenter = (size.width * sparklePhase).coerceIn(0f, size.width)
-        val cometRadius = size.width * 0.22f
+        val cometRadius = (size.width * 0.24f).coerceAtLeast(20f)
         drawCircle(
           brush = Brush.radialGradient(
             colors = listOf(
-              Color.White.copy(alpha = 0.95f),
-              palette.underGlowCore.copy(alpha = 0.72f),
+              Color.White.copy(alpha = 0.96f),
+              palette.underGlowCore.copy(alpha = 0.78f),
               Color.Transparent,
             ),
-            center = Offset(cometCenter, size.height * 0.75f),
-            radius = cometRadius.coerceAtLeast(18f),
+            center = Offset(cometCenter, size.height * 0.72f),
+            radius = cometRadius,
           ),
-          center = Offset(cometCenter, size.height * 0.75f),
-          radius = cometRadius.coerceAtLeast(18f),
+          center = Offset(cometCenter, size.height * 0.72f),
+          radius = cometRadius,
         )
 
-        // Bottom specular golden floor strip
+        // Bottom 24K golden specular floor strip
         drawLine(
           brush = Brush.horizontalGradient(
             colors = listOf(
               Color.Transparent,
               palette.rimPrimary,
-              Color.White,
+              Color(0xFFFFFBE6),
               palette.rimPrimary,
               Color.Transparent,
             )
           ),
           start = Offset(0f, size.height - 1.dp.toPx()),
           end = Offset(size.width, size.height - 1.dp.toPx()),
-          strokeWidth = 2.dp.toPx(),
+          strokeWidth = (1.6f + palette.rankGrade * 0.15f).dp.toPx(),
         )
       }
     }
@@ -774,14 +894,150 @@ fun TypingBannerChatBubble(
 
 private data class GoldenTypingPalette(
   val topBg: Color,
+  val midBg: Color,
   val bottomBg: Color,
   val rimPrimary: Color,
   val rimSecondary: Color,
+  val gemColor: Color,
   val underGlowCore: Color,
   val underGlowEdge: Color,
   val badgeBg: Color,
   val titleColor: Color,
+  val rankGrade: Int,
+  val prestige: Float,
+  val isCustomExternal: Boolean = false,
 )
+
+private fun resolveGoldenTypingPalette(
+  bannerUrl: String,
+  senderLevel: Int,
+  svipLevel: Int,
+  cpLevel: Int,
+): GoldenTypingPalette {
+  val url = bannerUrl.trim()
+  val svipFromUrl = SwarUserIdentity.builtinSvipTypingLevelFromUrl(url)
+  val cpFromUrl = SwarUserIdentity.builtinCpTypingLevelFromUrl(url)
+  val levelFromUrl = SwarUserIdentity.builtinLevelTypingFromUrl(url)
+    ?: SwarUserIdentity.builtinTypingTierFromUrl(url)
+
+  val effectiveSvip = svipFromUrl ?: svipLevel.coerceIn(0, SvipSystem.MAX_SVIP_LEVEL)
+  val effectiveCp = cpFromUrl ?: cpLevel.coerceIn(0, SwarUserIdentity.MAX_CP_LEVEL)
+  val effectiveLvl = (levelFromUrl ?: senderLevel).coerceIn(1, 120)
+
+  val isBuiltin = url.isBlank() ||
+    svipFromUrl != null ||
+    cpFromUrl != null ||
+    levelFromUrl != null
+
+  if (!isBuiltin) {
+    val grade = when {
+      effectiveSvip >= 5 || effectiveLvl >= 100 || effectiveCp >= 17 -> 5
+      effectiveSvip >= 4 || effectiveLvl >= 80 || effectiveCp >= 13 -> 4
+      effectiveSvip >= 2 || effectiveLvl >= 50 || effectiveCp >= 9 -> 3
+      else -> 2
+    }
+    return GoldenTypingPalette(
+      topBg = Color(0xFF1A1026),
+      midBg = Color(0xFF211622),
+      bottomBg = Color(0xFF3A2706),
+      rimPrimary = Color(0xFFFFE078),
+      rimSecondary = Color(0xFFFFB300),
+      gemColor = Color(0xFFFFD54F),
+      underGlowCore = Color(0xFFFFF4C2),
+      underGlowEdge = Color(0xFFFFAE00),
+      badgeBg = Color(0xDD261830),
+      titleColor = Color(0xFFFFE588),
+      rankGrade = grade,
+      prestige = (grade / 5f),
+      isCustomExternal = true,
+    )
+  }
+
+  // Priority 1: SVIP 1..5 built-in luxury crests (boosted if user also has sovereign level)
+  if (svipFromUrl != null || (cpFromUrl == null && levelFromUrl == null && effectiveSvip > 0)) {
+    val tier = SvipSystem.tierForLevel(effectiveSvip.coerceIn(1, SvipSystem.MAX_SVIP_LEVEL))
+    val grade = tier.level.coerceIn(1, 5)
+    val prestige = (0.28f + (grade - 1) * 0.18f).coerceIn(0.28f, 1f)
+    val jewelDark = lerp(Color(0xFF0A1022), tier.shieldSecondary, 0.42f)
+    val goldFloor = lerp(Color(0xFF281B05), Color(0xFF473004), prestige)
+    val rimGold = lerp(Color(0xFFFFD873), Color(0xFFFFF3B8), prestige)
+    val accentRim = lerp(tier.shieldPrimary, Color(0xFFFFB300), 0.35f + 0.45f * prestige)
+    return GoldenTypingPalette(
+      topBg = jewelDark,
+      midBg = lerp(jewelDark, goldFloor, 0.45f),
+      bottomBg = goldFloor,
+      rimPrimary = rimGold,
+      rimSecondary = accentRim,
+      gemColor = tier.shieldPrimary,
+      underGlowCore = lerp(Color(0xFFFFEB99), Color(0xFFFFFAE0), prestige),
+      underGlowEdge = accentRim,
+      badgeBg = lerp(Color(0xDD14182E), tier.shieldSecondary, 0.35f),
+      titleColor = lerp(Color(0xFFFFDF78), Color(0xFFFFF0A6), prestige),
+      rankGrade = grade,
+      prestige = prestige,
+      isCustomExternal = false,
+    )
+  }
+
+  // Priority 2: CP ("क") Lv.1..20 built-in royal bond plaques
+  if (cpFromUrl != null || (levelFromUrl == null && effectiveCp > 0)) {
+    val cpLvl = effectiveCp.coerceIn(1, SwarUserIdentity.MAX_CP_LEVEL)
+    val cpSpec = SwarUserIdentity.cpTierForLevel(cpLvl)
+    val prestige = ((cpLvl - 1) / 19f).coerceIn(0.15f, 1f)
+    val grade = when {
+      cpLvl >= 17 -> 5
+      cpLvl >= 13 -> 4
+      cpLvl >= 9 -> 3
+      cpLvl >= 5 -> 2
+      else -> 1
+    }
+    val topDark = lerp(Color(0xFF1F0C1E), cpSpec.secondaryColor, 0.34f)
+    val goldFloor = lerp(Color(0xFF2B1C06), Color(0xFF493103), prestige)
+    return GoldenTypingPalette(
+      topBg = topDark,
+      midBg = lerp(topDark, goldFloor, 0.46f),
+      bottomBg = goldFloor,
+      rimPrimary = lerp(Color(0xFFFFD97D), Color(0xFFFFF3B5), prestige),
+      rimSecondary = lerp(cpSpec.primaryColor, Color(0xFFFFAE00), 0.38f),
+      gemColor = cpSpec.primaryColor,
+      underGlowCore = Color(0xFFFFEE9C),
+      underGlowEdge = cpSpec.glowColor,
+      badgeBg = lerp(Color(0xDD271026), cpSpec.secondaryColor, 0.3f),
+      titleColor = lerp(Color(0xFFFFDF88), Color(0xFFFFF1A8), prestige),
+      rankGrade = grade,
+      prestige = prestige,
+      isCustomExternal = false,
+    )
+  }
+
+  // Priority 3: User Level 1..120 across all 13 tiers (LV.1..LV.120)
+  val tier = SwarUserIdentity.tierForLevel(effectiveLvl)
+  val prestige = ((effectiveLvl - 1) / 119f).coerceIn(0.08f, 1f)
+  val grade = when {
+    effectiveLvl >= 100 -> 5
+    effectiveLvl >= 80 -> 4
+    effectiveLvl >= 50 -> 3
+    effectiveLvl >= 20 -> 2
+    else -> 1
+  }
+  val topDark = lerp(Color(0xFF121022), tier.capsuleBottomColor, 0.42f)
+  val bottomGold = lerp(Color(0xFF241A07), Color(0xFF4B3203), prestige)
+  return GoldenTypingPalette(
+    topBg = topDark,
+    midBg = lerp(topDark, bottomGold, 0.44f),
+    bottomBg = bottomGold,
+    rimPrimary = lerp(Color(0xFFEFC978), Color(0xFFFFF2AD), prestige),
+    rimSecondary = lerp(tier.glowColor, Color(0xFFFFB300), 0.32f + 0.55f * prestige),
+    gemColor = tier.gemColor,
+    underGlowCore = lerp(Color(0xFFFFE58F), Color(0xFFFFF7CC), prestige),
+    underGlowEdge = lerp(tier.glowColor, Color(0xFFFFAE00), 0.45f),
+    badgeBg = lerp(Color(0xDD1A142D), tier.capsuleBottomColor, 0.45f),
+    titleColor = lerp(Color(0xFFFFDC7A), Color(0xFFFFF0A3), prestige),
+    rankGrade = grade,
+    prestige = prestige,
+    isCustomExternal = false,
+  )
+}
 
 @Composable
 private fun TypingBannerMessageRow(
@@ -790,154 +1046,208 @@ private fun TypingBannerMessageRow(
   badgeTag: String,
   messageType: String,
   emojiImageUrl: String = "",
+  mediaUrl: String = "",
+  showSenderPrefix: Boolean = true,
   hasBanner: Boolean,
   titleColor: Color,
   badgeBgColor: Color = Color(0xCC241547),
   modifier: Modifier = Modifier,
 ) {
-  Row(
+  Column(
     modifier = modifier,
-    verticalAlignment = Alignment.CenterVertically,
+    verticalArrangement = Arrangement.spacedBy(6.dp),
   ) {
-    if (badgeTag.isNotBlank()) {
-      val parsedLevel = remember(badgeTag) {
-        if (badgeTag.startsWith("LV.", ignoreCase = true)) {
-          badgeTag.filter { it.isDigit() }.toIntOrNull()?.coerceIn(1, 120)
-        } else {
-          null
-        }
-      }
-      if (parsedLevel != null) {
-        val levelTier = remember(parsedLevel) { SwarUserIdentity.tierForLevel(parsedLevel) }
-        val prestige = ((parsedLevel - 1).coerceIn(0, 119) / 119f)
-        val isSovereign = parsedLevel >= 101
-        val lvAnim = rememberInfiniteTransition(label = "chatLvShimmer")
-        val sweep by lvAnim.animateFloat(
-          initialValue = -0.35f,
-          targetValue = 1.35f,
-          animationSpec = infiniteRepeatable(
-            tween(durationMillis = if (isSovereign) 1500 else 2200, easing = LinearEasing),
-            RepeatMode.Restart,
-          ),
-          label = "chatLvSweep",
-        )
-        val lvTextBrush = Brush.linearGradient(
-          colors = listOf(
-            levelTier.textColor,
-            if (isSovereign) Color(0xFFFFF8D6) else Color.White,
-            if (isSovereign) Color(0xFFFFE57F) else levelTier.rimColor,
-            levelTier.textColor,
-          ),
-          start = Offset((sweep - 0.25f) * 160f, 0f),
-          end = Offset((sweep + 0.25f) * 160f, 52f),
-        )
-        Box(
-          modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(
-              Brush.horizontalGradient(
-                listOf(levelTier.capsuleTopColor, levelTier.capsuleBottomColor)
-              )
-            )
-            .border(
-              width = if (isSovereign) 1.2.dp else 0.9.dp,
-              brush = Brush.horizontalGradient(
-                listOf(levelTier.rimColor, Color.White.copy(alpha = 0.78f + 0.22f * prestige), levelTier.rimColor)
-              ),
-              shape = RoundedCornerShape(8.dp),
-            ),
-          contentAlignment = Alignment.Center,
-        ) {
-          Canvas(modifier = Modifier.matchParentSize()) {
-            val bw = size.width * 0.42f
-            val sx = (size.width + bw) * sweep - bw
-            drawRect(
-              brush = Brush.linearGradient(
-                colors = listOf(
-                  Color.Transparent,
-                  Color.White.copy(alpha = 0.22f + 0.30f * prestige),
-                  Color.Transparent,
-                ),
-                start = Offset(sx, 0f),
-                end = Offset(sx + bw, size.height),
-              )
-            )
-          }
-          Text(
-            text = badgeTag,
-            style = MaterialTheme.typography.labelSmall.copy(
-              brush = lvTextBrush,
-              fontWeight = FontWeight.ExtraBold,
-              shadow = Shadow(color = Color(0xCC000000), offset = Offset(0f, 1f), blurRadius = 3f),
-            ),
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-          )
-        }
-      } else {
-        Surface(
-          color = when (messageType) {
-            "gift" -> SwarCoral
-            "join" -> SwarViolet
-            else -> if (hasBanner) badgeBgColor else SwarCyan.copy(alpha = 0.25f)
-          },
-          shape = RoundedCornerShape(8.dp),
-          modifier = if (hasBanner) {
-            Modifier.border(0.8.dp, SwarGold.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
-          } else Modifier,
-        ) {
-          Text(
-            text = badgeTag,
-            style = MaterialTheme.typography.labelSmall,
-            color = if (hasBanner) SwarGold else Color.White,
-            fontWeight = if (hasBanner) FontWeight.ExtraBold else FontWeight.Medium,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-          )
-        }
-      }
-      Spacer(modifier = Modifier.width(6.dp))
+    if (mediaUrl.isNotBlank()) {
+      AsyncImage(
+        model = mediaUrl,
+        contentDescription = "इनबॉक्स फ़ोटो / DP",
+        contentScale = ContentScale.Crop,
+        modifier = Modifier
+          .size(180.dp)
+          .clip(RoundedCornerShape(12.dp)),
+      )
     }
 
-    val textShadow = if (hasBanner) {
-      Shadow(color = Color(0xE6000000), offset = Offset(1f, 1.5f), blurRadius = 5f)
-    } else {
-      null
-    }
-    Text(
-      text = buildAnnotatedString {
-        withStyle(
-          SpanStyle(
-            color = titleColor,
-            fontWeight = FontWeight.ExtraBold,
-            shadow = textShadow,
-          )
-        ) {
-          append("$senderName: ")
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      if (badgeTag.isNotBlank()) {
+        val parsedLevel = remember(badgeTag) {
+          val match = Regex("""LV\.(\d+)""", RegexOption.IGNORE_CASE).find(badgeTag)
+          match?.groupValues?.getOrNull(1)?.toIntOrNull()?.coerceIn(1, 120)
         }
-        withStyle(
-          SpanStyle(
-            color = Color.White,
-            fontWeight = if (hasBanner) FontWeight.SemiBold else FontWeight.Normal,
-            fontSize = if (messageType == "emoji") 15.sp else MaterialTheme.typography.bodySmall.fontSize,
-            shadow = textShadow,
-          )
-        ) {
-          append(messageText)
+        val parsedSvip = remember(badgeTag) {
+          val match = Regex("""SVIP\s*(\d+)""", RegexOption.IGNORE_CASE).find(badgeTag)
+          match?.groupValues?.getOrNull(1)?.toIntOrNull()?.coerceIn(1, SvipSystem.MAX_SVIP_LEVEL)
         }
-      },
-      style = MaterialTheme.typography.bodySmall,
-    )
-    val cleanEmojiUrl = emojiImageUrl.trim()
-    if (messageType == "emoji" && cleanEmojiUrl.isNotBlank()) {
-      Spacer(modifier = Modifier.width(6.dp))
-      AsyncImage(
-        model = cleanEmojiUrl,
-        contentDescription = "भेजा गया इमोजी",
-        modifier = Modifier
-          .size(22.dp)
-          .clip(RoundedCornerShape(6.dp)),
-        contentScale = ContentScale.Fit,
+        val parsedCp = remember(badgeTag) {
+          val match = Regex("""CP\s*Lv\.?\s*(\d+)""", RegexOption.IGNORE_CASE).find(badgeTag)
+          match?.groupValues?.getOrNull(1)?.toIntOrNull()?.coerceIn(1, SwarUserIdentity.MAX_CP_LEVEL)
+        }
+        val levelForCrest = parsedLevel ?: when {
+          parsedSvip != null -> (parsedSvip * 24).coerceIn(1, 120)
+          parsedCp != null -> (parsedCp * 6).coerceIn(1, 120)
+          else -> null
+        }
+
+        if (levelForCrest != null) {
+          val levelTier = remember(levelForCrest, parsedSvip, parsedCp) {
+            when {
+              parsedSvip != null -> {
+                val st = SvipSystem.tierForLevel(parsedSvip)
+                SwarUserIdentity.tierForLevel(levelForCrest).copy(
+                  capsuleTopColor = st.shieldPrimary,
+                  capsuleBottomColor = st.shieldSecondary,
+                  rimColor = st.rimColor,
+                  glowColor = st.wingGlow,
+                  textColor = Color(0xFFFFF8DC),
+                )
+              }
+              parsedCp != null -> {
+                val ct = SwarUserIdentity.cpTierForLevel(parsedCp)
+                SwarUserIdentity.tierForLevel(levelForCrest).copy(
+                  capsuleTopColor = ct.primaryColor,
+                  capsuleBottomColor = ct.secondaryColor,
+                  rimColor = Color(0xFFFFE57F),
+                  glowColor = ct.glowColor,
+                  textColor = Color(0xFFFFF8E1),
+                )
+              }
+              else -> SwarUserIdentity.tierForLevel(levelForCrest)
+            }
+          }
+          val prestige = ((levelForCrest - 1).coerceIn(0, 119) / 119f)
+          val isSovereign = levelForCrest >= 100 || (parsedSvip ?: 0) >= 4 || (parsedCp ?: 0) >= 15
+          val lvAnim = rememberInfiniteTransition(label = "chatLvShimmer")
+          val sweep by lvAnim.animateFloat(
+            initialValue = -0.35f,
+            targetValue = 1.35f,
+            animationSpec = infiniteRepeatable(
+              tween(durationMillis = if (isSovereign) 1500 else 2200, easing = LinearEasing),
+              RepeatMode.Restart,
+            ),
+            label = "chatLvSweep",
+          )
+          val lvTextBrush = Brush.linearGradient(
+            colors = listOf(
+              levelTier.textColor,
+              if (isSovereign) Color(0xFFFFF8D6) else Color.White,
+              if (isSovereign) Color(0xFFFFE57F) else levelTier.rimColor,
+              levelTier.textColor,
+            ),
+            start = Offset((sweep - 0.25f) * 160f, 0f),
+            end = Offset((sweep + 0.25f) * 160f, 52f),
+          )
+          Box(
+            modifier = Modifier
+              .clip(RoundedCornerShape(8.dp))
+              .background(
+                Brush.horizontalGradient(
+                  listOf(levelTier.capsuleTopColor, levelTier.capsuleBottomColor)
+                )
+              )
+              .border(
+                width = if (isSovereign) 1.2.dp else 0.9.dp,
+                brush = Brush.horizontalGradient(
+                  listOf(levelTier.rimColor, Color.White.copy(alpha = 0.78f + 0.22f * prestige), levelTier.rimColor)
+                ),
+                shape = RoundedCornerShape(8.dp),
+              ),
+            contentAlignment = Alignment.Center,
+          ) {
+            Canvas(modifier = Modifier.matchParentSize()) {
+              val bw = size.width * 0.42f
+              val sx = (size.width + bw) * sweep - bw
+              drawRect(
+                brush = Brush.linearGradient(
+                  colors = listOf(
+                    Color.Transparent,
+                    Color.White.copy(alpha = 0.22f + 0.30f * prestige),
+                    Color.Transparent,
+                  ),
+                  start = Offset(sx, 0f),
+                  end = Offset(sx + bw, size.height),
+                )
+              )
+            }
+            Text(
+              text = badgeTag,
+              style = MaterialTheme.typography.labelSmall.copy(
+                brush = lvTextBrush,
+                fontWeight = FontWeight.ExtraBold,
+                shadow = Shadow(color = Color(0xCC000000), offset = Offset(0f, 1f), blurRadius = 3f),
+              ),
+              maxLines = 1,
+              modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+          }
+        } else {
+          Surface(
+            color = when (messageType) {
+              "gift" -> SwarCoral
+              "join" -> SwarViolet
+              else -> if (hasBanner) badgeBgColor else SwarCyan.copy(alpha = 0.25f)
+            },
+            shape = RoundedCornerShape(8.dp),
+            modifier = if (hasBanner) {
+              Modifier.border(0.8.dp, SwarGold.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
+            } else Modifier,
+          ) {
+            Text(
+              text = badgeTag,
+              style = MaterialTheme.typography.labelSmall,
+              color = if (hasBanner) SwarGold else Color.White,
+              fontWeight = if (hasBanner) FontWeight.ExtraBold else FontWeight.Medium,
+              modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+          }
+        }
+        Spacer(modifier = Modifier.width(6.dp))
+      }
+
+      val textShadow = if (hasBanner) {
+        Shadow(color = Color(0xE6000000), offset = Offset(1f, 1.5f), blurRadius = 5f)
+      } else {
+        null
+      }
+      Text(
+        text = buildAnnotatedString {
+          if (showSenderPrefix && senderName.isNotBlank()) {
+            withStyle(
+              SpanStyle(
+                color = titleColor,
+                fontWeight = FontWeight.ExtraBold,
+                shadow = textShadow,
+              )
+            ) {
+              append("$senderName: ")
+            }
+          }
+          withStyle(
+            SpanStyle(
+              color = Color.White,
+              fontWeight = if (hasBanner) FontWeight.SemiBold else FontWeight.Normal,
+              fontSize = if (messageType == "emoji") 15.sp else MaterialTheme.typography.bodySmall.fontSize,
+              shadow = textShadow,
+            )
+          ) {
+            append(messageText)
+          }
+        },
+        style = MaterialTheme.typography.bodySmall,
       )
+      val cleanEmojiUrl = emojiImageUrl.trim()
+      if (messageType == "emoji" && cleanEmojiUrl.isNotBlank()) {
+        Spacer(modifier = Modifier.width(6.dp))
+        AsyncImage(
+          model = cleanEmojiUrl,
+          contentDescription = "भेजा गया इमोजी",
+          modifier = Modifier
+            .size(22.dp)
+            .clip(RoundedCornerShape(6.dp)),
+          contentScale = ContentScale.Fit,
+        )
+      }
     }
   }
 }

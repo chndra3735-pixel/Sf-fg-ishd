@@ -63,8 +63,15 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.data.model.BlockedUserRecord
 import com.example.data.model.Conversation
+import com.example.data.model.CpLevelTierConfig
+import com.example.data.model.CpRelationship
 import com.example.data.model.DirectMessage
+import com.example.data.model.LevelTierConfig
+import com.example.data.model.SvipSystem
+import com.example.data.model.SwarUserIdentity
+import com.example.data.model.UserProfile
 import com.example.ui.components.BlockedUsersListDialog
+import com.example.ui.components.TypingBannerChatBubble
 import com.example.ui.components.UserAvatar
 import com.example.ui.theme.SwarCoral
 import com.example.ui.theme.SwarCyan
@@ -87,6 +94,12 @@ fun MessagesScreen(
   blockedByUserIds: Set<String> = emptySet(),
   blockedUsers: List<BlockedUserRecord> = emptyList(),
   onUnblockUser: (uid: String, displayName: String) -> Unit = { _, _ -> },
+  ownProfile: UserProfile? = null,
+  userProfiles: Map<String, UserProfile> = emptyMap(),
+  acceptedCpLinks: List<CpRelationship> = emptyList(),
+  levelConfigs: Map<Int, LevelTierConfig> = emptyMap(),
+  cpLevelConfigs: Map<Int, CpLevelTierConfig> = emptyMap(),
+  onRequestUserProfile: (String) -> Unit = {},
 ) {
   val conversations = (conversationsState as? UiState.Success)?.data.orEmpty()
   val activeConversation = conversations.firstOrNull { it.id == activeConversationId }
@@ -99,6 +112,12 @@ fun MessagesScreen(
       conversation = activeConversation,
       messages = directMessages,
       currentUserId = currentUserId,
+      ownProfile = ownProfile,
+      userProfiles = userProfiles,
+      acceptedCpLinks = acceptedCpLinks,
+      levelConfigs = levelConfigs,
+      cpLevelConfigs = cpLevelConfigs,
+      onRequestUserProfile = onRequestUserProfile,
       isUploadingMedia = isUploadingMedia,
       isBlockedByMe = otherUid in blockedUserIds,
       isBlockedByOther = otherUid in blockedByUserIds,
@@ -283,6 +302,12 @@ private fun DirectChatThreadView(
   conversation: Conversation,
   messages: List<DirectMessage>,
   currentUserId: String,
+  ownProfile: UserProfile?,
+  userProfiles: Map<String, UserProfile>,
+  acceptedCpLinks: List<CpRelationship>,
+  levelConfigs: Map<Int, LevelTierConfig>,
+  cpLevelConfigs: Map<Int, CpLevelTierConfig>,
+  onRequestUserProfile: (String) -> Unit,
   isUploadingMedia: Boolean,
   isBlockedByMe: Boolean,
   isBlockedByOther: Boolean,
@@ -299,6 +324,12 @@ private fun DirectChatThreadView(
   var inputText by remember { mutableStateOf("") }
   val listState = rememberLazyListState()
 
+  LaunchedEffect(otherUid) {
+    if (otherUid.isNotBlank() && otherUid != currentUserId && otherUid !in userProfiles) {
+      onRequestUserProfile(otherUid)
+    }
+  }
+
   val photoPicker = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.PickVisualMedia(),
     onResult = { uri -> uri?.let(onSendImage) },
@@ -308,6 +339,40 @@ private fun DirectChatThreadView(
     if (messages.isNotEmpty()) {
       listState.animateScrollToItem(messages.lastIndex)
     }
+  }
+
+  val resolveProfileForSender: (String) -> UserProfile? = { uid ->
+    if (uid == currentUserId) {
+      ownProfile ?: userProfiles[currentUserId]
+    } else {
+      userProfiles[uid]
+    }
+  }
+
+  val ownResolvedProfile = resolveProfileForSender(currentUserId)
+  val ownHp = SwarUserIdentity.effectiveHpForProfile(ownResolvedProfile)
+  val ownLevel = SwarUserIdentity.levelForCoins(ownHp).level
+  val ownSvipLevel = SvipSystem.statusForProfile(ownResolvedProfile).activeLevel
+  val ownCpRel = SwarUserIdentity.findAcceptedCpForUser(currentUserId, acceptedCpLinks)
+  val ownCpLevel = ownCpRel?.let { SwarUserIdentity.cpLevelInfoFor(it.cpXp, it.acceptedAtMs).level } ?: 0
+  val ownAppearance = remember(
+    ownLevel,
+    ownSvipLevel,
+    ownCpLevel,
+    levelConfigs,
+    cpLevelConfigs,
+    ownResolvedProfile?.equippedTypingLevel,
+    ownResolvedProfile?.equippedCpTypingLevel,
+  ) {
+    SwarUserIdentity.resolvedUniversalTypingAppearance(
+      senderLevel = ownLevel,
+      svipLevel = ownSvipLevel,
+      cpLevel = ownCpLevel,
+      levelConfigs = levelConfigs,
+      cpLevelConfigs = cpLevelConfigs,
+      equippedTypingLevel = ownResolvedProfile?.equippedTypingLevel ?: -1L,
+      equippedCpTypingLevel = ownResolvedProfile?.equippedCpTypingLevel ?: -1L,
+    )
   }
 
   Column(
@@ -350,40 +415,52 @@ private fun DirectChatThreadView(
       verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       items(messages, key = { it.id.ifBlank { "${it.senderUid}_${it.text.hashCode()}" } }) { msg ->
+        if (msg.senderUid.isNotBlank() && msg.senderUid != currentUserId && msg.senderUid !in userProfiles) {
+          LaunchedEffect(msg.senderUid) {
+            onRequestUserProfile(msg.senderUid)
+          }
+        }
         val isMine = msg.senderUid == currentUserId
+        val senderProfile = resolveProfileForSender(msg.senderUid)
+        val senderHp = SwarUserIdentity.effectiveHpForProfile(senderProfile)
+        val senderLevel = SwarUserIdentity.levelForCoins(senderHp).level
+        val senderSvipLevel = SvipSystem.statusForProfile(senderProfile).activeLevel
+        val senderCpRel = SwarUserIdentity.findAcceptedCpForUser(msg.senderUid, acceptedCpLinks)
+        val senderCpLevel = senderCpRel?.let { SwarUserIdentity.cpLevelInfoFor(it.cpXp, it.acceptedAtMs).level } ?: 0
+        val senderAppearance = SwarUserIdentity.resolvedUniversalTypingAppearance(
+          senderLevel = senderLevel,
+          svipLevel = senderSvipLevel,
+          cpLevel = senderCpLevel,
+          levelConfigs = levelConfigs,
+          cpLevelConfigs = cpLevelConfigs,
+          equippedTypingLevel = senderProfile?.equippedTypingLevel ?: -1L,
+          equippedCpTypingLevel = senderProfile?.equippedCpTypingLevel ?: -1L,
+        )
+        val senderBadgeTag = when {
+          senderSvipLevel > 0 -> "SVIP$senderSvipLevel • LV.$senderLevel"
+          senderCpLevel > 0 -> "CP Lv.$senderCpLevel • LV.$senderLevel"
+          else -> "LV.$senderLevel"
+        }
+
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start,
         ) {
-          Surface(
-            color = if (isMine) SwarCyan else MaterialTheme.colorScheme.surfaceVariant,
-            shape = RoundedCornerShape(
-              topStart = 18.dp,
-              topEnd = 18.dp,
-              bottomStart = if (isMine) 18.dp else 4.dp,
-              bottomEnd = if (isMine) 4.dp else 18.dp,
-            ),
-            modifier = Modifier.widthIn(max = 280.dp),
-          ) {
-            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
-              if (msg.mediaUrl.isNotBlank()) {
-                AsyncImage(
-                  model = msg.mediaUrl,
-                  contentDescription = "इनबॉक्स फ़ोटो / DP",
-                  contentScale = ContentScale.Crop,
-                  modifier = Modifier
-                    .size(180.dp)
-                    .clip(RoundedCornerShape(12.dp)),
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-              }
-              Text(
-                text = msg.text,
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (isMine) SwarDeepNight else MaterialTheme.colorScheme.onSurface,
-              )
-            }
-          }
+          TypingBannerChatBubble(
+            senderName = msg.senderName,
+            messageText = msg.text,
+            badgeTag = senderBadgeTag,
+            bannerUrl = senderAppearance.bannerUrl,
+            senderLevel = senderAppearance.senderLevel,
+            svipLevel = senderAppearance.svipLevel,
+            cpLevel = senderAppearance.cpLevel,
+            mediaUrl = msg.mediaUrl,
+            isOutgoing = isMine,
+            showSenderPrefix = false,
+            modifier = Modifier
+              .widthIn(max = 290.dp)
+              .testTag("dm_message_typing_banner_${msg.id}"),
+          )
         }
       }
     }
@@ -434,59 +511,86 @@ private fun DirectChatThreadView(
         }
       }
     } else {
-      Row(
+      Column(
         modifier = Modifier
           .fillMaxWidth()
-          .background(MaterialTheme.colorScheme.surface)
-          .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+          .background(MaterialTheme.colorScheme.surface),
       ) {
-        IconButton(
-          onClick = {
-            photoPicker.launch(
-              PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-            )
-          },
-          enabled = !isUploadingMedia,
-          modifier = Modifier
-            .size(48.dp)
-            .testTag("dm_pick_image_button"),
-        ) {
-          if (isUploadingMedia) {
-            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = SwarCyan)
-          } else {
-            Icon(
-              imageVector = Icons.Filled.PhotoLibrary,
-              contentDescription = "DP / फ़ोटो भेजें",
-              tint = Color(0xFF006CB5),
-            )
+        if (ownAppearance.bannerUrl.isNotBlank()) {
+          val ownBadgeTag = when {
+            ownSvipLevel > 0 -> "SVIP$ownSvipLevel • LV.$ownLevel"
+            ownCpLevel > 0 -> "CP Lv.$ownCpLevel • LV.$ownLevel"
+            else -> "LV.$ownLevel"
           }
+          TypingBannerChatBubble(
+            senderName = ownResolvedProfile?.displayName?.ifBlank { "आप" } ?: "आप",
+            messageText = inputText.ifBlank { "${ownAppearance.rankTitle} ✨" },
+            badgeTag = ownBadgeTag,
+            bannerUrl = ownAppearance.bannerUrl,
+            senderLevel = ownAppearance.senderLevel,
+            svipLevel = ownAppearance.svipLevel,
+            cpLevel = ownAppearance.cpLevel,
+            isOutgoing = true,
+            showSenderPrefix = false,
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 12.dp, vertical = 6.dp)
+              .testTag("dm_live_typing_preview"),
+          )
         }
-        OutlinedTextField(
-          value = inputText,
-          onValueChange = { inputText = it.take(1000) },
-          placeholder = { Text("संदेश लिखें...") },
-          singleLine = true,
-          shape = RoundedCornerShape(24.dp),
+        Row(
           modifier = Modifier
-            .weight(1f)
-            .testTag("dm_input"),
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        IconButton(
-          onClick = {
-            if (inputText.isNotBlank()) {
-              onSend(inputText)
-              inputText = ""
-            }
-          },
-          modifier = Modifier
-            .size(48.dp)
-            .clip(CircleShape)
-            .background(SwarCyan)
-            .testTag("dm_send_button"),
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+          verticalAlignment = Alignment.CenterVertically,
         ) {
-          Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "भेजें", tint = SwarDeepNight)
+          IconButton(
+            onClick = {
+              photoPicker.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+              )
+            },
+            enabled = !isUploadingMedia,
+            modifier = Modifier
+              .size(48.dp)
+              .testTag("dm_pick_image_button"),
+          ) {
+            if (isUploadingMedia) {
+              CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = SwarCyan)
+            } else {
+              Icon(
+                imageVector = Icons.Filled.PhotoLibrary,
+                contentDescription = "DP / फ़ोटो भेजें",
+                tint = Color(0xFF006CB5),
+              )
+            }
+          }
+          OutlinedTextField(
+            value = inputText,
+            onValueChange = { inputText = it.take(1000) },
+            placeholder = { Text("संदेश लिखें...") },
+            singleLine = true,
+            shape = RoundedCornerShape(24.dp),
+            modifier = Modifier
+              .weight(1f)
+              .testTag("dm_input"),
+          )
+          Spacer(modifier = Modifier.width(8.dp))
+          IconButton(
+            onClick = {
+              if (inputText.isNotBlank()) {
+                onSend(inputText)
+                inputText = ""
+              }
+            },
+            modifier = Modifier
+              .size(48.dp)
+              .clip(CircleShape)
+              .background(SwarCyan)
+              .testTag("dm_send_button"),
+          ) {
+            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "भेजें", tint = SwarDeepNight)
+          }
         }
       }
     }

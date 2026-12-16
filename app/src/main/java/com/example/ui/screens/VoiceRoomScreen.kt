@@ -5,10 +5,17 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import com.example.audio.VoiceAudioEngine
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
@@ -51,6 +58,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.BluetoothAudio
 import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.Chair
 import androidx.compose.material.icons.filled.Close
@@ -394,6 +402,9 @@ fun VoiceRoomScreen(
   onUserRoomActivity: () -> Unit = {},
   isRechargingCoins: Boolean = false,
   onRechargePack: ((WalletRechargePack) -> Unit)? = null,
+  isBluetoothAudioRoute: Boolean = false,
+  isWiredHeadsetAudioRoute: Boolean = false,
+  onRefreshAudioRouting: () -> Unit = {},
 ) {
   val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
   val coroutineScope = rememberCoroutineScope()
@@ -413,17 +424,66 @@ fun VoiceRoomScreen(
         PackageManager.PERMISSION_GRANTED
     )
   }
+  var promptedBluetoothPermission by remember { mutableStateOf(false) }
+  val bluetoothPermissionLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.RequestPermission(),
+    onResult = { granted ->
+      if (granted) {
+        onRefreshAudioRouting()
+      } else {
+        onShowToast(context.getString(R.string.bluetooth_permission_needed))
+      }
+    },
+  )
+  val requestBluetoothIfNeeded = remember(context) {
+    {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        !VoiceAudioEngine.hasBluetoothAudioPermission(context) &&
+        VoiceAudioEngine.isBluetoothAudioDeviceConnected(context) &&
+        !promptedBluetoothPermission
+      ) {
+        promptedBluetoothPermission = true
+        bluetoothPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+      }
+    }
+  }
   val audioPermissionLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.RequestPermission(),
     onResult = { granted ->
       hasAudioPermission.value = granted
       if (granted) {
         onAudioPermissionGranted()
+        requestBluetoothIfNeeded()
       } else {
         onShowToast(context.getString(R.string.mic_permission_needed))
       }
     },
   )
+
+  LaunchedEffect(room.id) {
+    onRefreshAudioRouting()
+    requestBluetoothIfNeeded()
+  }
+
+  DisposableEffect(context, room.id) {
+    val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    val deviceCallback = object : AudioDeviceCallback() {
+      override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+        onRefreshAudioRouting()
+        requestBluetoothIfNeeded()
+      }
+
+      override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+        onRefreshAudioRouting()
+      }
+    }
+    runCatching {
+      audioManager?.registerAudioDeviceCallback(deviceCallback, Handler(Looper.getMainLooper()))
+    }
+    onDispose {
+      runCatching { audioManager?.unregisterAudioDeviceCallback(deviceCallback) }
+    }
+  }
 
   var showComposer by remember { mutableStateOf(false) }
   var composerText by remember { mutableStateOf("") }
@@ -931,18 +991,24 @@ fun VoiceRoomScreen(
         )
       }
 
-      fun resolveCombinedTypingForUid(uid: String, baseLevel: Int, baseEquippedTyping: Long): String {
+      fun resolveCombinedTypingForUid(
+        uid: String,
+        baseLevel: Int,
+        baseEquippedTyping: Long,
+        senderSvipLevel: Int,
+      ): com.example.data.model.ResolvedTypingAppearance {
         val cpRel = SwarUserIdentity.findAcceptedCpForUser(uid, acceptedCpLinks)
         val cpLvl = cpRel?.let { SwarUserIdentity.cpLevelInfoFor(it.cpXp, it.acceptedAtMs).level } ?: 0
         val cpChoice = if (uid == currentUserId) ownEquippedCpTypingLevel else (userProfiles[uid]?.equippedCpTypingLevel ?: -1L)
-        val cpExplicit = if (cpLvl > 0 && cpChoice > 0L) {
-          SwarUserIdentity.resolvedCpTypingBannerUrl(cpLvl, cpLevelConfigs, cpChoice)
-        } else ""
-        val regular = SwarUserIdentity.resolvedTypingBannerUrl(baseLevel, levelConfigs, baseEquippedTyping)
-        val cpAuto = if (cpLvl > 0 && baseEquippedTyping != 0L && cpChoice != 0L) {
-          SwarUserIdentity.resolvedCpTypingBannerUrl(cpLvl, cpLevelConfigs, -1L)
-        } else ""
-        return cpExplicit.ifBlank { regular }.ifBlank { cpAuto }
+        return SwarUserIdentity.resolvedUniversalTypingAppearance(
+          senderLevel = baseLevel,
+          svipLevel = senderSvipLevel,
+          cpLevel = cpLvl,
+          levelConfigs = levelConfigs,
+          cpLevelConfigs = cpLevelConfigs,
+          equippedTypingLevel = baseEquippedTyping,
+          equippedCpTypingLevel = cpChoice,
+        )
       }
 
       Box(
@@ -1188,26 +1254,28 @@ fun VoiceRoomScreen(
             } else {
               userProfiles[msg.senderUid]?.equippedTypingLevel ?: -1L
             }
-            val senderTypingBannerUrl = if (msg.messageType == "text") {
-              resolveCombinedTypingForUid(msg.senderUid, senderLevel, senderEquippedTyping)
+            val senderSvipLevel = if (msg.senderUid == currentUserId) {
+              maxOf(ownSvipLevel, SvipSystem.statusForProfile(userProfiles[msg.senderUid]).activeLevel)
             } else {
-              ""
+              SvipSystem.statusForProfile(userProfiles[msg.senderUid]).activeLevel
+            }
+            val senderAppearance = if (msg.messageType == "text") {
+              resolveCombinedTypingForUid(msg.senderUid, senderLevel, senderEquippedTyping, senderSvipLevel)
+            } else {
+              null
             }
             val resolvedEmojiThumbUrl = if (msg.messageType == "emoji") {
               resolveSeatEmojiReaction(msg = msg, emojiCatalog = emojiCatalog).imageUrl
             } else {
               ""
             }
-            val senderSvipLevel = if (msg.senderUid == currentUserId) {
-              maxOf(ownSvipLevel, SvipSystem.statusForProfile(userProfiles[msg.senderUid]).activeLevel)
-            } else {
-              SvipSystem.statusForProfile(userProfiles[msg.senderUid]).activeLevel
-            }
             RoomMessageBubble(
               message = msg,
-              typingBannerUrl = senderTypingBannerUrl,
+              typingBannerUrl = senderAppearance?.bannerUrl.orEmpty(),
               emojiImageUrl = resolvedEmojiThumbUrl,
+              senderLevel = if (msg.messageType == "text") senderLevel else 0,
               svipLevel = senderSvipLevel,
+              cpLevel = senderAppearance?.cpLevel ?: 0,
               onClick = if (msg.senderUid.isNotBlank()) {
                 {
                   selectedProfileTarget = RoomProfileTarget(
@@ -1235,8 +1303,16 @@ fun VoiceRoomScreen(
 
       // Live Text Message Composer (expands cleanly above bottom bar)
       val ownLevel = remember(effectiveOwnHp) { SwarUserIdentity.levelForCoins(effectiveOwnHp).level }
-      val ownActiveTypingBanner = remember(ownLevel, levelConfigs, ownEquippedTypingLevel, cpLevelConfigs, acceptedCpLinks, ownEquippedCpTypingLevel) {
-        resolveCombinedTypingForUid(currentUserId, ownLevel, ownEquippedTypingLevel)
+      val ownTypingAppearance = remember(
+        ownLevel,
+        ownSvipLevel,
+        levelConfigs,
+        ownEquippedTypingLevel,
+        cpLevelConfigs,
+        acceptedCpLinks,
+        ownEquippedCpTypingLevel,
+      ) {
+        resolveCombinedTypingForUid(currentUserId, ownLevel, ownEquippedTypingLevel, ownSvipLevel)
       }
       AnimatedVisibility(visible = showComposer) {
         Column(
@@ -1246,12 +1322,20 @@ fun VoiceRoomScreen(
             .padding(horizontal = 12.dp, vertical = 8.dp),
           verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          if (ownActiveTypingBanner.isNotBlank()) {
+          if (ownTypingAppearance.bannerUrl.isNotBlank()) {
+            val previewBadgeTag = when {
+              ownTypingAppearance.svipLevel > 0 -> "SVIP${ownTypingAppearance.svipLevel} • LV.$ownLevel"
+              ownTypingAppearance.cpLevel > 0 -> "CP Lv.${ownTypingAppearance.cpLevel} • LV.$ownLevel"
+              else -> "LV.$ownLevel"
+            }
             TypingBannerChatBubble(
               senderName = currentUserName.ifBlank { "आप" },
-              messageText = composerText.ifBlank { "आपका गोल्डन लाइव संदेश यहाँ दिखेगा... ✨" },
-              badgeTag = "LV.$ownLevel",
-              bannerUrl = ownActiveTypingBanner,
+              messageText = composerText.ifBlank { "${ownTypingAppearance.rankTitle} ✨" },
+              badgeTag = previewBadgeTag,
+              bannerUrl = ownTypingAppearance.bannerUrl,
+              senderLevel = ownTypingAppearance.senderLevel,
+              svipLevel = ownTypingAppearance.svipLevel,
+              cpLevel = ownTypingAppearance.cpLevel,
               modifier = Modifier
                 .fillMaxWidth()
                 .testTag("room_live_typing_preview"),
@@ -1269,8 +1353,8 @@ fun VoiceRoomScreen(
               colors = OutlinedTextFieldDefaults.colors(
                 focusedTextColor = Color.White,
                 unfocusedTextColor = Color.White,
-                focusedBorderColor = if (ownActiveTypingBanner.isNotBlank()) SwarGold else SwarCyan,
-                unfocusedBorderColor = if (ownActiveTypingBanner.isNotBlank()) SwarGold.copy(alpha = 0.55f) else Color(0x55FFFFFF),
+                focusedBorderColor = if (ownTypingAppearance.bannerUrl.isNotBlank()) SwarGold else SwarCyan,
+                unfocusedBorderColor = if (ownTypingAppearance.bannerUrl.isNotBlank()) SwarGold.copy(alpha = 0.55f) else Color(0x55FFFFFF),
               ),
               shape = RoundedCornerShape(24.dp),
               modifier = Modifier
@@ -1289,7 +1373,7 @@ fun VoiceRoomScreen(
               modifier = Modifier
                 .size(48.dp)
                 .clip(CircleShape)
-                .background(if (ownActiveTypingBanner.isNotBlank()) SwarGold else SwarCyan)
+                .background(if (ownTypingAppearance.bannerUrl.isNotBlank()) SwarGold else SwarCyan)
                 .testTag("room_chat_send_button"),
             ) {
               Icon(
@@ -1351,14 +1435,29 @@ fun VoiceRoomScreen(
           },
         )
 
-        // Speaker Toggle (Main Loudspeaker Mute / Unmute — never earpiece!)
+        // Speaker / Bluetooth / Headset Toggle (never falls back to calling earpiece!)
+        val speakerIcon = when {
+          !isSpeakerOn -> Icons.AutoMirrored.Filled.VolumeOff
+          isBluetoothAudioRoute -> Icons.Filled.BluetoothAudio
+          isWiredHeadsetAudioRoute -> Icons.Filled.Headset
+          else -> Icons.AutoMirrored.Filled.VolumeUp
+        }
+        val speakerDesc = when {
+          !isSpeakerOn -> "रूम आवाज़ चालू करें"
+          isBluetoothAudioRoute -> "ब्लूटूथ ऑडियो सक्रिय — म्यूट करें"
+          isWiredHeadsetAudioRoute -> "हेडसेट ऑडियो सक्रिय — म्यूट करें"
+          else -> "रूम आवाज़ म्यूट करें"
+        }
         RoomRoundActionButton(
-          icon = if (isSpeakerOn) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
-          description = if (isSpeakerOn) "रूम आवाज़ म्यूट करें" else "रूम आवाज़ चालू करें",
+          icon = speakerIcon,
+          description = speakerDesc,
           tint = if (isSpeakerOn) SwarCyan else SwarCoral,
           containerColor = Color(0x66000000),
           modifier = Modifier.testTag("room_speaker_toggle"),
-          onClick = onToggleSpeaker,
+          onClick = {
+            requestBluetoothIfNeeded()
+            onToggleSpeaker()
+          },
         )
 
         // Live Mic Mute / Unmute Toggle
@@ -3159,32 +3258,26 @@ private fun RoomMessageBubble(
   message: RoomMessage,
   typingBannerUrl: String = "",
   emojiImageUrl: String = "",
+  senderLevel: Int = 0,
   svipLevel: Int = 0,
+  cpLevel: Int = 0,
   onClick: (() -> Unit)? = null,
 ) {
-  val tag = if (typingBannerUrl.isNotBlank()) {
+  val hasGoldenTypingBox = typingBannerUrl.isNotBlank() ||
+    (message.messageType == "text" && (svipLevel > 0 || cpLevel > 0 || senderLevel > 0))
+  val tag = if (hasGoldenTypingBox) {
     "room_message_typing_banner_${message.id}"
   } else {
     "room_message_bubble_${message.id}"
   }
-  val combinedBadgeTag = remember(message.badgeTag, svipLevel) {
-    if (svipLevel > 0) {
-      listOf("SVIP$svipLevel", message.badgeTag.trim()).filter { it.isNotBlank() }.joinToString(" • ")
-    } else {
-      message.badgeTag
+  val combinedBadgeTag = remember(message.badgeTag, svipLevel, cpLevel) {
+    val base = message.badgeTag.trim()
+    when {
+      svipLevel > 0 -> listOf("SVIP$svipLevel", base).filter { it.isNotBlank() }.joinToString(" • ")
+      cpLevel > 0 && !base.contains("CP", ignoreCase = true) ->
+        listOf("CP Lv.$cpLevel", base).filter { it.isNotBlank() }.joinToString(" • ")
+      else -> base
     }
-  }
-  val svipBubbleModifier = if (svipLevel > 0 && typingBannerUrl.isBlank()) {
-    val spec = SvipSystem.tierForLevel(svipLevel)
-    Modifier
-      .border(
-        width = 1.2.dp,
-        brush = Brush.horizontalGradient(listOf(spec.shieldPrimary, spec.rimColor, spec.shieldSecondary)),
-        shape = RoundedCornerShape(14.dp),
-      )
-      .testTag(tag)
-  } else {
-    Modifier.testTag(tag)
   }
   TypingBannerChatBubble(
     senderName = message.senderName,
@@ -3193,7 +3286,10 @@ private fun RoomMessageBubble(
     bannerUrl = typingBannerUrl,
     messageType = message.messageType,
     emojiImageUrl = emojiImageUrl,
-    modifier = svipBubbleModifier,
+    senderLevel = senderLevel,
+    svipLevel = svipLevel,
+    cpLevel = cpLevel,
+    modifier = Modifier.testTag(tag),
     onClick = onClick,
   )
 }

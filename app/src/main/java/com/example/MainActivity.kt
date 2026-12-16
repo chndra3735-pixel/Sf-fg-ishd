@@ -475,6 +475,7 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
   val isUploadingMedia by viewModel.isUploadingMedia.collectAsStateWithLifecycle()
   val isMicMuted by viewModel.isMicMuted.collectAsStateWithLifecycle()
   val isSpeakerOn by viewModel.isSpeakerOn.collectAsStateWithLifecycle()
+  val activeAudioRoute by viewModel.activeAudioRoute.collectAsStateWithLifecycle()
   val isMonitorLoopbackOn by viewModel.isMonitorLoopbackOn.collectAsStateWithLifecycle()
   val micAudioLevel by viewModel.micAudioLevel.collectAsStateWithLifecycle()
   val isRoomMinimized by viewModel.isRoomMinimized.collectAsStateWithLifecycle()
@@ -548,13 +549,19 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
   val lifecycleOwner = LocalLifecycleOwner.current
   DisposableEffect(context, lifecycleOwner, viewModel) {
     val observer = LifecycleEventObserver { _, event ->
-      if (event == Lifecycle.Event.ON_STOP) {
-        val activity = context as? ComponentActivity
-        if (activity?.isChangingConfigurations != true) {
-          val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-          val isScreenOff = powerManager != null && !powerManager.isInteractive
-          viewModel.onAppBackgroundedOrScreenLocked(isScreenLocked = isScreenOff)
+      when (event) {
+        Lifecycle.Event.ON_RESUME -> {
+          viewModel.refreshAudioRouting()
         }
+        Lifecycle.Event.ON_STOP -> {
+          val activity = context as? ComponentActivity
+          if (activity?.isChangingConfigurations != true) {
+            val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            val isScreenOff = powerManager != null && !powerManager.isInteractive
+            viewModel.onAppBackgroundedOrScreenLocked(isScreenLocked = isScreenOff)
+          }
+        }
+        else -> Unit
       }
     }
     lifecycleOwner.lifecycle.addObserver(observer)
@@ -750,6 +757,8 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
         activeFullScreenGift = activeFullScreenGift,
         isMicMuted = isMicMuted,
         isSpeakerOn = isSpeakerOn,
+        isBluetoothAudioRoute = activeAudioRoute == VoiceAudioEngine.AudioOutputRoute.BLUETOOTH,
+        isWiredHeadsetAudioRoute = activeAudioRoute == VoiceAudioEngine.AudioOutputRoute.WIRED_HEADSET,
         isMonitorLoopbackOn = isMonitorLoopbackOn,
         micAudioLevel = micAudioLevel,
         onLeaveRoom = { viewModel.leaveActiveRoom() },
@@ -761,6 +770,7 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
         onToggleMic = { hasPerm, requestPerm -> viewModel.toggleMic(hasPerm, requestPerm) },
         onAudioPermissionGranted = { viewModel.onAudioPermissionGranted() },
         onToggleSpeaker = { viewModel.toggleSpeaker() },
+        onRefreshAudioRouting = { viewModel.refreshAudioRouting() },
         onToggleMonitorLoopback = { viewModel.toggleMonitorLoopback() },
         onSendMessage = { text, type -> viewModel.sendRoomText(text, type) },
         onSendEmoji = { item -> viewModel.sendEmojiReaction(item) },
@@ -1063,6 +1073,12 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
           blockedByUserIds = blockedByUserIds,
           blockedUsers = blockedUsers,
           onUnblockUser = { uid, name -> viewModel.unblockUser(uid, name) },
+          ownProfile = (profileState as? UiState.Success)?.data,
+          userProfiles = memberProfiles,
+          acceptedCpLinks = acceptedCpLinks,
+          levelConfigs = levelConfigs,
+          cpLevelConfigs = cpLevelConfigs,
+          onRequestUserProfile = { uid -> viewModel.loadUserProfile(uid) },
         )
         MainTab.PROFILE -> ProfileScreen(
           profileState = profileState,

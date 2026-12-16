@@ -458,6 +458,43 @@ fun SvipScreenDialog(
               )
             }
 
+            // Live SVIP 1..5 Glowing Golden Typing Box Preview
+            Surface(
+              shape = RoundedCornerShape(16.dp),
+              color = Color(0xFF1A153A),
+              modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, selectedSpec.rimColor.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                .testTag("svip_typing_box_preview_card_${selectedSpec.level}"),
+            ) {
+              Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                  Text(
+                    text = "✨ SVIP ${selectedSpec.level} लाइव गोल्डन टाइपिंग बॉक्स",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = selectedSpec.rimColor,
+                    fontWeight = FontWeight.ExtraBold,
+                  )
+                }
+                TypingBannerChatBubble(
+                  senderName = "SVIP ${selectedSpec.level}",
+                  messageText = "इनबॉक्स और वॉइस रूम चैट में चमकता गोल्डन स्टाइल ✨",
+                  badgeTag = "SVIP${selectedSpec.level}",
+                  bannerUrl = SwarUserIdentity.builtinSvipTypingBannerUrl(selectedSpec.level),
+                  svipLevel = selectedSpec.level,
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("svip_typing_box_live_${selectedSpec.level}"),
+                )
+              }
+            }
+
             // 3. Complete SVIP 1..5 Tier Roadmap (Monthly ₹ Targets)
             SvipTierRoadmapSection(
               selectedLevel = selectedLevel,
@@ -515,6 +552,18 @@ fun SvipScreenDialog(
       text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
           Text(perkInfo.descriptionHindi, style = MaterialTheme.typography.bodyMedium)
+          if (perkInfo.id == "chat_bubble") {
+            TypingBannerChatBubble(
+              senderName = "SVIP ${selectedSpec.level}",
+              messageText = "SVIP ${selectedSpec.level} गोल्डन टाइपिंग बबल प्रीव्यू ✨",
+              badgeTag = "SVIP${selectedSpec.level}",
+              bannerUrl = SwarUserIdentity.builtinSvipTypingBannerUrl(selectedSpec.level),
+              svipLevel = selectedSpec.level,
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("svip_chat_bubble_preview_${selectedSpec.level}"),
+            )
+          }
           Surface(
             shape = RoundedCornerShape(10.dp),
             color = Color(0xFF261F4D),

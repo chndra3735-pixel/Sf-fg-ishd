@@ -983,15 +983,17 @@ private fun LoveHouseFullUnlockedCard(
         }
       }
 
-      if (config.typingBannerUrl.isNotBlank()) {
-        TypingBannerChatBubble(
-          senderName = sampleDisplayName.ifBlank { "Swar" },
-          messageText = "${tier.titleHindi} • लव हाउस कार्ड 💞",
-          badgeTag = tier.badgeLabel,
-          bannerUrl = config.typingBannerUrl,
-          modifier = Modifier.fillMaxWidth(),
-        )
+      val effectiveTypingBanner = config.typingBannerUrl.trim().ifBlank {
+        SwarUserIdentity.builtinCpTypingBannerUrl(tier.cpLevel)
       }
+      TypingBannerChatBubble(
+        senderName = sampleDisplayName.ifBlank { "Swar" },
+        messageText = "${tier.titleHindi} • लव हाउस कार्ड 💞",
+        badgeTag = tier.badgeLabel,
+        bannerUrl = effectiveTypingBanner,
+        cpLevel = tier.cpLevel,
+        modifier = Modifier.fillMaxWidth(),
+      )
 
       if (config.entryVideoUrl.isNotBlank()) {
         LevelEntryVideoPreviewBox(
@@ -1040,20 +1042,18 @@ private fun LoveHouseFullUnlockedCard(
             )
           }
         }
-        if (config.typingBannerUrl.isNotBlank()) {
-          OutlinedButton(
-            onClick = { onEquipCpCosmetic(null, if (equippedCpTypingLevel == tierLong) 0L else tierLong, null, null) },
-            modifier = Modifier
-              .minimumInteractiveComponentSize()
-              .testTag("love_house_equip_typing_${tier.cpLevel}"),
-          ) {
-            Text(
-              text = if (equippedCpTypingLevel == tierLong) "पट्टी सक्रिय ✓" else "पट्टी लगाएं",
-              fontSize = 11.sp,
-              color = SwarCyan,
-              fontWeight = FontWeight.Bold,
-            )
-          }
+        OutlinedButton(
+          onClick = { onEquipCpCosmetic(null, if (equippedCpTypingLevel == tierLong) 0L else tierLong, null, null) },
+          modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .testTag("love_house_equip_typing_${tier.cpLevel}"),
+        ) {
+          Text(
+            text = if (equippedCpTypingLevel == tierLong) "पट्टी सक्रिय ✓" else "पट्टी लगाएं",
+            fontSize = 11.sp,
+            color = SwarCyan,
+            fontWeight = FontWeight.Bold,
+          )
         }
         if (config.entryVideoUrl.isNotBlank()) {
           OutlinedButton(
@@ -1508,6 +1508,19 @@ private fun CpUnlockedStyleTab(
             Text("एंट्री वीडियो: ${cpChoiceLabel(equippedCpEntryVideoLevel)}", style = MaterialTheme.typography.labelSmall, color = SwarCyan)
           }
         }
+        val activeCpTyping = if (activeUserCpLevel > 0) {
+          SwarUserIdentity.resolvedCpTypingBannerUrl(activeUserCpLevel, cpLevelConfigs, equippedCpTypingLevel)
+        } else ""
+        if (activeCpTyping.isNotBlank()) {
+          TypingBannerChatBubble(
+            senderName = sampleDisplayName.ifBlank { "Swar" },
+            messageText = "CP Lv.$activeUserCpLevel गोल्डन टाइपिंग पट्टी सक्रिय ✨",
+            badgeTag = "CP Lv.$activeUserCpLevel",
+            bannerUrl = activeCpTyping,
+            cpLevel = activeUserCpLevel,
+            modifier = Modifier.fillMaxWidth(),
+          )
+        }
       }
     }
 
@@ -1528,10 +1541,10 @@ private fun CpUnlockedStyleTab(
       onSelect = { lvl -> onEquipCpCosmetic(lvl, null, null, null) },
     )
     CpPickerGroup(
-      title = "💬 CP टाइपिंग पट्टी",
+      title = "💬 CP गोल्डन टाइपिंग बॉक्स (Lv.1~Lv.20)",
       unlocked = unlocked,
       equippedLevel = equippedCpTypingLevel,
-      hasItem = { lvl -> cpLevelConfigs[lvl]?.typingBannerUrl?.isNotBlank() == true },
+      hasItem = { lvl -> cpLevelConfigs[lvl]?.typingBannerUrl?.isNotBlank() == true || lvl >= 1 },
       tagPrefix = "cp_equip_typing",
       onSelect = { lvl -> onEquipCpCosmetic(null, lvl, null, null) },
     )
@@ -1820,15 +1833,17 @@ fun CpLevelTierDetailConfiguratorDialog(
           }
         }
 
-        if (previewTyping.isNotBlank()) {
-          TypingBannerChatBubble(
-            senderName = sampleDisplayName.ifBlank { "Swar" },
-            messageText = "हमारी CP जोड़ी ${tier.badgeLabel} पर पहुँच गई! 💞",
-            badgeTag = tier.badgeLabel,
-            bannerUrl = previewTyping,
-            modifier = Modifier.fillMaxWidth(),
-          )
+        val effectivePreviewTyping = previewTyping.ifBlank {
+          SwarUserIdentity.builtinCpTypingBannerUrl(tier.cpLevel)
         }
+        TypingBannerChatBubble(
+          senderName = sampleDisplayName.ifBlank { "Swar" },
+          messageText = "हमारी CP जोड़ी ${tier.badgeLabel} पर पहुँच गई! 💞",
+          badgeTag = tier.badgeLabel,
+          bannerUrl = effectivePreviewTyping,
+          cpLevel = tier.cpLevel,
+          modifier = Modifier.fillMaxWidth(),
+        )
 
         if (previewVideo.isNotBlank()) {
           LevelEntryVideoPreviewBox(
@@ -1875,18 +1890,16 @@ fun CpLevelTierDetailConfiguratorDialog(
                 )
               }
             }
-            if (previewTyping.isNotBlank()) {
-              OutlinedButton(
-                onClick = { onEquipCpCosmetic(null, if (equippedCpTypingLevel == tierLong) 0L else tierLong, null, null) },
-                modifier = Modifier.height(42.dp).testTag("equip_cp_typing_${tier.cpLevel}"),
-              ) {
-                Text(
-                  text = if (equippedCpTypingLevel == tierLong) "पट्टी सक्रिय ✓" else "पट्टी लगाएं",
-                  fontSize = 11.sp,
-                  color = SwarCyan,
-                  fontWeight = FontWeight.Bold,
-                )
-              }
+            OutlinedButton(
+              onClick = { onEquipCpCosmetic(null, if (equippedCpTypingLevel == tierLong) 0L else tierLong, null, null) },
+              modifier = Modifier.height(42.dp).testTag("equip_cp_typing_${tier.cpLevel}"),
+            ) {
+              Text(
+                text = if (equippedCpTypingLevel == tierLong) "पट्टी सक्रिय ✓" else "पट्टी लगाएं",
+                fontSize = 11.sp,
+                color = SwarCyan,
+                fontWeight = FontWeight.Bold,
+              )
             }
             if (previewVideo.isNotBlank()) {
               OutlinedButton(

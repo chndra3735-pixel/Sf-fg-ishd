@@ -702,6 +702,7 @@ fun GuestPreviewSwarRoomApp(
             blockedPreviewUids = blockedPreviewUids - uid
             scope.launch { snackbarHostState.showSnackbar("$name को अनब्लॉक किया गया।") }
           },
+          ownProfile = guestProfile,
         )
         BrowseTab.PROFILE -> ProfileScreen(
           profileState = UiState.Success(guestProfile.copy(coins = previewCoins)),
