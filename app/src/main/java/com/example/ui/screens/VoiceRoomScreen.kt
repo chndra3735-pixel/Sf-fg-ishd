@@ -423,6 +423,9 @@ fun VoiceRoomScreen(
   onRefreshAudioRouting: () -> Unit = {},
   svipConfigs: Map<Int, SvipTierConfig> = emptyMap(),
   rocketClockNowMs: Long = System.currentTimeMillis(),
+  isUploadingRechargeScreenshot: Boolean = false,
+  lastUploadedReceiptUrl: String = "",
+  onUploadPaymentScreenshot: ((Uri, WalletRechargePack?) -> Unit)? = null,
 ) {
   val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
   val coroutineScope = rememberCoroutineScope()
@@ -2589,6 +2592,9 @@ fun VoiceRoomScreen(
       isRechargingCoins = isRechargingCoins,
       onRechargePack = onRechargePack,
       currentUserNumericId = SwarUserIdentity.numericIdForAccount(currentUserId, currentUserEmail),
+      isUploadingScreenshot = isUploadingRechargeScreenshot,
+      lastUploadedScreenshotUrl = lastUploadedReceiptUrl,
+      onUploadPaymentScreenshot = onUploadPaymentScreenshot,
     )
   }
 

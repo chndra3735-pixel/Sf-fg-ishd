@@ -520,6 +520,9 @@ fun GiftPanelSheet(
   isRechargingCoins: Boolean = false,
   onRechargePack: ((WalletRechargePack) -> Unit)? = null,
   currentUserNumericId: String = "",
+  isUploadingScreenshot: Boolean = false,
+  lastUploadedScreenshotUrl: String = "",
+  onUploadPaymentScreenshot: ((Uri, WalletRechargePack?) -> Unit)? = null,
 ) {
   val categories = SwarCatalogDefaults.giftCategories
   var selectedCategoryIdx by remember { mutableIntStateOf(0) }
@@ -1165,6 +1168,9 @@ fun GiftPanelSheet(
       isProcessing = isRechargingCoins,
       onSelectPack = {},
       onDismiss = { showWalletRechargeDialog = false },
+      isUploadingScreenshot = isUploadingScreenshot,
+      lastUploadedScreenshotUrl = lastUploadedScreenshotUrl,
+      onUploadPaymentScreenshot = onUploadPaymentScreenshot,
     )
   }
 }

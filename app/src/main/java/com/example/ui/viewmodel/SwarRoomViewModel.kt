@@ -33,6 +33,7 @@ import com.example.data.model.GiftCatalogItem
 import com.example.data.model.GiftEvent
 import com.example.data.model.LevelTierConfig
 import com.example.data.model.MomentPost
+import com.example.data.model.RechargeScreenshotReceipt
 import com.example.data.model.RocketLaunchEvent
 import com.example.data.model.RocketTierConfig
 import com.example.data.model.RoomKickLog
@@ -49,6 +50,8 @@ import com.example.data.model.UserActivityLog
 import com.example.data.model.UserAuditProfile
 import com.example.data.model.UserProfile
 import com.example.data.model.VoiceRoom
+import com.example.data.model.WalletRechargePack
+import java.io.File
 import com.example.data.repository.AppUpdateInfo
 import com.example.data.repository.AuditDateLocationHelper
 import com.example.data.repository.CapturedLocationResult
@@ -178,6 +181,28 @@ class SwarRoomViewModel(
     } else {
       flowOf(emptyList())
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+  val adminRechargeReceipts: StateFlow<List<RechargeScreenshotReceipt>> =
+    if (isAdminUser) {
+      repository.observeRechargeReceiptsAsAdmin().catch { emit(emptyList()) }
+    } else {
+      flowOf(emptyList())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+  val myRechargeReceipts: StateFlow<List<RechargeScreenshotReceipt>> =
+    repository.observeMyRechargeReceipts(currentUserId)
+      .catch { emit(emptyList()) }
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+  private val _isUploadingRechargeScreenshot = MutableStateFlow(false)
+  val isUploadingRechargeScreenshot: StateFlow<Boolean> = _isUploadingRechargeScreenshot.asStateFlow()
+
+  private val _lastUploadedReceipt = MutableStateFlow<RechargeScreenshotReceipt?>(null)
+  val lastUploadedReceipt: StateFlow<RechargeScreenshotReceipt?> = _lastUploadedReceipt.asStateFlow()
+
+  fun clearLastUploadedReceipt() {
+    _lastUploadedReceipt.value = null
+  }
 
   private val _isSyncingCanonicalAccount = MutableStateFlow(
     SwarUserIdentity.isValidNormalizedEmail(currentUserEmail) && isEmailVerified
@@ -4810,6 +4835,95 @@ class SwarRoomViewModel(
       } finally {
         _isGrantingAdminCoins.value = false
       }
+    }
+  }
+
+  fun uploadRechargeScreenshot(
+    imageUri: Uri,
+    pack: WalletRechargePack? = null,
+    note: String = "",
+    deleteTempFileAfter: File? = null,
+  ) {
+    if (_isUploadingRechargeScreenshot.value) return
+    if (!supabaseStorage.isConfigured()) {
+      deleteTempFileAfter?.let { runCatching { it.delete() } }
+      _events.tryEmit("मीडिया स्टोरेज कॉन्फ़िगर नहीं है — स्क्रीनशॉट अपलोड नहीं हो सका।")
+      return
+    }
+    viewModelScope.launch {
+      _isUploadingRechargeScreenshot.value = true
+      try {
+        val uploadResult = supabaseStorage.uploadMediaFromUri(
+          uri = imageUri,
+          folder = "recharge_receipts",
+          uid = currentUserId,
+          isVideo = false,
+        )
+        val uploadedUrl = uploadResult.getOrElse { err ->
+          _events.tryEmit(err.message ?: "स्क्रीनशॉट अपलोड नहीं हो सका — कृपया दोबारा प्रयास करें।")
+          return@launch
+        }
+        val finalNote = note.trim().ifBlank {
+          if (deleteTempFileAfter != null) "शेयर शीट से अपलोड किया गया" else "गूगल बटुआ से अपलोड किया गया"
+        }
+        repository.submitRechargeReceipt(
+          profile = currentProfileOrDefault(),
+          userEmail = currentUserEmail,
+          screenshotUrl = uploadedUrl,
+          pack = pack,
+          note = finalNote,
+        ).onSuccess { receipt ->
+          _lastUploadedReceipt.value = receipt
+          _events.tryEmit(
+            "✅ पेमेंट स्क्रीनशॉट एडमिन पैनल में अपलोड हो गया! (ID: ${receipt.numericId})"
+          )
+        }.onFailure { err ->
+          _events.tryEmit(err.message ?: "स्क्रीनशॉट एडमिन पैनल तक भेजा नहीं जा सका।")
+        }
+      } finally {
+        _isUploadingRechargeScreenshot.value = false
+        deleteTempFileAfter?.let { file ->
+          withContext(Dispatchers.IO) { runCatching { file.delete() } }
+        }
+      }
+    }
+  }
+
+  fun markRechargeReceiptStatusAsAdmin(
+    receiptId: String,
+    status: String,
+    note: String? = null,
+  ) {
+    if (!isAdminUser) return
+    viewModelScope.launch {
+      repository.updateRechargeReceiptStatusAsAdmin(receiptId, status, note)
+        .onSuccess {
+          val msg = when (status) {
+            "credited" -> "✅ स्क्रीनशॉट 'पूर्ण / रिचार्ज हो गया' चिह्नित किया गया।"
+            "rejected" -> "स्क्रीनशॉट अस्वीकृत चिह्नित किया गया।"
+            else -> "स्क्रीनशॉट स्टेटस अपडेट हो गया।"
+          }
+          _events.tryEmit(msg)
+        }
+        .onFailure { err ->
+          _events.tryEmit(err.message ?: "स्टेटस अपडेट करने में त्रुटि हुई।")
+        }
+    }
+  }
+
+  fun deleteRechargeReceiptAsAdmin(receipt: RechargeScreenshotReceipt) {
+    if (!isAdminUser) return
+    viewModelScope.launch {
+      repository.deleteRechargeReceiptAsAdmin(receipt.id)
+        .onSuccess {
+          if (receipt.screenshotUrl.isNotBlank()) {
+            runCatching { supabaseStorage.deleteMediaByPublicUrl(receipt.screenshotUrl) }
+          }
+          _events.tryEmit("🗑️ स्क्रीनशॉट (ID: ${receipt.numericId}) एडमिन पैनल से हटाया गया।")
+        }
+        .onFailure { err ->
+          _events.tryEmit(err.message ?: "स्क्रीनशॉट हटाने में त्रुटि हुई।")
+        }
     }
   }
 

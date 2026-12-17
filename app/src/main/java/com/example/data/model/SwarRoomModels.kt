@@ -537,6 +537,25 @@ data class RocketTierConfig(
   @ServerTimestamp val updatedAt: Timestamp? = null,
 )
 
+@androidx.annotation.Keep
+@IgnoreExtraProperties
+data class RechargeScreenshotReceipt(
+  @DocumentId val id: String = "",
+  val userId: String = "",
+  val numericId: String = "",
+  val displayName: String = "",
+  val userEmail: String = "",
+  val avatarUrl: String = "",
+  val screenshotUrl: String = "",
+  val packId: String = "",
+  val packLabel: String = "",
+  val note: String = "",
+  val status: String = "pending",
+  val creditedByUid: String = "",
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
 object SwarCatalogDefaults {
   const val LUCKY_CP_CATEGORY = "लकी"
   const val LOVE_CP_EMOJI_CATEGORY = "प्यार"

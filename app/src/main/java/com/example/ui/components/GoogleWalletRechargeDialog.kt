@@ -3,7 +3,11 @@ package com.example.ui.components
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -20,6 +24,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -35,6 +40,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -64,6 +70,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -72,6 +79,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
 import com.example.data.model.WalletPackArtworkTier
 import com.example.data.model.WalletRechargeCatalog
 import com.example.data.model.WalletRechargePack
@@ -85,11 +93,33 @@ fun GoogleWalletRechargeDialog(
   isProcessing: Boolean = false,
   onSelectPack: (WalletRechargePack) -> Unit = {},
   onDismiss: () -> Unit,
+  isUploadingScreenshot: Boolean = false,
+  lastUploadedScreenshotUrl: String = "",
+  onUploadPaymentScreenshot: ((Uri, WalletRechargePack?) -> Unit)? = null,
 ) {
   val context = LocalContext.current
   var infoPack by remember { mutableStateOf<WalletRechargePack?>(null) }
   var pendingCustomerPack by remember { mutableStateOf<WalletRechargePack?>(null) }
+  var pendingPackForPicker by remember { mutableStateOf<WalletRechargePack?>(null) }
   var lastCreditedPack by remember { mutableStateOf<WalletRechargePack?>(null) }
+
+  val screenshotPickerLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.PickVisualMedia(),
+    onResult = { uri ->
+      val chosenPack = pendingPackForPicker
+      pendingPackForPicker = null
+      if (uri != null) {
+        onUploadPaymentScreenshot?.invoke(uri, chosenPack)
+      }
+    },
+  )
+
+  val launchScreenshotPicker: (WalletRechargePack?) -> Unit = { pack ->
+    pendingPackForPicker = pack
+    screenshotPickerLauncher.launch(
+      PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+    )
+  }
 
   val copyIdAction: (String) -> Unit = { idToCopy ->
     if (idToCopy.isNotBlank()) {
@@ -286,6 +316,79 @@ fun GoogleWalletRechargeDialog(
                     }
                   }
                 }
+                if (onUploadPaymentScreenshot != null) {
+                  Button(
+                    onClick = { launchScreenshotPicker(null) },
+                    enabled = !isUploadingScreenshot,
+                    colors = ButtonDefaults.buttonColors(
+                      containerColor = Color(0xFF0B72E7),
+                      contentColor = Color.White,
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .heightIn(min = 48.dp)
+                      .testTag("customer_share_screenshot_button"),
+                  ) {
+                    if (isUploadingScreenshot) {
+                      CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = Color.White,
+                      )
+                      Spacer(modifier = Modifier.width(8.dp))
+                      Text("स्क्रीनशॉट एडमिन पैनल में जा रहा है...", fontWeight = FontWeight.Bold)
+                    } else {
+                      Icon(
+                        imageVector = Icons.Filled.Share,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                      )
+                      Spacer(modifier = Modifier.width(8.dp))
+                      Text(
+                        text = "पेमेंट स्क्रीनशॉट शेयर / अपलोड करें",
+                        fontWeight = FontWeight.ExtraBold,
+                      )
+                    }
+                  }
+                  Text(
+                    text = "GPay/PhonePe से पेमेंट के बाद Android Share दबाकर भी सीधे 'SwarRoom' चुन सकते हैं — आपकी ID के साथ स्क्रीनशॉट एडमिन पैनल में दिख जाएगा।",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFF7D5A20),
+                  )
+                  if (lastUploadedScreenshotUrl.isNotBlank()) {
+                    Surface(
+                      shape = RoundedCornerShape(10.dp),
+                      color = Color(0xFFEAF9EF),
+                      modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, Color(0xFFA5E2BA), RoundedCornerShape(10.dp))
+                        .testTag("customer_receipt_uploaded_banner"),
+                    ) {
+                      Row(
+                        modifier = Modifier.padding(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                      ) {
+                        AsyncImage(
+                          model = lastUploadedScreenshotUrl,
+                          contentDescription = "अपलोड पेमेंट स्क्रीनशॉट",
+                          contentScale = ContentScale.Crop,
+                          modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(8.dp)),
+                        )
+                        Text(
+                          text = "✅ स्क्रीनशॉट ID ($userNumericId) के साथ एडमिन पैनल में अपलोड हो गया!",
+                          style = MaterialTheme.typography.labelSmall,
+                          color = Color(0xFF145E2C),
+                          fontWeight = FontWeight.Bold,
+                          modifier = Modifier.weight(1f),
+                        )
+                      }
+                    }
+                  }
+                }
               }
             }
           }
@@ -433,23 +536,44 @@ fun GoogleWalletRechargeDialog(
         }
       },
       confirmButton = {
-        if (userNumericId.isNotBlank()) {
-          Button(
-            onClick = {
-              copyIdAction(userNumericId)
-              pendingCustomerPack = null
-            },
-            colors = ButtonDefaults.buttonColors(
-              containerColor = Color(0xFF5C8CFF),
-              contentColor = Color.White,
-            ),
-            modifier = Modifier.testTag("customer_recharge_copy_id_button"),
-          ) {
-            Text("ID कॉपी करें", fontWeight = FontWeight.Bold)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          if (onUploadPaymentScreenshot != null) {
+            Button(
+              onClick = {
+                val chosen = activeCustomerPack
+                pendingCustomerPack = null
+                launchScreenshotPicker(chosen)
+              },
+              enabled = !isUploadingScreenshot,
+              colors = ButtonDefaults.buttonColors(
+                containerColor = Color(0xFF0B72E7),
+                contentColor = Color.White,
+              ),
+              modifier = Modifier.testTag("customer_pack_upload_screenshot_button"),
+            ) {
+              Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(modifier = Modifier.width(6.dp))
+              Text("स्क्रीनशॉट भेजें", fontWeight = FontWeight.Bold)
+            }
           }
-        } else {
-          Button(onClick = { pendingCustomerPack = null }) {
-            Text("ठीक है")
+          if (userNumericId.isNotBlank()) {
+            Button(
+              onClick = {
+                copyIdAction(userNumericId)
+                pendingCustomerPack = null
+              },
+              colors = ButtonDefaults.buttonColors(
+                containerColor = Color(0xFF5C8CFF),
+                contentColor = Color.White,
+              ),
+              modifier = Modifier.testTag("customer_recharge_copy_id_button"),
+            ) {
+              Text("ID कॉपी करें", fontWeight = FontWeight.Bold)
+            }
+          } else {
+            Button(onClick = { pendingCustomerPack = null }) {
+              Text("ठीक है")
+            }
           }
         }
       },

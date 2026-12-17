@@ -1322,5 +1322,50 @@ service cloud.firestore {
       allow update: if false;
       allow delete: if isAdmin() && isValidId(rechargeId);
     }
+
+    // 21. User Recharge Payment Screenshot Receipts (shared via Android Share Sheet or Wallet)
+    function isValidRechargeReceipt(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.numericId is string && data.numericId.matches('^[0-9]{10}$') &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40 &&
+             data.userEmail is string && data.userEmail.size() <= 120 &&
+             data.avatarUrl is string && data.avatarUrl.size() <= 600 &&
+             data.screenshotUrl is string && data.screenshotUrl.size() >= 8 && data.screenshotUrl.size() <= 800 &&
+             data.packId is string && data.packId.size() <= 40 &&
+             data.packLabel is string && data.packLabel.size() <= 80 &&
+             data.note is string && data.note.size() <= 200 &&
+             data.status in ['pending', 'credited', 'rejected'] &&
+             data.creditedByUid is string && data.creditedByUid.size() <= 128 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /recharge_receipts/{receiptId} {
+      allow get: if isSignedIn() && isValidId(receiptId) &&
+                    (isAdmin() || resource == null || resource.data.userId == request.auth.uid);
+      allow list: if isSignedIn() &&
+                     (isAdmin() || resource.data.userId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(receiptId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().status == 'pending' &&
+                       incoming().creditedByUid == '' &&
+                       incoming().keys().hasAll(['userId', 'numericId', 'displayName', 'userEmail', 'avatarUrl', 'screenshotUrl', 'packId', 'packLabel', 'note', 'status', 'creditedByUid', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'numericId', 'displayName', 'userEmail', 'avatarUrl', 'screenshotUrl', 'packId', 'packLabel', 'note', 'status', 'creditedByUid', 'createdAt', 'updatedAt']) &&
+                       isValidRechargeReceipt(incoming());
+
+      allow update: if isAdmin() &&
+                       isValidId(receiptId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().numericId == existing().numericId &&
+                       incoming().screenshotUrl == existing().screenshotUrl &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().creditedByUid == request.auth.uid &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'creditedByUid', 'note', 'updatedAt']) &&
+                       isValidRechargeReceipt(incoming());
+
+      allow delete: if isAdmin() && isValidId(receiptId);
+    }
   }
 }

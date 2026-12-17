@@ -513,6 +513,27 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "numericId", "displayName", "amountInr", "bonusCoinsGranted", "previousSvipLevel", "newSvipLevel", "cycleStartMs", "cycleEndMs", "actorUid", "note", "createdAt"]
+    },
+    "RechargeReceipt": {
+      "title": "RechargeReceipt",
+      "description": "User-uploaded payment screenshot receipt shared to SwarRoom with uploader 10-digit ID for admin verification and coin credit.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "numericId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "avatarUrl": { "type": "string" },
+        "screenshotUrl": { "type": "string" },
+        "packId": { "type": "string" },
+        "packLabel": { "type": "string" },
+        "note": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "credited", "rejected"] },
+        "creditedByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "numericId", "displayName", "userEmail", "avatarUrl", "screenshotUrl", "packId", "packLabel", "note", "status", "creditedByUid", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -623,6 +644,10 @@
     "/svip_recharges/{rechargeId}": {
       "schema": { "$ref": "#/entities/SvipRechargeRecord" },
       "description": "Verified INR recharge audit log driving user SVIP 1-5 tiers and 30-day cycles."
+    },
+    "/recharge_receipts/{receiptId}": {
+      "schema": { "$ref": "#/entities/RechargeReceipt" },
+      "description": "User-shared recharge payment screenshots tagged with uploader numeric ID for admin review and coin recharge."
     }
   }
 }

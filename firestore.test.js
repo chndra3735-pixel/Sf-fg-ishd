@@ -2112,6 +2112,88 @@ test("Gift sender atomically credits exact 30% Diamonds to recipient (70% system
   );
 });
 
+// 23. Shared Recharge Payment Screenshots (recharge_receipts): user submission with ID, privacy isolation & Admin moderation
+test("Users submit pending recharge_receipts with their 10-digit ID; non-admins cannot read/approve others; verified admin lists, credits & deletes", async () => {
+  const verifiedAdmin = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const alice = testEnv.authenticatedContext(ALICE_UID, {
+    email: "alice@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const bob = testEnv.authenticatedContext(BOB_UID, {
+    email: "bob@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const unauth = testEnv.unauthenticatedContext().firestore();
+
+  const validReceipt = {
+    userId: ALICE_UID,
+    numericId: "4829103756",
+    displayName: "Aarav Sharma",
+    userEmail: "alice@gmail.com",
+    avatarUrl: "",
+    screenshotUrl: "https://proj.supabase.co/storage/v1/object/public/swarroom-media/recharge_receipts/r1.jpg",
+    packId: "pack_60",
+    packLabel: "₹60 (6,000 कॉइंस)",
+    note: "शेयर शीट से भेजा गया स्क्रीनशॉट",
+    status: "pending",
+    creditedByUid: "",
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  // Unauthenticated, cross-UID spoof, invalid numericId, or pre-credited create MUST fail
+  await assertFails(unauth.collection("recharge_receipts").doc("rcpt_1").set(validReceipt));
+  await assertFails(bob.collection("recharge_receipts").doc("rcpt_spoof").set(validReceipt));
+  await assertFails(
+    alice.collection("recharge_receipts").doc("rcpt_bad_id").set({
+      ...validReceipt,
+      numericId: "12345",
+    })
+  );
+  await assertFails(
+    alice.collection("recharge_receipts").doc("rcpt_bad_status").set({
+      ...validReceipt,
+      status: "credited",
+      creditedByUid: ALICE_UID,
+    })
+  );
+
+  // Alice creates valid pending screenshot receipt with her 10-digit ID
+  await assertSucceeds(alice.collection("recharge_receipts").doc("rcpt_1").set(validReceipt));
+
+  // Alice can read/list her own receipts; Bob CANNOT read Alice's receipt or list all receipts
+  await assertSucceeds(alice.collection("recharge_receipts").doc("rcpt_1").get());
+  await assertSucceeds(alice.collection("recharge_receipts").where("userId", "==", ALICE_UID).get());
+  await assertFails(bob.collection("recharge_receipts").doc("rcpt_1").get());
+  await assertFails(bob.collection("recharge_receipts").get());
+
+  // Non-admin Alice or Bob CANNOT approve/update or delete the receipt
+  await assertFails(
+    alice.collection("recharge_receipts").doc("rcpt_1").update({
+      status: "credited",
+      creditedByUid: ALICE_UID,
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertFails(alice.collection("recharge_receipts").doc("rcpt_1").delete());
+  await assertFails(bob.collection("recharge_receipts").doc("rcpt_1").delete());
+
+  // Verified Admin CAN list all uploaded screenshots, mark as credited, and delete
+  await assertSucceeds(verifiedAdmin.collection("recharge_receipts").get());
+  await assertSucceeds(
+    verifiedAdmin.collection("recharge_receipts").doc("rcpt_1").update({
+      status: "credited",
+      creditedByUid: ADMIN_UID,
+      note: "₹60 पैक क्रेडिट किया गया",
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertSucceeds(verifiedAdmin.collection("recharge_receipts").doc("rcpt_1").delete());
+});
+
 
 
 

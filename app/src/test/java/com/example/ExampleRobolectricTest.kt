@@ -5179,4 +5179,132 @@ class ExampleRobolectricTest {
     assertTrue(composeTestRule.onAllNodesWithText("70%", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
     assertTrue(composeTestRule.onAllNodesWithText("सिस्टम कट", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
   }
+
+  @Test
+  fun `share intent extracts shared image uri and resolves main activity for image send`() {
+    val sampleUri = Uri.parse("content://com.google.android.apps.nbu.paisa.user.fileprovider/receipts/pay123.png")
+    val sendExtraIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+      type = "image/png"
+      putExtra(android.content.Intent.EXTRA_STREAM, sampleUri)
+    }
+    assertEquals(sampleUri, extractSharedImageUri(sendExtraIntent))
+
+    val clipUri = Uri.parse("content://com.phonepe.app.provider/share/screenshot.jpg")
+    val sendClipIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+      type = "image/*"
+      clipData = android.content.ClipData.newRawUri("receipt", clipUri)
+    }
+    assertEquals(clipUri, extractSharedImageUri(sendClipIntent))
+
+    val textShareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+      type = "text/plain"
+      putExtra(android.content.Intent.EXTRA_TEXT, "hello")
+    }
+    assertNull(extractSharedImageUri(textShareIntent))
+
+    val viewIntent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+      type = "image/jpeg"
+      putExtra(android.content.Intent.EXTRA_STREAM, sampleUri)
+    }
+    assertNull(extractSharedImageUri(viewIntent))
+
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val resolveList = context.packageManager.queryIntentActivities(
+      android.content.Intent(android.content.Intent.ACTION_SEND).apply { type = "image/*" },
+      0,
+    )
+    assertTrue(
+      "MainActivity should be registered in AndroidManifest for ACTION_SEND image/*",
+      resolveList.any { it.activityInfo?.name == MainActivity::class.java.name },
+    )
+  }
+
+  @Test
+  fun `customer wallet dialog exposes share screenshot button uploaded banner and pack dialog screenshot cta`() {
+    val userId = "8877665544"
+    composeTestRule.setContent {
+      SwarRoomTheme {
+        com.example.ui.components.GoogleWalletRechargeDialog(
+          currentCoins = 12_500L,
+          userNumericId = userId,
+          isAdminDirectCreditMode = false,
+          onDismiss = {},
+          isUploadingScreenshot = false,
+          lastUploadedScreenshotUrl = "https://cdn.example.com/recharge_receipts/u_1/pay.jpg",
+          onUploadPaymentScreenshot = { _, _ -> },
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("customer_share_screenshot_button").assertIsDisplayed().assertIsEnabled()
+    composeTestRule.onNodeWithTag("customer_receipt_uploaded_banner").assertIsDisplayed()
+    composeTestRule.onAllNodesWithText(userId, substring = true).onFirst().assertExists()
+
+    composeTestRule.onNodeWithTag("recharge_pack_card_${com.example.data.model.WalletRechargeCatalog.packs.first().id}").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("customer_recharge_admin_notice_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("customer_pack_upload_screenshot_button").assertIsDisplayed().assertIsEnabled()
+  }
+
+  @Test
+  fun `admin user audit dialog displays recharge screenshots with uploader numeric id and actions`() {
+    val uploaderNumericId = SwarUserIdentity.numericIdForUid("u_payer_1")
+    val receipt = com.example.data.model.RechargeScreenshotReceipt(
+      id = "rcpt_1",
+      userId = "u_payer_1",
+      numericId = uploaderNumericId,
+      displayName = "रोहित पेमेंट",
+      userEmail = "rohit@gmail.com",
+      screenshotUrl = "https://cdn.example.com/recharge_receipts/u_payer_1/receipt.jpg",
+      packLabel = "42,000 कॉइंस (₹500)",
+      note = "Android Share से भेजा गया स्क्रीनशॉट",
+      status = "pending",
+    )
+    var lookedUpId = ""
+    var markedCredited: Pair<String, String>? = null
+    var deletedReceiptId = ""
+
+    composeTestRule.setContent {
+      SwarRoomTheme {
+        com.example.ui.components.AdminUserAuditDialog(
+          auditProfiles = emptyList(),
+          activityLogs = emptyList(),
+          isPurgingExpired = false,
+          onPurgeExpiredLogs = {},
+          onToggleUserBlock = { _, _, _ -> },
+          onDismiss = {},
+          onLookupCoinTargetById = { lookedUpId = it },
+          rechargeReceipts = listOf(receipt),
+          onUpdateReceiptStatus = { id, status -> markedCredited = id to status },
+          onDeleteReceipt = { deletedReceiptId = it.id },
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("admin_recharge_receipts_card").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("admin_receipt_item_rcpt_1").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("admin_receipt_numeric_id_rcpt_1").assertIsDisplayed()
+    composeTestRule.onNode(
+      hasText("ID: $uploaderNumericId") and hasAnyAncestor(hasTestTag("admin_receipt_numeric_id_rcpt_1")),
+      useUnmergedTree = true,
+    ).assertIsDisplayed()
+
+    // Mark credited & delete callbacks
+    composeTestRule.onNodeWithTag("admin_receipt_mark_credited_rcpt_1").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals("rcpt_1" to "credited", markedCredited)
+
+    composeTestRule.onNodeWithTag("admin_receipt_delete_rcpt_1").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals("rcpt_1", deletedReceiptId)
+
+    // Opening recharge packs from receipt pre-fills uploader ID and enters admin direct credit mode
+    composeTestRule.onNodeWithTag("admin_receipt_open_packs_rcpt_1").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(uploaderNumericId, lookedUpId)
+    composeTestRule.onNodeWithTag("google_wallet_recharge_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("google_wallet_admin_target_banner").assertIsDisplayed()
+    composeTestRule.onAllNodesWithText(uploaderNumericId, substring = true).onFirst().assertExists()
+  }
 }

@@ -42,10 +42,12 @@ import androidx.compose.material.icons.filled.MeetingRoom
 import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Photo
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -93,6 +95,7 @@ import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.data.model.AdminCoinGrantSummary
 import com.example.data.model.AdminLevelUpdateSummary
+import com.example.data.model.RechargeScreenshotReceipt
 import com.example.data.model.SvipSystem
 import com.example.data.model.SwarUserIdentity
 import com.example.data.model.UserActivityLog
@@ -251,6 +254,9 @@ fun AdminUserAuditDialog(
   onRechargeWalletPackById: (numericId: String, pack: WalletRechargePack) -> Unit = { id, pack ->
     onGrantCoinsById(id, pack.coins.toString())
   },
+  rechargeReceipts: List<RechargeScreenshotReceipt> = emptyList(),
+  onUpdateReceiptStatus: (receiptId: String, status: String) -> Unit = { _, _ -> },
+  onDeleteReceipt: (RechargeScreenshotReceipt) -> Unit = {},
 ) {
   var searchQuery by remember { mutableStateOf("") }
   var selectedDateKey by remember { mutableStateOf<String?>(null) }
@@ -493,6 +499,20 @@ fun AdminUserAuditDialog(
               usersListState.scrollToItem(0)
             }
           }
+          val displayedReceipts = remember(rechargeReceipts, searchQuery) {
+            val q = searchQuery.trim().lowercase()
+            if (q.isBlank()) {
+              rechargeReceipts
+            } else {
+              rechargeReceipts.filter { r ->
+                r.numericId.lowercase().contains(q) ||
+                  r.displayName.lowercase().contains(q) ||
+                  r.userEmail.lowercase().contains(q) ||
+                  r.packLabel.lowercase().contains(q) ||
+                  r.note.lowercase().contains(q)
+              }
+            }
+          }
           LazyColumn(
             state = usersListState,
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
@@ -501,6 +521,25 @@ fun AdminUserAuditDialog(
               .fillMaxSize()
               .testTag("audit_users_lazy_list"),
           ) {
+            if (searchQuery.isBlank() || displayedReceipts.isNotEmpty()) {
+              item(key = "admin_recharge_receipts_card_top") {
+                AdminRechargeReceiptsCard(
+                  receipts = displayedReceipts,
+                  onPreviewImage = { previewImageUrl = it },
+                  onFillIdAndOpenPacks = { receipt ->
+                    coinIdInput = receipt.numericId
+                    if (lastCoinGrantSummary?.numericId != receipt.numericId) {
+                      onLookupCoinTargetById(receipt.numericId)
+                    }
+                    rechargePacksTarget = receipt.numericId to receipt.displayName
+                  },
+                  onMarkCredited = { receipt ->
+                    onUpdateReceiptStatus(receipt.id, "credited")
+                  },
+                  onDeleteReceipt = onDeleteReceipt,
+                )
+              }
+            }
             if (searchQuery.isBlank() || displayedUsers.isEmpty()) {
               item(key = "admin_coin_topup_card_top") {
                 AdminCoinTopUpCard(
@@ -1053,6 +1092,279 @@ private fun AuditMiniStatPill(
       overflow = TextOverflow.Ellipsis,
       modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
     )
+  }
+}
+
+@Composable
+private fun AdminRechargeReceiptsCard(
+  receipts: List<RechargeScreenshotReceipt>,
+  onPreviewImage: (String) -> Unit,
+  onFillIdAndOpenPacks: (RechargeScreenshotReceipt) -> Unit,
+  onMarkCredited: (RechargeScreenshotReceipt) -> Unit,
+  onDeleteReceipt: (RechargeScreenshotReceipt) -> Unit,
+) {
+  val pendingCount = receipts.count { it.status == "pending" }
+  Card(
+    shape = RoundedCornerShape(16.dp),
+    colors = CardDefaults.cardColors(containerColor = Color.White),
+    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+    modifier = Modifier
+      .fillMaxWidth()
+      .border(1.2.dp, Color(0xFF0B72E7).copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+      .testTag("admin_recharge_receipts_card"),
+  ) {
+    Column(
+      modifier = Modifier.padding(14.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Surface(
+          shape = CircleShape,
+          color = Color(0xFFE7F2FF),
+          modifier = Modifier.size(34.dp),
+        ) {
+          Box(contentAlignment = Alignment.Center) {
+            Icon(
+              imageVector = Icons.AutoMirrored.Filled.ReceiptLong,
+              contentDescription = null,
+              tint = Color(0xFF0B72E7),
+              modifier = Modifier.size(20.dp),
+            )
+          }
+        }
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = "रिचार्ज पेमेंट स्क्रीनशॉट (${receipts.size})",
+            style = MaterialTheme.typography.titleSmall,
+            color = Color(0xFF171A23),
+            fontWeight = FontWeight.ExtraBold,
+          )
+          Text(
+            text = "पेमेंट के बाद शेयर किए गए स्क्रीनशॉट व यूज़र की 10-अंकीय ID यहाँ दिखती है",
+            style = MaterialTheme.typography.labelSmall,
+            color = Color(0xFF5D657A),
+          )
+        }
+        if (pendingCount > 0) {
+          Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = Color(0xFFFFEDE8),
+          ) {
+            Text(
+              text = "$pendingCount लंबित",
+              style = MaterialTheme.typography.labelSmall,
+              color = Color(0xFFB3261E),
+              fontWeight = FontWeight.ExtraBold,
+              modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+            )
+          }
+        }
+      }
+
+      if (receipts.isEmpty()) {
+        Surface(
+          shape = RoundedCornerShape(12.dp),
+          color = Color(0xFFF6F8FC),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Text(
+            text = "अभी तक कोई पेमेंट स्क्रीनशॉट प्राप्त नहीं हुआ है। जब कोई यूज़र पेमेंट स्क्रीनशॉट 'SwarRoom' पर शेयर करेगा, तो फ़ोटो और उसकी 10-अंकीय ID तुरंत यहाँ दिखेगी।",
+            style = MaterialTheme.typography.labelSmall,
+            color = Color(0xFF5D657A),
+            modifier = Modifier.padding(10.dp),
+          )
+        }
+      } else {
+        receipts.forEach { receipt ->
+          val isCredited = receipt.status == "credited"
+          val statusBg = if (isCredited) Color(0xFFEAF9EF) else Color(0xFFFFF4DC)
+          val statusFg = if (isCredited) Color(0xFF145E2C) else Color(0xFF8A5400)
+          val statusLabel = when (receipt.status) {
+            "credited" -> "रिचार्ज पूर्ण ✓"
+            "rejected" -> "अस्वीकृत"
+            else -> "जांच बाकी"
+          }
+          val timeLabel = receipt.createdAt?.toDate()?.time?.let {
+            AuditDateLocationHelper.formatTimeDisplay(it)
+          }.orEmpty()
+
+          Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = Color(0xFFF8FAFE),
+            modifier = Modifier
+              .fillMaxWidth()
+              .border(1.dp, Color(0xFFE1E8F5), RoundedCornerShape(14.dp))
+              .testTag("admin_receipt_item_${receipt.id}"),
+          ) {
+            Column(
+              modifier = Modifier.padding(10.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.Top,
+              ) {
+                Box(
+                  modifier = Modifier
+                    .size(width = 78.dp, height = 104.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFFE6ECF7))
+                    .border(1.dp, Color(0xFFCBD6EB), RoundedCornerShape(10.dp))
+                    .clickable { onPreviewImage(receipt.screenshotUrl) }
+                    .testTag("admin_receipt_image_${receipt.id}"),
+                  contentAlignment = Alignment.Center,
+                ) {
+                  AsyncImage(
+                    model = receipt.screenshotUrl,
+                    contentDescription = "${receipt.displayName} का रिचार्ज स्क्रीनशॉट",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                  )
+                }
+
+                Column(
+                  modifier = Modifier.weight(1f),
+                  verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                  ) {
+                    Text(
+                      text = receipt.displayName.ifBlank { "Swar User" },
+                      style = MaterialTheme.typography.titleSmall,
+                      color = Color(0xFF171A23),
+                      fontWeight = FontWeight.ExtraBold,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                      modifier = Modifier.weight(1f),
+                    )
+                    Surface(
+                      shape = RoundedCornerShape(999.dp),
+                      color = statusBg,
+                    ) {
+                      Text(
+                        text = statusLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = statusFg,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                      )
+                    }
+                  }
+
+                  Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color(0xFFEDF4FF),
+                    modifier = Modifier.testTag("admin_receipt_numeric_id_${receipt.id}"),
+                  ) {
+                    Text(
+                      text = "ID: ${receipt.numericId}",
+                      style = MaterialTheme.typography.labelMedium,
+                      color = Color(0xFF0A4DA2),
+                      fontWeight = FontWeight.ExtraBold,
+                      modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                  }
+
+                  if (receipt.userEmail.isNotBlank()) {
+                    Text(
+                      text = receipt.userEmail,
+                      style = MaterialTheme.typography.labelSmall,
+                      color = Color(0xFF5D657A),
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
+
+                  if (receipt.packLabel.isNotBlank()) {
+                    Text(
+                      text = "पैक: ${receipt.packLabel}",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = Color(0xFF4527A0),
+                      fontWeight = FontWeight.Bold,
+                    )
+                  }
+
+                  val metaLine = listOf(receipt.note, timeLabel)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" • ")
+                  if (metaLine.isNotBlank()) {
+                    Text(
+                      text = metaLine,
+                      style = MaterialTheme.typography.labelSmall,
+                      color = Color(0xFF6B7388),
+                      maxLines = 2,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
+                }
+              }
+
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Button(
+                  onClick = { onFillIdAndOpenPacks(receipt) },
+                  colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFF537FE7),
+                    contentColor = Color.White,
+                  ),
+                  shape = RoundedCornerShape(10.dp),
+                  contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                  modifier = Modifier
+                    .weight(1f)
+                    .testTag("admin_receipt_open_packs_${receipt.id}"),
+                ) {
+                  Icon(Icons.Filled.MonetizationOn, contentDescription = null, modifier = Modifier.size(16.dp))
+                  Spacer(modifier = Modifier.width(4.dp))
+                  Text("रिचार्ज पैकेट खोलें", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.ExtraBold)
+                }
+
+                if (!isCredited) {
+                  OutlinedButton(
+                    onClick = { onMarkCredited(receipt) },
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    modifier = Modifier.testTag("admin_receipt_mark_credited_${receipt.id}"),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Filled.CheckCircle,
+                      contentDescription = null,
+                      tint = Color(0xFF1B873F),
+                      modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("पूर्ण ✓", color = Color(0xFF1B873F), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                  }
+                }
+
+                IconButton(
+                  onClick = { onDeleteReceipt(receipt) },
+                  modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("admin_receipt_delete_${receipt.id}"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Filled.DeleteForever,
+                    contentDescription = "स्क्रीनशॉट हटाएं",
+                    tint = SwarCoral,
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+    }
   }
 }
 

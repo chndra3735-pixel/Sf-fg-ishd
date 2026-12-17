@@ -97,6 +97,7 @@ import com.example.data.model.CpRelationship
 import com.example.data.model.DiamondExchangeResult
 import com.example.data.model.GiftCatalogItem
 import com.example.data.model.LevelTierConfig
+import com.example.data.model.RechargeScreenshotReceipt
 import com.example.data.model.SvipRechargeRecord
 import com.example.data.model.SvipSystem
 import com.example.data.model.SvipTierConfig
@@ -259,6 +260,12 @@ fun ProfileScreen(
   lastDiamondExchange: DiamondExchangeResult? = null,
   onExchangeDiamonds: (Long) -> Unit = {},
   onClearLastDiamondExchange: () -> Unit = {},
+  isUploadingRechargeScreenshot: Boolean = false,
+  lastUploadedReceiptUrl: String = "",
+  onUploadPaymentScreenshot: ((Uri, WalletRechargePack?) -> Unit)? = null,
+  adminRechargeReceipts: List<RechargeScreenshotReceipt> = emptyList(),
+  onUpdateRechargeReceiptStatus: (receiptId: String, status: String) -> Unit = { _, _ -> },
+  onDeleteRechargeReceipt: (RechargeScreenshotReceipt) -> Unit = {},
 ) {
   var showEditDialog by remember { mutableStateOf(false) }
   var showWalletDialog by remember { mutableStateOf(false) }
@@ -893,6 +900,9 @@ fun ProfileScreen(
       isProcessing = isRechargingCoins,
       onSelectPack = {},
       onDismiss = { showWalletDialog = false },
+      isUploadingScreenshot = isUploadingRechargeScreenshot,
+      lastUploadedScreenshotUrl = lastUploadedReceiptUrl,
+      onUploadPaymentScreenshot = onUploadPaymentScreenshot,
     )
   }
 
@@ -1041,6 +1051,9 @@ fun ProfileScreen(
           onGrantAdminCoinsById(id, pack.coins.toString())
         }
       },
+      rechargeReceipts = adminRechargeReceipts,
+      onUpdateReceiptStatus = onUpdateRechargeReceiptStatus,
+      onDeleteReceipt = onDeleteRechargeReceipt,
     )
   }
 

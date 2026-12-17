@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
@@ -19,6 +20,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -54,8 +56,10 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -67,6 +71,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -82,6 +87,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -89,10 +95,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
+import java.util.UUID
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -161,7 +170,21 @@ private fun ensureFirebaseAuth(context: Context): FirebaseAuth? {
   }.getOrNull()
 }
 
+internal fun extractSharedImageUri(intent: Intent?): Uri? {
+  if (intent == null || intent.action != Intent.ACTION_SEND) return null
+  val mime = intent.type.orEmpty()
+  if (!mime.startsWith("image/", ignoreCase = true) && mime != "*/*") return null
+  val streamUri = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+  if (streamUri != null) return streamUri
+  val clipCount = intent.clipData?.itemCount ?: 0
+  if (clipCount > 0) {
+    return intent.clipData?.getItemAt(0)?.uri
+  }
+  return null
+}
+
 class MainActivity : ComponentActivity() {
+  private val _pendingSharedReceipt = MutableStateFlow<Pair<Uri, File>?>(null)
   private var isSeatServiceBound = false
   private val seatServiceConnection = object : ServiceConnection {
     override fun onServiceConnected(name: ComponentName?, service: IBinder?) {}
@@ -170,8 +193,31 @@ class MainActivity : ComponentActivity() {
     }
   }
 
+  private fun handleIncomingShareIntent(incomingIntent: Intent?) {
+    val sourceUri = extractSharedImageUri(incomingIntent) ?: return
+    incomingIntent?.action = null
+    incomingIntent?.removeExtra(Intent.EXTRA_STREAM)
+    val appCtx = applicationContext
+    lifecycleScope.launch(Dispatchers.IO) {
+      val cachedFile = runCatching {
+        val tempFile = File(appCtx.cacheDir, "shared_receipt_${UUID.randomUUID()}.jpg")
+        appCtx.contentResolver.openInputStream(sourceUri)?.use { input ->
+          tempFile.outputStream().use { output -> input.copyTo(output) }
+        }
+        if (tempFile.exists() && tempFile.length() > 0L) tempFile else {
+          runCatching { tempFile.delete() }
+          null
+        }
+      }.getOrNull()
+      if (cachedFile != null) {
+        _pendingSharedReceipt.value = Uri.fromFile(cachedFile) to cachedFile
+      }
+    }
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    handleIncomingShareIntent(intent)
     val appCtx = applicationContext
     Coil.setImageLoader {
       ImageLoader.Builder(appCtx)
@@ -221,10 +267,20 @@ class MainActivity : ComponentActivity() {
       ),
     )
     setContent {
+      val pendingSharedReceipt by _pendingSharedReceipt.collectAsStateWithLifecycle()
       SwarRoomTheme {
-        SwarRoomAppRoot()
+        SwarRoomAppRoot(
+          pendingSharedReceipt = pendingSharedReceipt,
+          onConsumePendingSharedReceipt = { _pendingSharedReceipt.value = null },
+        )
       }
     }
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    handleIncomingShareIntent(intent)
   }
 
   override fun onDestroy() {
@@ -242,6 +298,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun SwarRoomAppRoot(
   firebaseAuthProvider: ((Context) -> FirebaseAuth?)? = null,
+  pendingSharedReceipt: Pair<Uri, File>? = null,
+  onConsumePendingSharedReceipt: () -> Unit = {},
 ) {
   val context = LocalContext.current
   var retryCount by remember { mutableIntStateOf(0) }
@@ -303,14 +361,38 @@ fun SwarRoomAppRoot(
 
   val user = currentUser
   if (user == null) {
-    GuestPreviewSwarRoomApp(
-      isSupabaseConfigured = remember(context) {
-        SupabaseStorageRepository(context.applicationContext).isConfigured()
-      },
-    )
+    Box(modifier = Modifier.fillMaxSize()) {
+      GuestPreviewSwarRoomApp(
+        isSupabaseConfigured = remember(context) {
+          SupabaseStorageRepository(context.applicationContext).isConfigured()
+        },
+      )
+      if (pendingSharedReceipt != null) {
+        Surface(
+          color = Color(0xFF0B72E7),
+          shape = RoundedCornerShape(14.dp),
+          modifier = Modifier
+            .align(Alignment.TopCenter)
+            .padding(horizontal = 16.dp, vertical = 48.dp)
+            .testTag("guest_pending_shared_receipt_banner"),
+        ) {
+          Text(
+            text = "पेमेंट स्क्रीनशॉट तैयार है — एडमिन पैनल तक भेजने के लिए कृपया Google से साइन इन करें।",
+            style = MaterialTheme.typography.labelMedium,
+            color = Color.White,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+          )
+        }
+      }
+    }
   } else {
     key(user.uid) {
-      AuthenticatedSwarRoomApp(user = user)
+      AuthenticatedSwarRoomApp(
+        user = user,
+        pendingSharedReceipt = pendingSharedReceipt,
+        onConsumePendingSharedReceipt = onConsumePendingSharedReceipt,
+      )
     }
   }
 }
@@ -428,7 +510,11 @@ private fun FirebaseSetupRequiredScreen(
 }
 
 @Composable
-private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
+private fun AuthenticatedSwarRoomApp(
+  user: FirebaseUser,
+  pendingSharedReceipt: Pair<Uri, File>? = null,
+  onConsumePendingSharedReceipt: () -> Unit = {},
+) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   val credentialManagerDelegate = remember(context) {
@@ -529,6 +615,10 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
   val isRechargingCoins by viewModel.isRechargingCoins.collectAsStateWithLifecycle()
   val isExchangingDiamonds by viewModel.isExchangingDiamonds.collectAsStateWithLifecycle()
   val lastDiamondExchange by viewModel.lastDiamondExchange.collectAsStateWithLifecycle()
+  val adminRechargeReceipts by viewModel.adminRechargeReceipts.collectAsStateWithLifecycle()
+  val isUploadingRechargeScreenshot by viewModel.isUploadingRechargeScreenshot.collectAsStateWithLifecycle()
+  val lastUploadedReceipt by viewModel.lastUploadedReceipt.collectAsStateWithLifecycle()
+  var showShareSheetUploadDialog by remember { mutableStateOf(false) }
 
   var currentTab by remember { mutableStateOf(MainTab.ROOMS) }
   var showCreateRoomDialog by remember { mutableStateOf(false) }
@@ -714,6 +804,29 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
       }
       return
     }
+  }
+
+  val readyUserProfile = (profileState as? UiState.Success)?.data
+  LaunchedEffect(
+    pendingSharedReceipt,
+    auditProfile?.userId,
+    auditProfile?.onboardingCompleted,
+    auditProfile?.isBlockedByAdmin,
+    readyUserProfile?.userId,
+    isUploadingRechargeScreenshot,
+  ) {
+    val pair = pendingSharedReceipt ?: return@LaunchedEffect
+    val readyAudit = auditProfile ?: return@LaunchedEffect
+    if (readyAudit.isBlockedByAdmin || !readyAudit.onboardingCompleted || readyUserProfile == null || isUploadingRechargeScreenshot) {
+      return@LaunchedEffect
+    }
+    onConsumePendingSharedReceipt()
+    showShareSheetUploadDialog = true
+    viewModel.uploadRechargeScreenshot(
+      imageUri = pair.first,
+      note = "Android शेयर से भेजा गया पेमेंट स्क्रीनशॉट",
+      deleteTempFileAfter = pair.second,
+    )
   }
 
   val currentRoom = activeRoom
@@ -946,6 +1059,11 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
         onRechargePack = { pack -> viewModel.rechargeWalletPack(pack) },
         svipConfigs = svipConfigs,
         rocketClockNowMs = syncedClockNowMs,
+        isUploadingRechargeScreenshot = isUploadingRechargeScreenshot,
+        lastUploadedReceiptUrl = lastUploadedReceipt?.screenshotUrl.orEmpty(),
+        onUploadPaymentScreenshot = { uri, pack ->
+          viewModel.uploadRechargeScreenshot(imageUri = uri, pack = pack)
+        },
       )
       }
       SnackbarHost(
@@ -1222,6 +1340,18 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
           lastDiamondExchange = lastDiamondExchange,
           onExchangeDiamonds = { amount -> viewModel.exchangeDiamondsToCoins(amount) },
           onClearLastDiamondExchange = { viewModel.clearLastDiamondExchange() },
+          isUploadingRechargeScreenshot = isUploadingRechargeScreenshot,
+          lastUploadedReceiptUrl = lastUploadedReceipt?.screenshotUrl.orEmpty(),
+          onUploadPaymentScreenshot = { uri, pack ->
+            viewModel.uploadRechargeScreenshot(imageUri = uri, pack = pack)
+          },
+          adminRechargeReceipts = adminRechargeReceipts,
+          onUpdateRechargeReceiptStatus = { receiptId, status ->
+            viewModel.markRechargeReceiptStatusAsAdmin(receiptId, status)
+          },
+          onDeleteRechargeReceipt = { receipt ->
+            viewModel.deleteRechargeReceiptAsAdmin(receipt)
+          },
         )
       }
 
@@ -1317,6 +1447,91 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
       onLater = {
         dismissedCpRequestIds = dismissedCpRequestIds + pendingPopupCp.id
       },
+    )
+  }
+
+  if (showShareSheetUploadDialog && (isUploadingRechargeScreenshot || lastUploadedReceipt != null)) {
+    val receipt = lastUploadedReceipt
+    AlertDialog(
+      onDismissRequest = {
+        if (!isUploadingRechargeScreenshot) {
+          showShareSheetUploadDialog = false
+          viewModel.clearLastUploadedReceipt()
+        }
+      },
+      containerColor = Color.White,
+      modifier = Modifier.testTag("shared_receipt_status_dialog"),
+      title = {
+        Text(
+          text = if (isUploadingRechargeScreenshot) "स्क्रीनशॉट अपलोड हो रहा है..." else "स्क्रीनशॉट एडमिन पैनल में अपलोड हो गया ✓",
+          fontWeight = FontWeight.ExtraBold,
+          color = Color(0xFF171A23),
+        )
+      },
+      text = {
+        Column(
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          if (isUploadingRechargeScreenshot) {
+            CircularProgressIndicator(color = Color(0xFF0B72E7))
+            Text(
+              text = "आपका पेमेंट स्क्रीनशॉट और 10-अंकीय ID एडमिन पैनल में भेजा जा रहा है...",
+              style = MaterialTheme.typography.bodySmall,
+              color = Color(0xFF434A59),
+              textAlign = TextAlign.Center,
+            )
+          } else if (receipt != null) {
+            AsyncImage(
+              model = receipt.screenshotUrl,
+              contentDescription = "अपलोड किया गया स्क्रीनशॉट",
+              contentScale = ContentScale.Crop,
+              modifier = Modifier
+                .size(width = 140.dp, height = 180.dp)
+                .clip(RoundedCornerShape(12.dp)),
+            )
+            Surface(
+              shape = RoundedCornerShape(10.dp),
+              color = Color(0xFFEDF4FF),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Text(
+                text = "ID नंबर: ${receipt.numericId}",
+                style = MaterialTheme.typography.titleSmall,
+                color = Color(0xFF0A4DA2),
+                fontWeight = FontWeight.ExtraBold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+              )
+            }
+            Text(
+              text = "आपका स्क्रीनशॉट आपकी ID (${receipt.numericId}) सहित एडमिन पैनल में दिख गया है। एडमिन सत्यापन के बाद कॉइंस जोड़ देंगे।",
+              style = MaterialTheme.typography.bodySmall,
+              color = Color(0xFF145E2C),
+              textAlign = TextAlign.Center,
+            )
+          }
+        }
+      },
+      confirmButton = {
+        if (!isUploadingRechargeScreenshot) {
+          Button(
+            onClick = {
+              showShareSheetUploadDialog = false
+              viewModel.clearLastUploadedReceipt()
+            },
+            colors = ButtonDefaults.buttonColors(
+              containerColor = Color(0xFF0B72E7),
+              contentColor = Color.White,
+            ),
+            modifier = Modifier.testTag("shared_receipt_status_ok_button"),
+          ) {
+            Text("ठीक है", fontWeight = FontWeight.Bold)
+          }
+        }
+      },
+      dismissButton = {},
     )
   }
 }

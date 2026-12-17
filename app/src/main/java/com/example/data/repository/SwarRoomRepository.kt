@@ -19,6 +19,7 @@ import com.example.data.model.LevelRewardClaim
 import com.example.data.model.LevelTierConfig
 import com.example.data.model.MomentPost
 import com.example.data.model.NumericIdLookup
+import com.example.data.model.RechargeScreenshotReceipt
 import com.example.data.model.RocketLaunchEvent
 import com.example.data.model.RocketTierConfig
 import com.example.data.model.RoomKickLog
@@ -4198,6 +4199,139 @@ class SwarRoomRepository(
     }
   }
 
+  // --- Shared Recharge Payment Screenshot Receipts ---
+
+  fun observeRechargeReceiptsAsAdmin(): Flow<List<RechargeScreenshotReceipt>> = flow {
+    val uid = requireUserId()
+    val query = db.collection("recharge_receipts")
+      .orderBy("createdAt", Query.Direction.DESCENDING)
+      .limit(120)
+    emitAll(
+      query.snapshots()
+        .map { snapshot ->
+          snapshot.toObjects(RechargeScreenshotReceipt::class.java, ServerTimestampBehavior.ESTIMATE)
+        }
+        .catch { error -> handleFlowError(error, OperationType.LIST, "recharge_receipts", uid); throw error }
+    )
+  }
+
+  fun observeMyRechargeReceipts(targetUid: String): Flow<List<RechargeScreenshotReceipt>> = flow {
+    val uid = requireUserId()
+    val cleanUid = targetUid.ifBlank { uid }
+    val query = db.collection("recharge_receipts")
+      .whereEqualTo("userId", cleanUid)
+    emitAll(
+      query.snapshots()
+        .map { snapshot ->
+          snapshot.toObjects(RechargeScreenshotReceipt::class.java, ServerTimestampBehavior.ESTIMATE)
+            .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+        }
+        .catch { error -> handleFlowError(error, OperationType.LIST, "recharge_receipts", uid); throw error }
+    )
+  }
+
+  suspend fun submitRechargeReceipt(
+    profile: UserProfile,
+    userEmail: String,
+    screenshotUrl: String,
+    pack: WalletRechargePack? = null,
+    note: String = "",
+  ): Result<RechargeScreenshotReceipt> = runCatching {
+    val uid = requireUserId()
+    val cleanUrl = screenshotUrl.trim().take(800)
+    require(cleanUrl.length >= 8) { "स्क्रीनशॉट अपलोड लिंक मान्य नहीं है।" }
+    val numericId = SwarUserIdentity.numericIdForAccount(uid, userEmail)
+    val safeName = profile.displayName.trim().take(40).ifBlank { "Swar User" }
+    val safeEmail = userEmail.trim().take(120)
+    val safeAvatar = profile.avatarUrl.trim().take(600)
+    val safePackId = pack?.id?.trim()?.take(40).orEmpty()
+    val safePackLabel = pack?.let { "${it.priceLabel} (${it.displayCoins} कॉइंस)" }?.take(80).orEmpty()
+    val safeNote = note.trim().take(200)
+    val docRef = db.collection("recharge_receipts").document()
+    val payload = mapOf(
+      "userId" to uid,
+      "numericId" to numericId,
+      "displayName" to safeName,
+      "userEmail" to safeEmail,
+      "avatarUrl" to safeAvatar,
+      "screenshotUrl" to cleanUrl,
+      "packId" to safePackId,
+      "packLabel" to safePackLabel,
+      "note" to safeNote,
+      "status" to "pending",
+      "creditedByUid" to "",
+      "createdAt" to FieldValue.serverTimestamp(),
+      "updatedAt" to FieldValue.serverTimestamp(),
+    )
+    try {
+      docRef.set(payload).await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.CREATE, docRef.path)
+      throw e
+    }
+    RechargeScreenshotReceipt(
+      id = docRef.id,
+      userId = uid,
+      numericId = numericId,
+      displayName = safeName,
+      userEmail = safeEmail,
+      avatarUrl = safeAvatar,
+      screenshotUrl = cleanUrl,
+      packId = safePackId,
+      packLabel = safePackLabel,
+      note = safeNote,
+      status = "pending",
+      creditedByUid = "",
+      createdAt = Timestamp.now(),
+      updatedAt = Timestamp.now(),
+    )
+  }
+
+  suspend fun updateRechargeReceiptStatusAsAdmin(
+    receiptId: String,
+    status: String,
+    note: String? = null,
+  ): Result<Unit> = runCatching {
+    val uid = requireUserId()
+    val cleanId = receiptId.trim()
+    require(cleanId.isNotBlank()) { "अमान्य स्क्रीनशॉट ID है।" }
+    require(status in setOf("pending", "credited", "rejected")) { "अमान्य स्टेटस चयनित है।" }
+    val docRef = db.collection("recharge_receipts").document(cleanId)
+    val updates = mutableMapOf<String, Any>(
+      "status" to status,
+      "creditedByUid" to uid,
+      "updatedAt" to FieldValue.serverTimestamp(),
+    )
+    if (note != null) {
+      updates["note"] = note.trim().take(200)
+    }
+    try {
+      docRef.update(updates).await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+      throw e
+    }
+  }
+
+  suspend fun deleteRechargeReceiptAsAdmin(receiptId: String): Result<Unit> = runCatching {
+    requireUserId()
+    val cleanId = receiptId.trim()
+    require(cleanId.isNotBlank()) { "अमान्य स्क्रीनशॉट ID है।" }
+    val docRef = db.collection("recharge_receipts").document(cleanId)
+    try {
+      docRef.delete().await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.DELETE, docRef.path)
+      throw e
+    }
+  }
+
   // --- Admin Fresh-Start Reset (Wipes Test Accounts, Biodata & Rooms; NEVER touches Uploaded Frames/Gifts/Emojis/Videos) ---
 
   suspend fun resetAllTestUsersAndRoomsAsAdmin(): Result<AdminTestResetSummary> = runCatching {
@@ -4258,6 +4392,7 @@ class SwarRoomRepository(
       "user_activity_logs",
       "user_blocks",
       "svip_recharges",
+      "recharge_receipts",
       "numeric_id_lookup",
       "email_accounts",
     )
@@ -4342,6 +4477,7 @@ class SwarRoomRepository(
       deleteQueryInBatches(db.collection("moments").whereEqualTo("authorUid", uidToDelete), "moments")
       deleteQueryInBatches(db.collection("level_claims").whereEqualTo("userId", uidToDelete), "level_claims")
       deleteQueryInBatches(db.collection("svip_recharges").whereEqualTo("userId", uidToDelete), "svip_recharges")
+      deleteQueryInBatches(db.collection("recharge_receipts").whereEqualTo("userId", uidToDelete), "recharge_receipts")
       deleteQueryInBatches(db.collection("user_activity_logs").whereEqualTo("userId", uidToDelete), "user_activity_logs")
 
       val derivedNumericId = SwarUserIdentity.numericIdForUid(uidToDelete)
@@ -4429,6 +4565,7 @@ class SwarRoomRepository(
       "user_activity_logs",
       "user_blocks",
       "svip_recharges",
+      "recharge_receipts",
       "numeric_id_lookup",
       "email_accounts",
       "user_audit_profiles",
