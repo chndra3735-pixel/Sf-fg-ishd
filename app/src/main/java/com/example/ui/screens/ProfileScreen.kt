@@ -94,6 +94,7 @@ import com.example.data.model.AdminLevelUpdateSummary
 import com.example.data.model.BlockedUserRecord
 import com.example.data.model.CpLevelTierConfig
 import com.example.data.model.CpRelationship
+import com.example.data.model.DiamondExchangeResult
 import com.example.data.model.GiftCatalogItem
 import com.example.data.model.LevelTierConfig
 import com.example.data.model.SvipRechargeRecord
@@ -254,6 +255,10 @@ fun ProfileScreen(
     badgeUri: Uri?,
     onDone: () -> Unit,
   ) -> Unit = { _, _, _, _, _, onDone -> onDone() },
+  isExchangingDiamonds: Boolean = false,
+  lastDiamondExchange: DiamondExchangeResult? = null,
+  onExchangeDiamonds: (Long) -> Unit = {},
+  onClearLastDiamondExchange: () -> Unit = {},
 ) {
   var showEditDialog by remember { mutableStateOf(false) }
   var showWalletDialog by remember { mutableStateOf(false) }
@@ -361,6 +366,7 @@ fun ProfileScreen(
     levelTierCount + svipItemCount + cpItemCount + rocketFrameCount
   }
   val coins = profile?.coins ?: 1500L
+  val diamonds = (profile?.diamonds ?: 0L).coerceAtLeast(0L)
   val clubTag = profile?.clubTag.orEmpty().ifBlank { "SWAR" }
 
   val copyIdAction = {
@@ -617,6 +623,7 @@ fun ProfileScreen(
         modifier = Modifier.weight(1f),
       )
       StoreGradientCard(
+        diamonds = diamonds,
         onClick = { showStoreDialog = true },
         modifier = Modifier.weight(1f),
       )
@@ -893,7 +900,14 @@ fun ProfileScreen(
     SwarStoreDialog(
       coins = coins,
       gifts = giftCatalog,
-      onDismiss = { showStoreDialog = false },
+      diamonds = diamonds,
+      isExchangingDiamonds = isExchangingDiamonds,
+      lastExchangeResult = lastDiamondExchange,
+      onExchangeDiamonds = onExchangeDiamonds,
+      onDismiss = {
+        showStoreDialog = false
+        onClearLastDiamondExchange()
+      },
     )
   }
 

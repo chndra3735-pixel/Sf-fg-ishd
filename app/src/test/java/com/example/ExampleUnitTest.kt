@@ -1943,4 +1943,143 @@ class ExampleUnitTest {
     assertTrue(SwarUserIdentity.isUniversalEntryPattiEnabled(20L, cpLevel = 4, equippedCpEntryVideoLevel = 0L))
     assertTrue(SwarUserIdentity.isUniversalEntryPattiEnabled(0L, cpLevel = 4, equippedCpEntryVideoLevel = 3L))
   }
+
+  @Test
+  fun rocketDailySixAmCycle_resetsPartialRocketFromLv1After6AmIst() {
+    val ist = java.util.TimeZone.getTimeZone("Asia/Kolkata")
+    fun istMillis(year: Int, month: Int, day: Int, hour: Int, minute: Int, second: Int): Long {
+      return Calendar.getInstance(ist).apply {
+        clear()
+        set(year, month, day, hour, minute, second)
+        set(Calendar.MILLISECOND, 0)
+      }.timeInMillis
+    }
+
+    val day1At0600 = istMillis(2026, Calendar.DECEMBER, 15, 6, 0, 0)
+    val day1At0600Plus1s = istMillis(2026, Calendar.DECEMBER, 15, 6, 0, 1)
+    val day1At2300 = istMillis(2026, Calendar.DECEMBER, 15, 23, 0, 0)
+    val day2At055959 = istMillis(2026, Calendar.DECEMBER, 16, 5, 59, 59)
+    val day2At0600 = istMillis(2026, Calendar.DECEMBER, 16, 6, 0, 0)
+    val day2At1030 = istMillis(2026, Calendar.DECEMBER, 16, 10, 30, 0)
+
+    // 1. Cycle boundaries stay anchored at 06:00:00 AM IST for a full 24 hours
+    assertEquals(day1At0600, SwarUserIdentity.currentRocketCycleStartMs(day1At0600, ist))
+    assertEquals(day1At0600, SwarUserIdentity.currentRocketCycleStartMs(day1At2300, ist))
+    assertEquals(day1At0600, SwarUserIdentity.currentRocketCycleStartMs(day2At055959, ist))
+    assertEquals(day2At0600, SwarUserIdentity.nextRocketResetAtMs(day1At0600, ist))
+    assertEquals(day2At0600, SwarUserIdentity.currentRocketCycleStartMs(day2At0600, ist))
+    assertEquals(day2At0600, SwarUserIdentity.currentRocketCycleStartMs(day2At1030, ist))
+    assertEquals(24L * 3600_000L, SwarUserIdentity.nextRocketResetAtMs(day1At0600, ist) - day1At0600)
+
+    // 2. Live countdown formatting at cycle edges
+    assertEquals("23:59:59", SwarUserIdentity.formatRocketResetCountdown(day1At0600Plus1s, ist))
+    assertEquals("00:00:01", SwarUserIdentity.formatRocketResetCountdown(day2At055959, ist))
+
+    // 3. Partial LV.3 rocket stamped on Day 1 stays active through Day 2 05:59:59 AM
+    val partialLv3 = com.example.data.model.RoomRocketState(
+      id = "room_reset_test",
+      roomId = "room_reset_test",
+      roomOwnerId = "host_1",
+      rocketLevel = 3,
+      currentCoins = 2_800_000L,
+      targetCoins = 5_725_640L,
+      contributors = mapOf("u1" to 2_000_000L, "u2" to 800_000L),
+      contributorNames = mapOf("u1" to "राजा", "u2" to "प्रिया"),
+      contributorAvatars = mapOf("u1" to "https://cdn.example.com/u1.jpg"),
+      cycleStartAtMs = day1At0600,
+    )
+    assertFalse(SwarUserIdentity.isRocketCycleExpired(partialLv3, day1At2300, ist))
+    assertFalse(SwarUserIdentity.isRocketCycleExpired(partialLv3, day2At055959, ist))
+    assertEquals(3, SwarUserIdentity.effectiveRocketState(partialLv3, day2At055959, ist)?.rocketLevel)
+    assertEquals(2_800_000L, SwarUserIdentity.effectiveRocketState(partialLv3, day2At055959, ist)?.currentCoins)
+
+    // 4. At 06:00:00 AM on Day 2, unfinished LV.3 rocket expires and resets to LV.1 from 0
+    assertTrue(SwarUserIdentity.isRocketCycleExpired(partialLv3, day2At0600, ist))
+    val resetRocket = SwarUserIdentity.effectiveRocketState(partialLv3, day2At1030, ist)
+    assertNotNull(resetRocket)
+    assertEquals(1, resetRocket?.rocketLevel)
+    assertEquals(0L, resetRocket?.currentCoins)
+    assertEquals(1_063_040L, resetRocket?.targetCoins)
+    assertTrue(resetRocket?.contributors?.isEmpty() == true)
+    assertTrue(resetRocket?.contributorNames?.isEmpty() == true)
+    assertTrue(resetRocket?.contributorAvatars?.isEmpty() == true)
+    assertEquals(day2At0600, resetRocket?.cycleStartAtMs)
+
+    // 5. Legacy doc without cycleStartAtMs still expires via its updatedAt server timestamp
+    val legacyDocWithoutCycle = partialLv3.copy(
+      cycleStartAtMs = 0L,
+      updatedAt = Timestamp(Date(day1At2300)),
+    )
+    assertFalse(SwarUserIdentity.isRocketCycleExpired(legacyDocWithoutCycle, day2At055959, ist))
+    assertTrue(SwarUserIdentity.isRocketCycleExpired(legacyDocWithoutCycle, day2At0600, ist))
+    assertEquals(1, SwarUserIdentity.effectiveRocketState(legacyDocWithoutCycle, day2At0600, ist)?.rocketLevel)
+  }
+
+  @Test
+  fun giftDiamondSplit_awardsExact30PercentUserAnd70PercentSystemCutAndZeroForSelfOrAll() {
+    val split1000 = SwarUserIdentity.computeGiftDiamondSplit(totalCost = 1000L, hasDistinctRecipient = true)
+    assertEquals(1000L, split1000.totalGiftCoins)
+    assertEquals(300L, split1000.recipientDiamonds)
+    assertEquals(700L, split1000.systemCutCoins)
+    assertEquals(1000L, split1000.recipientDiamonds + split1000.systemCutCoins)
+
+    val split100 = SwarUserIdentity.computeGiftDiamondSplit(totalCost = 100L, hasDistinctRecipient = true)
+    assertEquals(30L, split100.recipientDiamonds)
+    assertEquals(70L, split100.systemCutCoins)
+
+    val splitOdd = SwarUserIdentity.computeGiftDiamondSplit(totalCost = 99L, hasDistinctRecipient = true)
+    assertEquals(29L, splitOdd.recipientDiamonds)
+    assertEquals(70L, splitOdd.systemCutCoins)
+
+    val selfOrAll = SwarUserIdentity.computeGiftDiamondSplit(totalCost = 1000L, hasDistinctRecipient = false)
+    assertEquals(0L, selfOrAll.recipientDiamonds)
+    assertEquals(1000L, selfOrAll.systemCutCoins)
+
+    val zeroCost = SwarUserIdentity.computeGiftDiamondSplit(totalCost = 0L, hasDistinctRecipient = true)
+    assertEquals(0L, zeroCost.recipientDiamonds)
+    assertEquals(0L, zeroCost.systemCutCoins)
+  }
+
+  @Test
+  fun diamondToCoinExchange_convertsOneToOneAndCapsAtAvailableBalance() {
+    val partial = SwarUserIdentity.computeDiamondToCoinExchange(
+      currentDiamonds = 1000L,
+      currentCoins = 500L,
+      requestedDiamonds = 300L,
+    )
+    assertEquals(300L, partial.exchangedDiamonds)
+    assertEquals(300L, partial.addedCoins)
+    assertEquals(700L, partial.remainingDiamonds)
+    assertEquals(800L, partial.nextCoins)
+
+    val full = SwarUserIdentity.computeDiamondToCoinExchange(
+      currentDiamonds = 450L,
+      currentCoins = 1200L,
+      requestedDiamonds = 450L,
+    )
+    assertEquals(450L, full.exchangedDiamonds)
+    assertEquals(450L, full.addedCoins)
+    assertEquals(0L, full.remainingDiamonds)
+    assertEquals(1650L, full.nextCoins)
+
+    val capped = SwarUserIdentity.computeDiamondToCoinExchange(
+      currentDiamonds = 200L,
+      currentCoins = 100L,
+      requestedDiamonds = 999L,
+    )
+    assertEquals(200L, capped.exchangedDiamonds)
+    assertEquals(200L, capped.addedCoins)
+    assertEquals(0L, capped.remainingDiamonds)
+    assertEquals(300L, capped.nextCoins)
+
+    val zero = SwarUserIdentity.computeDiamondToCoinExchange(
+      currentDiamonds = 200L,
+      currentCoins = 100L,
+      requestedDiamonds = 0L,
+    )
+    assertEquals(0L, zero.exchangedDiamonds)
+    assertEquals(0L, zero.addedCoins)
+    assertEquals(200L, zero.remainingDiamonds)
+    assertEquals(100L, zero.nextCoins)
+  }
 }

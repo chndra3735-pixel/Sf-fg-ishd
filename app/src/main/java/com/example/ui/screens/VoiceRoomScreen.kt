@@ -422,6 +422,7 @@ fun VoiceRoomScreen(
   isWiredHeadsetAudioRoute: Boolean = false,
   onRefreshAudioRouting: () -> Unit = {},
   svipConfigs: Map<Int, SvipTierConfig> = emptyMap(),
+  rocketClockNowMs: Long = System.currentTimeMillis(),
 ) {
   val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
   val coroutineScope = rememberCoroutineScope()
@@ -1364,8 +1365,12 @@ fun VoiceRoomScreen(
           }
         }
 
+        val effectiveRoomRocketState = remember(roomRocketState, rocketClockNowMs) {
+          SwarUserIdentity.effectiveRocketState(roomRocketState, rocketClockNowMs)
+        }
         RoomRocketCompactWidget(
-          rocketState = roomRocketState,
+          rocketState = effectiveRoomRocketState,
+          nowMs = rocketClockNowMs,
           onOpenDetails = { showRocketDetailsDialog = true },
           modifier = Modifier
             .align(Alignment.BottomEnd)
@@ -1793,11 +1798,12 @@ fun VoiceRoomScreen(
 
   if (showRocketDetailsDialog) {
     RocketDetailsDialog(
-      rocketState = roomRocketState,
+      rocketState = SwarUserIdentity.effectiveRocketState(roomRocketState, rocketClockNowMs),
       rocketTierConfigs = rocketTierConfigs,
       isAdminUser = isAdminUser,
       isUploadingMedia = isUploadingMedia,
       onSaveRocketTierConfig = onSaveRocketTierConfig,
+      nowMs = rocketClockNowMs,
       onDismiss = { showRocketDetailsDialog = false },
     )
   }

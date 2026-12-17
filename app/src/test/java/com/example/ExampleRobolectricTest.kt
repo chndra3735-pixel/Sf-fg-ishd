@@ -4954,4 +4954,229 @@ class ExampleRobolectricTest {
       savedCalls[0],
     )
   }
+
+  @Test
+  fun `voice room resets unfinished rocket back to lv1 at 6am and shows daily reset countdown`() {
+    val ist = java.util.TimeZone.getTimeZone("Asia/Kolkata")
+    val yesterday6Am = java.util.Calendar.getInstance(ist).apply {
+      clear()
+      set(2026, java.util.Calendar.DECEMBER, 15, 6, 0, 0)
+    }.timeInMillis
+    val today6AmPlus5s = java.util.Calendar.getInstance(ist).apply {
+      clear()
+      set(2026, java.util.Calendar.DECEMBER, 16, 6, 0, 5)
+    }.timeInMillis
+
+    val room = com.example.data.model.VoiceRoom(
+      id = "room_rkt_6am_reset",
+      ownerId = "host_1",
+      ownerName = "होस्ट",
+      title = "सुबह 6 बजे रीसेट रूम",
+      roomCode = "606060",
+      seatCount = 8L,
+    )
+    val unfinishedYesterdayRocket = com.example.data.model.RoomRocketState(
+      id = room.id,
+      roomId = room.id,
+      roomOwnerId = room.ownerId,
+      rocketLevel = 3,
+      currentCoins = 2_800_000L,
+      targetCoins = 5_725_640L,
+      contributors = mapOf("u1" to 2_000_000L, "u2" to 800_000L),
+      contributorNames = mapOf("u1" to "राजा #1", "u2" to "प्रिया #2"),
+      cycleStartAtMs = yesterday6Am,
+    )
+
+    composeTestRule.setContent {
+      SwarRoomTheme {
+        com.example.ui.screens.VoiceRoomScreen(
+          room = room,
+          seats = emptyList(),
+          messages = emptyList(),
+          currentUserId = "u1",
+          isAdminUser = false,
+          isUploadingMedia = false,
+          userCoins = 10_000L,
+          emojiCatalog = emptyList(),
+          giftCatalog = emptyList(),
+          latestMarqueeGift = null,
+          activeFullScreenGift = null,
+          isMicMuted = true,
+          isSpeakerOn = true,
+          isMonitorLoopbackOn = false,
+          micAudioLevel = 0f,
+          roomRocketState = unfinishedYesterdayRocket,
+          rocketClockNowMs = today6AmPlus5s,
+          onLeaveRoom = {},
+          onSeatTapped = { _, _, _ -> },
+          onLeaveSeat = {},
+          onToggleSeatLock = {},
+          onToggleMic = { _, _ -> },
+          onAudioPermissionGranted = {},
+          onToggleSpeaker = {},
+          onToggleMonitorLoopback = {},
+          onSendMessage = { _, _ -> },
+          onSendEmoji = {},
+          onAddCustomEmoji = { _, _, _, _, _, onDone -> onDone() },
+          onUpdateCustomEmoji = { _, _, _, _, _, _, _, onDone -> onDone() },
+          onDeleteCustomEmoji = { _, onDone -> onDone() },
+          onSendGift = { _, _, _, _ -> },
+          onAddCustomGift = { _, _, _, _, _, _, _, onDone -> onDone() },
+          onUpdateCustomGift = { _, _, _, _, _, _, _, _, _, _, onDone -> onDone() },
+          onDeleteCustomGift = { _, onDone -> onDone() },
+          onDismissFullScreenGift = {},
+          onClaimBonusCoins = {},
+          onUpdateRoomSettings = { _, _, _ -> },
+          onStartDirectChat = { _, _, _ -> },
+          onShowToast = {},
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    // Compact widget resets back to LV.1 and clears yesterday's leader DP
+    composeTestRule.onNodeWithTag("room_rocket_level_text", useUnmergedTree = true).assertTextContains("LV.1")
+    composeTestRule.onNodeWithTag("room_rocket_leader_dp", useUnmergedTree = true).assertDoesNotExist()
+
+    // Details dialog starts fresh at LV.1 (0%, 0 contributors) with the 6:00 AM daily auto-reset badge
+    composeTestRule.onNodeWithTag("room_rocket_widget").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("rocket_details_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("rocket_details_percent_flag", useUnmergedTree = true).assertIsDisplayed()
+    composeTestRule.onAllNodesWithText("0%", useUnmergedTree = true).onFirst().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("rocket_daily_reset_badge").performScrollTo().assertIsDisplayed()
+    composeTestRule.onAllNodesWithText("रोज़ सुबह 6:00 बजे ऑटो-रीसेट", substring = true, useUnmergedTree = true)
+      .onFirst()
+      .assertExists()
+    composeTestRule.onNodeWithText("इस राउंड के भागीदार (0)").assertExists()
+  }
+
+  @Test
+  fun `profile store card and dialog shows diamonds 30 percent rule and exchanges diamonds to coins`() {
+    val exchangedRequests = mutableListOf<Long>()
+    composeTestRule.setContent {
+      var profileState by androidx.compose.runtime.remember {
+        mutableStateOf(
+          com.example.data.model.UserProfile(
+            id = "u_store_1",
+            userId = "u_store_1",
+            displayName = "रिया शर्मा",
+            coins = 1000L,
+            diamonds = 300L,
+          )
+        )
+      }
+      var lastResult by androidx.compose.runtime.remember {
+        mutableStateOf<com.example.data.model.DiamondExchangeResult?>(null)
+      }
+      SwarRoomTheme {
+        com.example.ui.screens.ProfileScreen(
+          profileState = com.example.ui.viewmodel.UiState.Success(profileState),
+          isUploadingMedia = false,
+          isSupabaseConfigured = true,
+          onUploadAvatarDp = {},
+          onUpdateProfile = { _, _, _, _, _ -> },
+          onSignOut = {},
+          isExchangingDiamonds = false,
+          lastDiamondExchange = lastResult,
+          onExchangeDiamonds = { amount ->
+            exchangedRequests += amount
+            val res = SwarUserIdentity.computeDiamondToCoinExchange(
+              currentDiamonds = profileState.diamonds,
+              currentCoins = profileState.coins,
+              requestedDiamonds = amount,
+            )
+            profileState = profileState.copy(
+              diamonds = res.remainingDiamonds,
+              coins = res.nextCoins,
+            )
+            lastResult = res
+          },
+          onClearLastDiamondExchange = { lastResult = null },
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("profile_store_card").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("profile_store_diamonds", useUnmergedTree = true).assertTextContains("💎 300")
+    composeTestRule.onNodeWithTag("profile_store_exchange_badge", useUnmergedTree = true).assertExists()
+
+    // Tap Store card to open SwarStoreDialog
+    composeTestRule.onNodeWithTag("profile_store_card").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("store_diamonds_balance").assertIsDisplayed().assertTextContains("💎 300")
+    composeTestRule.onNodeWithTag("store_coins_balance").assertIsDisplayed().assertTextContains("1,000")
+    composeTestRule.onNodeWithTag("store_diamond_split_rule_card").performScrollTo().assertIsDisplayed()
+    assertTrue(composeTestRule.onAllNodesWithText("30%", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+    assertTrue(composeTestRule.onAllNodesWithText("70%", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+    assertTrue(composeTestRule.onAllNodesWithText("सिस्टम कट", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+
+    // Select 50% preset (150 diamonds -> +150 coins) and exchange
+    composeTestRule.onNodeWithTag("store_exchange_50_btn").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("store_exchange_preview_text").performScrollTo().assertTextContains("+150", substring = true)
+    composeTestRule.onNodeWithTag("store_exchange_diamonds_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+
+    assertEquals(listOf(150L), exchangedRequests)
+    composeTestRule.onNodeWithTag("store_diamonds_balance").assertTextContains("💎 150")
+    composeTestRule.onNodeWithTag("store_coins_balance").assertTextContains("1,150")
+    composeTestRule.onNodeWithTag("store_exchange_success_banner").performScrollTo().assertIsDisplayed()
+
+    // Custom input 50 diamonds -> +50 coins
+    composeTestRule.onNodeWithTag("store_diamond_amount_input").performScrollTo().performTextReplacement("50")
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("store_exchange_diamonds_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+
+    assertEquals(listOf(150L, 50L), exchangedRequests)
+    composeTestRule.onNodeWithTag("store_diamonds_balance").assertTextContains("💎 100")
+    composeTestRule.onNodeWithTag("store_coins_balance").assertTextContains("1,200")
+  }
+
+  @Test
+  fun `gift panel sheet hides user diamond percentage and system cut breakdown`() {
+    val room = com.example.data.model.VoiceRoom(
+      id = "room_diamond_hint",
+      ownerId = "host_uid",
+      ownerName = "मेजबान",
+      title = "मस्ती रूम",
+      roomCode = "778899",
+    )
+    val gift = com.example.data.model.GiftCatalogItem(
+      id = "rose_100",
+      name = "गुलाब",
+      category = com.example.data.model.SwarCatalogDefaults.giftCategories.first(),
+      emoji = "🌹",
+      coinCost = 100L,
+    )
+    composeTestRule.setContent {
+      SwarRoomTheme {
+        com.example.ui.components.GiftPanelSheet(
+          room = room,
+          seats = emptyList(),
+          gifts = listOf(gift),
+          userCoins = 2000L,
+          isAdminUser = false,
+          isUploading = false,
+          onClaimBonusCoins = {},
+          onSendGift = { _, _, _, _ -> },
+          onAddCustomGift = { _, _, _, _, _, _, _, onDone -> onDone() },
+          onUpdateCustomGift = { _, _, _, _, _, _, _, _, _, _, onDone -> onDone() },
+          onDeleteCustomGift = { _, onDone -> onDone() },
+          onDismiss = {},
+          currentUserId = "sender_uid",
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    // Gift panel must NOT reveal 30% recipient diamonds or 70% system cut
+    composeTestRule.onNodeWithTag("gift_diamond_split_hint").assertDoesNotExist()
+    assertTrue(composeTestRule.onAllNodesWithText("30%", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+    assertTrue(composeTestRule.onAllNodesWithText("70%", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+    assertTrue(composeTestRule.onAllNodesWithText("सिस्टम कट", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+  }
 }

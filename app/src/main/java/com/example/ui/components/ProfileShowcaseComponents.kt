@@ -14,29 +14,43 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CardGiftcard
+import androidx.compose.material.icons.filled.Diamond
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,10 +67,14 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import com.example.data.model.DiamondExchangeResult
 import com.example.data.model.GiftCatalogItem
 import com.example.data.model.LevelTierConfig
 import com.example.data.model.SwarUserIdentity
@@ -65,6 +83,7 @@ import com.example.ui.theme.SwarCoral
 import com.example.ui.theme.SwarCyan
 import com.example.ui.theme.SwarDeepNight
 import com.example.ui.theme.SwarGold
+import com.example.ui.theme.SwarMint
 import com.example.ui.theme.SwarViolet
 
 @Composable
@@ -311,7 +330,9 @@ fun WalletGradientCard(
 fun StoreGradientCard(
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
+  diamonds: Long = 0L,
 ) {
+  val safeDiamonds = diamonds.coerceAtLeast(0L)
   Box(
     modifier = modifier
       .height(86.dp)
@@ -330,9 +351,9 @@ fun StoreGradientCard(
       drawCircle(color = Color.White.copy(alpha = 0.12f), radius = 12f, center = Offset(size.width * 0.45f, size.height * 0.70f))
 
       val sx = size.width * 0.60f
-      val sy = size.height * 0.22f
+      val sy = size.height * 0.26f
       val sw = size.width * 0.32f
-      val sh = size.height * 0.64f
+      val sh = size.height * 0.60f
 
       // Store building body
       drawRoundRect(
@@ -367,18 +388,55 @@ fun StoreGradientCard(
       }
     }
 
-    Box(
+    Column(
       modifier = Modifier
         .fillMaxSize()
         .padding(horizontal = 14.dp, vertical = 12.dp),
-      contentAlignment = Alignment.CenterStart,
+      verticalArrangement = Arrangement.SpaceBetween,
     ) {
-      Text(
-        text = "स्टोर",
-        style = MaterialTheme.typography.titleMedium,
-        color = Color.White,
-        fontWeight = FontWeight.Bold,
-      )
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Text(
+          text = "स्टोर",
+          style = MaterialTheme.typography.titleMedium,
+          color = Color.White,
+          fontWeight = FontWeight.Bold,
+        )
+        Surface(
+          shape = RoundedCornerShape(999.dp),
+          color = Color.White.copy(alpha = 0.26f),
+          modifier = Modifier.testTag("profile_store_exchange_badge"),
+        ) {
+          Text(
+            text = "बदलें +",
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White,
+            fontWeight = FontWeight.ExtraBold,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+          )
+        }
+      }
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+      ) {
+        Icon(
+          imageVector = Icons.Filled.Diamond,
+          contentDescription = "डायमंड बैलेंस",
+          tint = Color(0xFFE0F7FA),
+          modifier = Modifier.size(16.dp),
+        )
+        Text(
+          text = "💎 ${SwarUserIdentity.formatIndianNumber(safeDiamonds)}",
+          style = MaterialTheme.typography.titleSmall,
+          color = Color.White,
+          fontWeight = FontWeight.Bold,
+          modifier = Modifier.testTag("profile_store_diamonds"),
+        )
+      }
     }
   }
 }
@@ -581,20 +639,287 @@ fun SwarStoreDialog(
   coins: Long,
   gifts: List<GiftCatalogItem>,
   onDismiss: () -> Unit,
+  diamonds: Long = 0L,
+  isExchangingDiamonds: Boolean = false,
+  lastExchangeResult: DiamondExchangeResult? = null,
+  onExchangeDiamonds: (Long) -> Unit = {},
 ) {
-  AlertDialog(
+  val safeDiamonds = diamonds.coerceAtLeast(0L)
+  val safeCoins = coins.coerceAtLeast(0L)
+  var amountText by remember(safeDiamonds) {
+    mutableStateOf(if (safeDiamonds > 0L) safeDiamonds.toString() else "")
+  }
+  val requestedDiamonds = amountText.trim().toLongOrNull() ?: 0L
+  val validAmount = requestedDiamonds in 1L..safeDiamonds
+
+  Dialog(
     onDismissRequest = onDismiss,
-    title = { Text("SwarRoom स्टोर") },
-    text = {
-      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-          CoinEmblem(sizeDp = 18)
-          Text("आपका बैलेंस: $coins कॉइंस", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+    properties = DialogProperties(usePlatformDefaultWidth = false),
+  ) {
+    Surface(
+      shape = RoundedCornerShape(24.dp),
+      color = MaterialTheme.colorScheme.surface,
+      tonalElevation = 6.dp,
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 16.dp, vertical = 24.dp)
+        .widthIn(max = 420.dp)
+        .heightIn(max = 680.dp)
+        .testTag("swar_store_dialog"),
+    ) {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .verticalScroll(rememberScrollState())
+          .padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Filled.Diamond,
+            contentDescription = null,
+            tint = SwarCyan,
+          )
+          Text(
+            text = "SwarRoom स्टोर • डायमंड एक्सचेंज",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.weight(1f),
+          )
         }
+        // Balance Summary Row: Diamonds & Coins
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = Color(0xFF0E2B44),
+            modifier = Modifier
+              .weight(1f)
+              .border(1.dp, SwarCyan.copy(alpha = 0.55f), RoundedCornerShape(14.dp)),
+          ) {
+            Column(
+              modifier = Modifier.padding(10.dp),
+              verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+              Text(
+                text = "आपके डायमंड",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xFF9BE7FF),
+              )
+              Text(
+                text = "💎 ${SwarUserIdentity.formatIndianNumber(safeDiamonds)}",
+                style = MaterialTheme.typography.titleSmall,
+                color = Color.White,
+                fontWeight = FontWeight.ExtraBold,
+                modifier = Modifier.testTag("store_diamonds_balance"),
+              )
+            }
+          }
+          Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = Color(0xFF28174A),
+            modifier = Modifier
+              .weight(1f)
+              .border(1.dp, SwarGold.copy(alpha = 0.55f), RoundedCornerShape(14.dp)),
+          ) {
+            Column(
+              modifier = Modifier.padding(10.dp),
+              verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+              Text(
+                text = "आपके कॉइंस",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xFFFFE082),
+              )
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+              ) {
+                CoinEmblem(sizeDp = 15)
+                Text(
+                  text = SwarUserIdentity.formatIndianNumber(safeCoins),
+                  style = MaterialTheme.typography.titleSmall,
+                  color = Color.White,
+                  fontWeight = FontWeight.ExtraBold,
+                  modifier = Modifier.testTag("store_coins_balance"),
+                )
+              }
+            }
+          }
+        }
+
+        // Store Diamond-to-Coin Exchange Guidance
+        Surface(
+          shape = RoundedCornerShape(12.dp),
+          color = Color(0xFFE3F2FD),
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("store_diamond_split_rule_card"),
+        ) {
+          Text(
+            text = "💎 गिफ्ट से मिले डायमंड को यहाँ स्टोर में 1 💎 = 1 🪙 कॉइन में बदलें!",
+            style = MaterialTheme.typography.bodySmall,
+            color = Color(0xFF0D47A1),
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(10.dp),
+          )
+        }
+
+        // Diamond-to-Coin Exchange Box
+        Surface(
+          shape = RoundedCornerShape(16.dp),
+          color = SwarDeepNight,
+          modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, SwarCyan.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+            .testTag("store_diamond_exchange_card"),
+        ) {
+          Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Text(
+              text = "💎 डायमंड को कॉइंस में बदलें (1 💎 = 1 🪙)",
+              style = MaterialTheme.typography.labelLarge,
+              color = SwarCyan,
+              fontWeight = FontWeight.Bold,
+            )
+
+            // Quick Percentage Chips
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              val presets = listOf(
+                Triple("25%", ((safeDiamonds * 25L) / 100L).coerceAtLeast(if (safeDiamonds > 0L) 1L else 0L), "store_exchange_25_btn"),
+                Triple("50%", ((safeDiamonds * 50L) / 100L).coerceAtLeast(if (safeDiamonds > 0L) 1L else 0L), "store_exchange_50_btn"),
+                Triple("सभी (100%)", safeDiamonds, "store_exchange_all_btn"),
+              )
+              presets.forEach { (label, value, tag) ->
+                Surface(
+                  onClick = { if (value > 0L) amountText = value.toString() },
+                  enabled = !isExchangingDiamonds && safeDiamonds > 0L,
+                  shape = RoundedCornerShape(10.dp),
+                  color = if (requestedDiamonds == value && value > 0L) SwarCyan else Color(0xFF1E2D56),
+                  modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag(tag),
+                ) {
+                  Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
+                  ) {
+                    Text(
+                      text = label,
+                      style = MaterialTheme.typography.labelSmall,
+                      color = if (requestedDiamonds == value && value > 0L) Color(0xFF002030) else Color.White,
+                      fontWeight = FontWeight.ExtraBold,
+                      maxLines = 1,
+                    )
+                  }
+                }
+              }
+            }
+
+            OutlinedTextField(
+              value = amountText,
+              onValueChange = { raw ->
+                amountText = raw.filter { it.isDigit() }.take(12)
+              },
+              label = { Text("कितने 💎 डायमंड बदलें") },
+              placeholder = { Text("डायमंड संख्या लिखें") },
+              singleLine = true,
+              enabled = !isExchangingDiamonds && safeDiamonds > 0L,
+              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+              colors = OutlinedTextFieldDefaults.colors(
+                focusedTextColor = Color.White,
+                unfocusedTextColor = Color.White,
+                focusedBorderColor = SwarCyan,
+                unfocusedBorderColor = Color(0xFF546E9A),
+                focusedLabelColor = SwarCyan,
+                unfocusedLabelColor = Color(0xFFB5C7E8),
+              ),
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("store_diamond_amount_input"),
+            )
+
+            val previewCoins = requestedDiamonds.coerceIn(0L, safeDiamonds)
+            Text(
+              text = if (safeDiamonds <= 0L) {
+                "गिफ्ट प्राप्त करने पर आपके 💎 डायमंड यहाँ जुड़ेंगे।"
+              } else if (requestedDiamonds > safeDiamonds) {
+                "अधिकतम उपलब्ध: ${SwarUserIdentity.formatIndianNumber(safeDiamonds)} 💎"
+              } else {
+                "मिलने वाले कॉइंस: 🪙 +${SwarUserIdentity.formatIndianNumber(previewCoins)}"
+              },
+              style = MaterialTheme.typography.labelMedium,
+              color = if (requestedDiamonds > safeDiamonds) SwarCoral else SwarGold,
+              fontWeight = FontWeight.Bold,
+              modifier = Modifier.testTag("store_exchange_preview_text"),
+            )
+
+            Button(
+              onClick = { onExchangeDiamonds(requestedDiamonds) },
+              enabled = validAmount && !isExchangingDiamonds,
+              colors = ButtonDefaults.buttonColors(
+                containerColor = SwarCyan,
+                contentColor = Color(0xFF002030),
+                disabledContainerColor = Color(0xFF2B3556),
+                disabledContentColor = Color(0xFF8C98BD),
+              ),
+              shape = RoundedCornerShape(12.dp),
+              modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("store_exchange_diamonds_button"),
+            ) {
+              if (isExchangingDiamonds) {
+                CircularProgressIndicator(
+                  color = Color(0xFF002030),
+                  strokeWidth = 2.dp,
+                  modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+              }
+              Text(
+                text = "💎 को कॉइंस में बदलें",
+                fontWeight = FontWeight.ExtraBold,
+              )
+            }
+
+            if (lastExchangeResult != null) {
+              Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = SwarMint.copy(alpha = 0.18f),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .border(1.dp, SwarMint.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                  .testTag("store_exchange_success_banner"),
+              ) {
+                Text(
+                  text = "✅ ${SwarUserIdentity.formatIndianNumber(lastExchangeResult.exchangedDiamonds)} 💎 → 🪙 +${SwarUserIdentity.formatIndianNumber(lastExchangeResult.addedCoins)} कॉइंस बदले गए!",
+                  style = MaterialTheme.typography.labelMedium,
+                  color = SwarMint,
+                  fontWeight = FontWeight.Bold,
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                )
+              }
+            }
+          }
+        }
+
         Text(
-          text = "रूम में गिफ्ट पैनल खोलकर इन शाही गिफ्ट्स को लाइव भेजें:",
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          text = "स्टोर गिफ्ट शोकेस (${gifts.size}):",
+          style = MaterialTheme.typography.labelLarge,
+          fontWeight = FontWeight.Bold,
         )
         if (gifts.isEmpty()) {
           Surface(
@@ -605,11 +930,11 @@ fun SwarStoreDialog(
             Column(
               modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 22.dp),
+                .padding(horizontal = 16.dp, vertical = 18.dp),
               horizontalAlignment = Alignment.CenterHorizontally,
               verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-              Text("🎁", fontSize = 28.sp)
+              Text("🎁", fontSize = 26.sp)
               Text(
                 text = "स्टोर में अभी कोई गिफ्ट नहीं है",
                 style = MaterialTheme.typography.labelLarge,
@@ -628,7 +953,7 @@ fun SwarStoreDialog(
             columns = GridCells.Fixed(3),
             modifier = Modifier
               .fillMaxWidth()
-              .height(230.dp),
+              .height(190.dp),
             contentPadding = PaddingValues(2.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -674,12 +999,20 @@ fun SwarStoreDialog(
             }
           }
         }
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.End,
+        ) {
+          TextButton(
+            onClick = onDismiss,
+            modifier = Modifier
+              .minimumInteractiveComponentSize()
+              .testTag("store_dialog_close_button"),
+          ) { Text("ठीक है") }
+        }
       }
-    },
-    confirmButton = {
-      TextButton(onClick = onDismiss) { Text("ठीक है") }
-    },
-  )
+    }
+  }
 }
 
 @Composable

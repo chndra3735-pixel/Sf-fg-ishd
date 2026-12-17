@@ -26,6 +26,7 @@ import com.example.data.model.BlockedUserRecord
 import com.example.data.model.Conversation
 import com.example.data.model.CpLevelTierConfig
 import com.example.data.model.CpRelationship
+import com.example.data.model.DiamondExchangeResult
 import com.example.data.model.DirectMessage
 import com.example.data.model.EmojiCatalogItem
 import com.example.data.model.GiftCatalogItem
@@ -134,6 +135,16 @@ class SwarRoomViewModel(
 
   private val _isRechargingCoins = MutableStateFlow(false)
   val isRechargingCoins: StateFlow<Boolean> = _isRechargingCoins.asStateFlow()
+
+  private val _isExchangingDiamonds = MutableStateFlow(false)
+  val isExchangingDiamonds: StateFlow<Boolean> = _isExchangingDiamonds.asStateFlow()
+
+  private val _lastDiamondExchange = MutableStateFlow<DiamondExchangeResult?>(null)
+  val lastDiamondExchange: StateFlow<DiamondExchangeResult?> = _lastDiamondExchange.asStateFlow()
+
+  fun clearLastDiamondExchange() {
+    _lastDiamondExchange.value = null
+  }
 
   fun clearEmojiUploadError() {
     _emojiUploadError.value = null
@@ -615,11 +626,24 @@ class SwarRoomViewModel(
       else repository.observeRoomKickLogs(roomId).catch { emit(emptyList()) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-  val activeRoomRocket: StateFlow<RoomRocketState?> =
+  private val _rocketClockMs = MutableStateFlow(System.currentTimeMillis())
+  val syncedClockNowMs: StateFlow<Long> =
+    combine(_rocketClockMs, _serverClockOffsetMs) { clockMs, offsetMs ->
+      clockMs + offsetMs
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), System.currentTimeMillis())
+
+  private val rawRoomRocket: StateFlow<RoomRocketState?> =
     _activeRoomId.flatMapLatest { roomId ->
       if (roomId == null) flowOf(null)
       else repository.observeRoomRocket(roomId).catch { emit(null) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
+
+  val activeRoomRocket: StateFlow<RoomRocketState?> =
+    combine(rawRoomRocket, syncedClockNowMs) { rawRocket, nowMs ->
+      SwarUserIdentity.effectiveRocketState(rawRocket, nowMs)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
+
+  private var lastRocketResetAttemptKey: Pair<String, Long>? = null
 
   private val _activeRocketLaunchEvent = MutableStateFlow<RocketLaunchEvent?>(null)
   val activeRocketLaunchEvent: StateFlow<RocketLaunchEvent?> = _activeRocketLaunchEvent.asStateFlow()
@@ -713,6 +737,38 @@ class SwarRoomViewModel(
           val room = activeRoom.value
           if (room != null && room.ownerId == currentUserId) {
             pruneStaleOccupantsAsHost(room, seats)
+          }
+        }
+      }
+    }
+
+    // 1-second Rocket countdown ticker while inside an active room (triggers exact 06:00 AM daily reset)
+    viewModelScope.launch {
+      _activeRoomId.collectLatest { roomId ->
+        if (roomId == null) return@collectLatest
+        _rocketClockMs.value = System.currentTimeMillis()
+        while (isActive && _activeRoomId.value == roomId) {
+          delay(1_000L)
+          if (_activeRoomId.value != roomId) break
+          _rocketClockMs.value = System.currentTimeMillis()
+        }
+      }
+    }
+
+    // Auto-reset unfinished/expired Room Rocket back to LV.1 (0%) whenever 06:00 AM cycle boundary passes
+    viewModelScope.launch {
+      combine(activeRoom, rawRoomRocket, syncedClockNowMs) { room, rocket, nowMs ->
+        Triple(room, rocket, nowMs)
+      }.collect { (room, rocket, nowMs) ->
+        if (room == null || rocket == null) return@collect
+        if (!SwarUserIdentity.isRocketCycleExpired(rocket, nowMs)) return@collect
+        val cycleStart = SwarUserIdentity.currentRocketCycleStartMs(nowMs)
+        val resetKey = room.id to cycleStart
+        if (lastRocketResetAttemptKey == resetKey) return@collect
+        lastRocketResetAttemptKey = resetKey
+        repository.resetRoomRocketIfExpired(room, nowMs).onFailure {
+          if (lastRocketResetAttemptKey == resetKey) {
+            lastRocketResetAttemptKey = null
           }
         }
       }
@@ -4560,14 +4616,43 @@ class SwarRoomViewModel(
         recipientName = recipientName,
         gift = gift,
         quantity = quantity,
+        nowMs = System.currentTimeMillis() + serverClockOffsetMs,
       ).onSuccess { event ->
         // Snapshot observer also receives this event; mark & enqueue strictly for the active room
         if (_activeRoomId.value == event.roomId && seenGiftEventIds.add(event.id)) {
           enqueueFullScreenGift(event)
           triggerOrQueueMarquee(event)
         }
+        if (event.diamondsAwarded > 0L) {
+          _events.tryEmit("🎁 ${event.recipientName} को ${event.giftName} गिफ्ट भेजा गया!")
+        }
       }.onFailure { err ->
         _events.tryEmit(err.message ?: "गिफ्ट भेजा नहीं जा सका")
+      }
+    }
+  }
+
+  fun exchangeDiamondsToCoins(requestedDiamonds: Long) {
+    if (_isExchangingDiamonds.value) return
+    if (requestedDiamonds <= 0L) {
+      _events.tryEmit("बदलने के लिए कम से कम 1 💎 डायमंड चुनें")
+      return
+    }
+    viewModelScope.launch {
+      _isExchangingDiamonds.value = true
+      try {
+        repository.exchangeDiamondsToCoins(requestedDiamonds)
+          .onSuccess { result ->
+            _lastDiamondExchange.value = result
+            _events.tryEmit(
+              "💎 ${SwarUserIdentity.formatIndianNumber(result.exchangedDiamonds)} डायमंड → 🪙 +${SwarUserIdentity.formatIndianNumber(result.addedCoins)} कॉइंस में बदले गए!"
+            )
+          }
+          .onFailure { err ->
+            _events.tryEmit(unwrapFirestoreMessage(err, "डायमंड को कॉइंस में नहीं बदला जा सका"))
+          }
+      } finally {
+        _isExchangingDiamonds.value = false
       }
     }
   }

@@ -85,6 +85,8 @@ service cloud.firestore {
              data.gender in ['male', 'female', 'other'] &&
              data.clubTag is string && data.clubTag.size() <= 16 &&
              data.coins is int && data.coins >= 0 && data.coins <= 999999999999 &&
+             (!('diamonds' in data.keys()) || (data.diamonds is int && data.diamonds >= 0 && data.diamonds <= 999999999999)) &&
+             (!('lastDiamondGiftEventId' in data.keys()) || (data.lastDiamondGiftEventId is string && data.lastDiamondGiftEventId.size() <= 128)) &&
              (!('hp' in data.keys()) || (data.hp is int && data.hp >= 0 && data.hp <= 999999999999)) &&
              (!('equippedFrameLevel' in data.keys()) || (data.equippedFrameLevel is int && data.equippedFrameLevel >= -1 && data.equippedFrameLevel <= 120)) &&
              (!('equippedTypingLevel' in data.keys()) || (data.equippedTypingLevel is int && data.equippedTypingLevel >= -1 && data.equippedTypingLevel <= 120)) &&
@@ -112,6 +114,57 @@ service cloud.firestore {
              (lvl == 3 ? 1200000 :
              (lvl == 2 ? 560000 :
              (lvl == 1 ? 280000 : 0))));
+    }
+
+    function isValidDiamondGiftWithEvent(recipientUid, prevData, nextData, evData) {
+      return evData.senderUid == request.auth.uid &&
+             evData.recipientUid == recipientUid &&
+             evData.coinCost >= 4 &&
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.coins >= evData.coinCost &&
+             getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.coins !=
+               get(/databases/$(database)/documents/users/$(request.auth.uid)).data.coins &&
+             nextData.diamonds == prevData.get('diamonds', 0) + int(math.floor(evData.coinCost * 30 / 100)) &&
+             nextData.diamonds <= 999999999999 &&
+             isValidTimestamp(nextData.updatedAt);
+    }
+
+    function isValidCrossUserDiamondGiftUpdate(recipientUid, prevData, nextData) {
+      return request.auth.uid != recipientUid &&
+             nextData.diff(prevData).affectedKeys().hasOnly(['diamonds', 'lastDiamondGiftEventId', 'updatedAt']) &&
+             nextData.lastDiamondGiftEventId is string &&
+             isValidId(nextData.lastDiamondGiftEventId) &&
+             !exists(/databases/$(database)/documents/gift_events/$(nextData.lastDiamondGiftEventId)) &&
+             existsAfter(/databases/$(database)/documents/gift_events/$(nextData.lastDiamondGiftEventId)) &&
+             isValidDiamondGiftWithEvent(
+               recipientUid,
+               prevData,
+               nextData,
+               getAfter(/databases/$(database)/documents/gift_events/$(nextData.lastDiamondGiftEventId)).data
+             );
+    }
+
+    function isValidSelfUserUpdate(prev, next) {
+      return next.diff(prev).affectedKeys().hasOnly(['displayName', 'handle', 'avatarUrl', 'bio', 'gender', 'clubTag', 'coins', 'hp', 'equippedFrameLevel', 'equippedTypingLevel', 'equippedEntryVideoLevel', 'equippedCpFrameLevel', 'equippedCpTypingLevel', 'equippedCpEntryVideoLevel', 'equippedCpCollisionLevel', 'awardedRocketFrames', 'equippedRocketFrameLevel', 'updatedAt']) ||
+             (next.diff(prev).affectedKeys().hasOnly(['coins', 'diamonds', 'updatedAt']) &&
+              next.diamonds >= 0 &&
+              next.diamonds < prev.get('diamonds', 0) &&
+              next.coins == prev.coins + (prev.get('diamonds', 0) - next.diamonds)) ||
+             (next.diff(prev).affectedKeys().hasOnly(['svipLevel', 'svipCycleRechargeInr', 'svipCycleStartMs', 'svipCycleEndMs', 'updatedAt']) &&
+              next.svipLevel <= prev.get('svipLevel', 0) &&
+              next.svipCycleRechargeInr <= prev.get('svipCycleRechargeInr', 0)) ||
+             (next.diff(prev).affectedKeys().hasOnly(['coins', 'svipClaimedRewardLevel', 'svipClaimedRewardCycleMs', 'updatedAt']) &&
+              prev.get('svipLevel', 0) >= 1 &&
+              next.svipClaimedRewardLevel == prev.get('svipLevel', 0) &&
+              next.svipClaimedRewardCycleMs == prev.get('svipCycleStartMs', 0) &&
+              (prev.get('svipClaimedRewardLevel', 0) != next.svipClaimedRewardLevel ||
+               prev.get('svipClaimedRewardCycleMs', 0) != next.svipClaimedRewardCycleMs) &&
+              next.coins == prev.coins + svipRewardCoinsForLevel(prev.get('svipLevel', 0)));
+    }
+
+    function isValidAdminUserUpdate(prev, next) {
+      return next.diff(prev).affectedKeys().hasOnly(['coins', 'hp', 'svipLevel', 'svipCycleRechargeInr', 'svipCycleStartMs', 'svipCycleEndMs', 'svipTotalRechargeInr', 'updatedAt']) &&
+             (!('coins' in next.diff(prev).affectedKeys()) || next.coins >= prev.coins) &&
+             (!('svipTotalRechargeInr' in next.diff(prev).affectedKeys()) || next.svipTotalRechargeInr >= prev.get('svipTotalRechargeInr', 0));
     }
 
     function isValidVoiceRoom(data) {
@@ -285,6 +338,8 @@ service cloud.firestore {
              data.giftMediaType in ['emoji', 'image', 'video'] &&
              data.coinCost is int && data.coinCost >= 0 && data.coinCost <= 99999999 &&
              data.quantity is int && data.quantity >= 1 && data.quantity <= 99 &&
+             (!('diamondsAwarded' in data.keys()) || (data.diamondsAwarded is int && data.diamondsAwarded >= 0 && data.diamondsAwarded <= 99999999)) &&
+             (!('systemCutCoins' in data.keys()) || (data.systemCutCoins is int && data.systemCutCoins >= 0 && data.systemCutCoins <= 99999999)) &&
              data.isPublic is bool &&
              isValidTimestamp(data.createdAt);
     }
@@ -407,7 +462,9 @@ service cloud.firestore {
                        request.auth.uid == userId &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'displayName', 'handle', 'avatarUrl', 'bio', 'gender', 'clubTag', 'coins', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'handle', 'avatarUrl', 'bio', 'gender', 'clubTag', 'coins', 'hp', 'equippedFrameLevel', 'equippedTypingLevel', 'equippedEntryVideoLevel', 'equippedCpFrameLevel', 'equippedCpTypingLevel', 'equippedCpEntryVideoLevel', 'equippedCpCollisionLevel', 'awardedRocketFrames', 'equippedRocketFrameLevel', 'svipLevel', 'svipCycleRechargeInr', 'svipCycleStartMs', 'svipCycleEndMs', 'svipTotalRechargeInr', 'svipClaimedRewardLevel', 'svipClaimedRewardCycleMs', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'handle', 'avatarUrl', 'bio', 'gender', 'clubTag', 'coins', 'diamonds', 'lastDiamondGiftEventId', 'hp', 'equippedFrameLevel', 'equippedTypingLevel', 'equippedEntryVideoLevel', 'equippedCpFrameLevel', 'equippedCpTypingLevel', 'equippedCpEntryVideoLevel', 'equippedCpCollisionLevel', 'awardedRocketFrames', 'equippedRocketFrameLevel', 'svipLevel', 'svipCycleRechargeInr', 'svipCycleStartMs', 'svipCycleEndMs', 'svipTotalRechargeInr', 'svipClaimedRewardLevel', 'svipClaimedRewardCycleMs', 'createdAt', 'updatedAt']) &&
+                       (!('diamonds' in incoming().keys()) || incoming().diamonds == 0) &&
+                       (!('lastDiamondGiftEventId' in incoming().keys()) || incoming().lastDiamondGiftEventId == '') &&
                        (!('svipLevel' in incoming().keys()) || incoming().svipLevel == 0) &&
                        (!('svipCycleRechargeInr' in incoming().keys()) || incoming().svipCycleRechargeInr == 0) &&
                        (!('svipTotalRechargeInr' in incoming().keys()) || incoming().svipTotalRechargeInr == 0) &&
@@ -416,28 +473,13 @@ service cloud.firestore {
 
       allow update: if isSignedIn() &&
                        isValidId(userId) &&
-                       isValidUserProfile(incoming()) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt && (
-                         (request.auth.uid == userId &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'handle', 'avatarUrl', 'bio', 'gender', 'clubTag', 'coins', 'hp', 'equippedFrameLevel', 'equippedTypingLevel', 'equippedEntryVideoLevel', 'equippedCpFrameLevel', 'equippedCpTypingLevel', 'equippedCpEntryVideoLevel', 'equippedCpCollisionLevel', 'awardedRocketFrames', 'equippedRocketFrameLevel', 'updatedAt'])) ||
-                         (request.auth.uid == userId &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['svipLevel', 'svipCycleRechargeInr', 'svipCycleStartMs', 'svipCycleEndMs', 'updatedAt']) &&
-                          incoming().svipLevel <= existing().get('svipLevel', 0) &&
-                          incoming().svipCycleRechargeInr <= existing().get('svipCycleRechargeInr', 0)) ||
-                         (request.auth.uid == userId &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'svipClaimedRewardLevel', 'svipClaimedRewardCycleMs', 'updatedAt']) &&
-                          existing().get('svipLevel', 0) >= 1 &&
-                          incoming().svipClaimedRewardLevel == existing().get('svipLevel', 0) &&
-                          incoming().svipClaimedRewardCycleMs == existing().get('svipCycleStartMs', 0) &&
-                          (existing().get('svipClaimedRewardLevel', 0) != incoming().svipClaimedRewardLevel ||
-                           existing().get('svipClaimedRewardCycleMs', 0) != incoming().svipClaimedRewardCycleMs) &&
-                          incoming().coins == existing().coins + svipRewardCoinsForLevel(existing().get('svipLevel', 0))) ||
-                         (isAdmin() &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'hp', 'svipLevel', 'svipCycleRechargeInr', 'svipCycleStartMs', 'svipCycleEndMs', 'svipTotalRechargeInr', 'updatedAt']) &&
-                          (!('coins' in incoming().diff(existing()).affectedKeys()) || incoming().coins >= existing().coins) &&
-                          (!('svipTotalRechargeInr' in incoming().diff(existing()).affectedKeys()) || incoming().svipTotalRechargeInr >= existing().get('svipTotalRechargeInr', 0)))
-                       );
+                         (request.auth.uid == userId && isValidSelfUserUpdate(existing(), incoming())) ||
+                         isValidCrossUserDiamondGiftUpdate(userId, existing(), incoming()) ||
+                         (isAdmin() && isValidAdminUserUpdate(existing(), incoming()))
+                       ) &&
+                       isValidUserProfile(incoming());
 
       allow delete: if isValidId(userId) && (
         isAdmin() ||
@@ -766,7 +808,7 @@ service cloud.firestore {
                        isValidId(eventId) &&
                        incoming().senderUid == request.auth.uid &&
                        incoming().keys().hasAll(['roomId', 'roomTitle', 'senderUid', 'senderName', 'senderAvatarUrl', 'recipientUid', 'recipientName', 'giftId', 'giftName', 'giftEmoji', 'giftMediaUrl', 'giftMediaType', 'coinCost', 'quantity', 'isPublic', 'createdAt']) &&
-                       incoming().keys().hasOnly(['roomId', 'roomTitle', 'senderUid', 'senderName', 'senderAvatarUrl', 'recipientUid', 'recipientName', 'giftId', 'giftName', 'giftEmoji', 'giftMediaUrl', 'giftMediaType', 'coinCost', 'quantity', 'isPublic', 'createdAt']) &&
+                       incoming().keys().hasOnly(['roomId', 'roomTitle', 'senderUid', 'senderName', 'senderAvatarUrl', 'recipientUid', 'recipientName', 'giftId', 'giftName', 'giftEmoji', 'giftMediaUrl', 'giftMediaType', 'coinCost', 'quantity', 'diamondsAwarded', 'systemCutCoins', 'isPublic', 'createdAt']) &&
                        isValidGiftEvent(incoming()) &&
                        exists(/databases/$(database)/documents/rooms/$(incoming().roomId));
 
@@ -1045,6 +1087,7 @@ service cloud.firestore {
              data.contributorNames is map && data.contributorNames.size() <= 100 &&
              data.contributorAvatars is map && data.contributorAvatars.size() <= 100 &&
              data.lastLaunchId is string && data.lastLaunchId.size() <= 128 &&
+             (!('cycleStartAtMs' in data.keys()) || (data.cycleStartAtMs is int && data.cycleStartAtMs >= 0 && data.cycleStartAtMs <= 9999999999999)) &&
              isValidTimestamp(data.updatedAt);
     }
 
@@ -1058,7 +1101,7 @@ service cloud.firestore {
                        isValidId(roomId) &&
                        incoming().roomId == roomId &&
                        incoming().keys().hasAll(['roomId', 'roomOwnerId', 'isRoomPublic', 'rocketLevel', 'currentCoins', 'targetCoins', 'contributors', 'contributorNames', 'contributorAvatars', 'lastLaunchId', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['roomId', 'roomOwnerId', 'isRoomPublic', 'rocketLevel', 'currentCoins', 'targetCoins', 'contributors', 'contributorNames', 'contributorAvatars', 'lastLaunchId', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['roomId', 'roomOwnerId', 'isRoomPublic', 'rocketLevel', 'currentCoins', 'targetCoins', 'contributors', 'contributorNames', 'contributorAvatars', 'lastLaunchId', 'cycleStartAtMs', 'updatedAt']) &&
                        isValidRoomRocket(incoming()) &&
                        exists(/databases/$(database)/documents/rooms/$(roomId));
 
@@ -1067,7 +1110,7 @@ service cloud.firestore {
                        isValidRoomRocket(incoming()) &&
                        incoming().roomId == existing().roomId &&
                        incoming().roomOwnerId == existing().roomOwnerId &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['isRoomPublic', 'rocketLevel', 'currentCoins', 'targetCoins', 'contributors', 'contributorNames', 'contributorAvatars', 'lastLaunchId', 'updatedAt']) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['isRoomPublic', 'rocketLevel', 'currentCoins', 'targetCoins', 'contributors', 'contributorNames', 'contributorAvatars', 'lastLaunchId', 'cycleStartAtMs', 'updatedAt']) &&
                        exists(/databases/$(database)/documents/rooms/$(roomId));
 
       allow delete: if isAdmin() && isValidId(roomId);

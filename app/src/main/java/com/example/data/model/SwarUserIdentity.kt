@@ -582,6 +582,99 @@ object SwarUserIdentity {
     return if (safeLevel >= 5) 1 else safeLevel + 1
   }
 
+  const val ROCKET_RESET_HOUR_OF_DAY = 6
+  const val ROCKET_DEFAULT_TIMEZONE_ID = "Asia/Kolkata"
+
+  /**
+   * Returns the epoch millis of the active 24-hour Rocket cycle's 06:00:00.000 AM start
+   * containing [nowMs] in [timeZone] (default Asia/Kolkata / IST).
+   */
+  fun currentRocketCycleStartMs(
+    nowMs: Long = System.currentTimeMillis(),
+    timeZone: java.util.TimeZone = java.util.TimeZone.getTimeZone(ROCKET_DEFAULT_TIMEZONE_ID),
+  ): Long {
+    val cal = java.util.Calendar.getInstance(timeZone).apply {
+      timeInMillis = nowMs
+    }
+    if (cal.get(java.util.Calendar.HOUR_OF_DAY) < ROCKET_RESET_HOUR_OF_DAY) {
+      cal.add(java.util.Calendar.DAY_OF_YEAR, -1)
+    }
+    cal.set(java.util.Calendar.HOUR_OF_DAY, ROCKET_RESET_HOUR_OF_DAY)
+    cal.set(java.util.Calendar.MINUTE, 0)
+    cal.set(java.util.Calendar.SECOND, 0)
+    cal.set(java.util.Calendar.MILLISECOND, 0)
+    return cal.timeInMillis
+  }
+
+  /**
+   * Returns the epoch millis of the next daily 06:00:00.000 AM Rocket reset after [nowMs].
+   */
+  fun nextRocketResetAtMs(
+    nowMs: Long = System.currentTimeMillis(),
+    timeZone: java.util.TimeZone = java.util.TimeZone.getTimeZone(ROCKET_DEFAULT_TIMEZONE_ID),
+  ): Long {
+    val startMs = currentRocketCycleStartMs(nowMs, timeZone)
+    return java.util.Calendar.getInstance(timeZone).apply {
+      timeInMillis = startMs
+      add(java.util.Calendar.DAY_OF_YEAR, 1)
+    }.timeInMillis
+  }
+
+  fun formatRocketResetCountdown(
+    nowMs: Long = System.currentTimeMillis(),
+    timeZone: java.util.TimeZone = java.util.TimeZone.getTimeZone(ROCKET_DEFAULT_TIMEZONE_ID),
+  ): String {
+    val nextMs = nextRocketResetAtMs(nowMs, timeZone)
+    val remainingSec = ((nextMs - nowMs).coerceAtLeast(0L)) / 1000L
+    val hours = remainingSec / 3600L
+    val minutes = (remainingSec % 3600L) / 60L
+    val seconds = remainingSec % 60L
+    return "%02d:%02d:%02d".format(java.util.Locale.US, hours, minutes, seconds)
+  }
+
+  /**
+   * Returns true if [rocket] belongs to an earlier 06:00 AM daily cycle.
+   * Unstamped local/preview fixtures (cycleStartAtMs <= 0L && updatedAt == null) remain active in
+   * their current session until an explicit cycle or server timestamp is recorded.
+   */
+  fun isRocketCycleExpired(
+    rocket: RoomRocketState?,
+    nowMs: Long = System.currentTimeMillis(),
+    timeZone: java.util.TimeZone = java.util.TimeZone.getTimeZone(ROCKET_DEFAULT_TIMEZONE_ID),
+  ): Boolean {
+    if (rocket == null) return false
+    val activeCycleStart = currentRocketCycleStartMs(nowMs, timeZone)
+    val recordedCycleStart = when {
+      rocket.cycleStartAtMs > 0L -> rocket.cycleStartAtMs
+      rocket.updatedAt != null -> currentRocketCycleStartMs(rocket.updatedAt.toDate().time, timeZone)
+      else -> return false
+    }
+    return recordedCycleStart < activeCycleStart
+  }
+
+  /**
+   * Returns a clean LV.1 / 0-coin [RoomRocketState] starting from scratch whenever [rocket]
+   * belongs to a previous 06:00 AM daily window.
+   */
+  fun effectiveRocketState(
+    rocket: RoomRocketState?,
+    nowMs: Long = System.currentTimeMillis(),
+    timeZone: java.util.TimeZone = java.util.TimeZone.getTimeZone(ROCKET_DEFAULT_TIMEZONE_ID),
+  ): RoomRocketState? {
+    if (rocket == null) return null
+    if (!isRocketCycleExpired(rocket, nowMs, timeZone)) return rocket
+    val lv1Spec = rocketTierSpec(1)
+    return rocket.copy(
+      rocketLevel = 1,
+      currentCoins = 0L,
+      targetCoins = lv1Spec.targetCoins,
+      contributors = emptyMap(),
+      contributorNames = emptyMap(),
+      contributorAvatars = emptyMap(),
+      cycleStartAtMs = currentRocketCycleStartMs(nowMs, timeZone),
+    )
+  }
+
   /**
    * Standard 3-partner Top-3 split per rank (1..3) for a given Rocket Tier (LV.1..LV.5).
    * Rank #1 receives any indivisible remainder (+1/+2), matching computeRocketTop3Distribution.
@@ -1492,6 +1585,56 @@ object SwarUserIdentity {
     } else {
       GiftProgressionDelta(cpXpDelta = 0L, senderIdHpDelta = 0L)
     }
+  }
+
+  const val GIFT_DIAMOND_USER_PERCENT: Long = 30L
+  const val GIFT_SYSTEM_CUT_PERCENT: Long = 70L
+
+  /**
+   * Computes the 30% Recipient Diamond / 70% System Cut split when a user sends a gift to another user.
+   * Self-gifts and "all" room broadcasts do not mint diamonds so users cannot farm coins on themselves.
+   */
+  fun computeGiftDiamondSplit(
+    totalCost: Long,
+    hasDistinctRecipient: Boolean,
+  ): GiftDiamondSplit {
+    val safeCost = totalCost.coerceAtLeast(0L)
+    if (!hasDistinctRecipient || safeCost <= 0L) {
+      return GiftDiamondSplit(
+        totalGiftCoins = safeCost,
+        recipientDiamonds = 0L,
+        systemCutCoins = safeCost,
+      )
+    }
+    val userDiamonds = ((safeCost * GIFT_DIAMOND_USER_PERCENT) / 100L).coerceAtLeast(0L)
+    val systemCut = (safeCost - userDiamonds).coerceAtLeast(0L)
+    return GiftDiamondSplit(
+      totalGiftCoins = safeCost,
+      recipientDiamonds = userDiamonds,
+      systemCutCoins = systemCut,
+    )
+  }
+
+  /**
+   * Converts user-owned Diamonds into Coins at 1 💎 = 1 🪙 in the Store.
+   */
+  fun computeDiamondToCoinExchange(
+    currentDiamonds: Long,
+    currentCoins: Long,
+    requestedDiamonds: Long,
+  ): DiamondExchangeResult {
+    val safeDiamonds = currentDiamonds.coerceAtLeast(0L)
+    val safeCoins = currentCoins.coerceAtLeast(0L)
+    val safeRequested = requestedDiamonds.coerceAtLeast(0L).coerceAtMost(safeDiamonds)
+    val nextDiamonds = (safeDiamonds - safeRequested).coerceAtLeast(0L)
+    val nextCoins = (safeCoins + safeRequested).coerceAtMost(999_999_999_999L)
+    val creditedCoins = (nextCoins - safeCoins).coerceAtLeast(0L)
+    return DiamondExchangeResult(
+      exchangedDiamonds = safeRequested,
+      addedCoins = creditedCoins,
+      remainingDiamonds = nextDiamonds,
+      nextCoins = nextCoins,
+    )
   }
 
   private data class QuadAura(

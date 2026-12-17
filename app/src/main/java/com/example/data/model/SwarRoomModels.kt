@@ -17,6 +17,8 @@ data class UserProfile(
   val gender: String = "male",
   val clubTag: String = "SWAR",
   val coins: Long = 1000L,
+  val diamonds: Long = 0L,
+  val lastDiamondGiftEventId: String = "",
   val hp: Long = 0L,
   val equippedFrameLevel: Long = -1L,
   val equippedTypingLevel: Long = -1L,
@@ -182,8 +184,25 @@ data class GiftEvent(
   val giftMediaType: String = "emoji",
   val coinCost: Long = 0L,
   val quantity: Long = 1L,
+  val diamondsAwarded: Long = 0L,
+  val systemCutCoins: Long = 0L,
   @get:PropertyName("isPublic") @field:PropertyName("isPublic") val isPublic: Boolean = true,
   @ServerTimestamp val createdAt: Timestamp? = null,
+)
+
+@androidx.annotation.Keep
+data class GiftDiamondSplit(
+  val totalGiftCoins: Long = 0L,
+  val recipientDiamonds: Long = 0L,
+  val systemCutCoins: Long = 0L,
+)
+
+@androidx.annotation.Keep
+data class DiamondExchangeResult(
+  val exchangedDiamonds: Long = 0L,
+  val addedCoins: Long = 0L,
+  val remainingDiamonds: Long = 0L,
+  val nextCoins: Long = 0L,
 )
 
 @androidx.annotation.Keep
@@ -482,6 +501,7 @@ data class RoomRocketState(
   val contributorNames: Map<String, String> = emptyMap(),
   val contributorAvatars: Map<String, String> = emptyMap(),
   val lastLaunchId: String = "",
+  val cycleStartAtMs: Long = 0L,
   @ServerTimestamp val updatedAt: Timestamp? = null,
 )
 

@@ -9,6 +9,7 @@ import com.example.data.model.BlockedUserRecord
 import com.example.data.model.Conversation
 import com.example.data.model.CpLevelTierConfig
 import com.example.data.model.CpRelationship
+import com.example.data.model.DiamondExchangeResult
 import com.example.data.model.DirectMessage
 import com.example.data.model.EmailAccountLock
 import com.example.data.model.EmojiCatalogItem
@@ -2336,6 +2337,7 @@ class SwarRoomRepository(
     recipientName: String,
     gift: GiftCatalogItem,
     quantity: Int,
+    nowMs: Long = System.currentTimeMillis(),
   ): Result<GiftEvent> = runCatching {
     val uid = requireUserId()
     val safeQty = quantity.coerceIn(1, 99)
@@ -2398,11 +2400,18 @@ class SwarRoomRepository(
     } else {
       null
     }
+    val distinctRecipientUid = recipientUid.trim()
+      .takeIf { it.isNotBlank() && !it.equals("all", ignoreCase = true) && it != uid }
+    val recipientRef = distinctRecipientUid?.let { db.collection("users").document(it) }
     val isLuckyCpGift = SwarCatalogDefaults.isCpLuckyGiftCategory(gift.category)
+
+    var awardedDiamondsForEvent = 0L
+    var systemCutForEvent = totalCost
 
     try {
       db.runTransaction { tx ->
         val userSnap = tx.get(userRef)
+        val recipientSnap = recipientRef?.let { tx.get(it) }
         val cpSnap = cpPairRef?.let { tx.get(it) }
         val rocketSnap = tx.get(rocketRef)
         val hasAcceptedCpPair = cpPairRef != null &&
@@ -2427,12 +2436,34 @@ class SwarRoomRepository(
         } else {
           null
         }
-        val activeRocketLevel = (existingRocket?.rocketLevel ?: 1).coerceIn(1, 5)
+        val currentCycleStartMs = SwarUserIdentity.currentRocketCycleStartMs(nowMs)
+        val rocketCycleExpired = SwarUserIdentity.isRocketCycleExpired(existingRocket, nowMs)
+        val activeRocketLevel = if (rocketCycleExpired) {
+          1
+        } else {
+          (existingRocket?.rocketLevel ?: 1).coerceIn(1, 5)
+        }
         val activeSpec = SwarUserIdentity.rocketTierSpec(activeRocketLevel)
-        val prevRocketCoins = (existingRocket?.currentCoins ?: 0L).coerceAtLeast(0L)
-        val updatedContributors = (existingRocket?.contributors ?: emptyMap()).toMutableMap()
-        val updatedNames = (existingRocket?.contributorNames ?: emptyMap()).toMutableMap()
-        val updatedAvatars = (existingRocket?.contributorAvatars ?: emptyMap()).toMutableMap()
+        val prevRocketCoins = if (rocketCycleExpired) {
+          0L
+        } else {
+          (existingRocket?.currentCoins ?: 0L).coerceAtLeast(0L)
+        }
+        val updatedContributors = if (rocketCycleExpired) {
+          mutableMapOf()
+        } else {
+          (existingRocket?.contributors ?: emptyMap()).toMutableMap()
+        }
+        val updatedNames = if (rocketCycleExpired) {
+          mutableMapOf()
+        } else {
+          (existingRocket?.contributorNames ?: emptyMap()).toMutableMap()
+        }
+        val updatedAvatars = if (rocketCycleExpired) {
+          mutableMapOf()
+        } else {
+          (existingRocket?.contributorAvatars ?: emptyMap()).toMutableMap()
+        }
 
         if (totalCost > 0L) {
           updatedContributors[uid] = (updatedContributors[uid] ?: 0L) + totalCost
@@ -2503,8 +2534,37 @@ class SwarRoomRepository(
           userUpdates["equippedRocketFrameLevel"] = activeRocketLevel.toLong()
         }
 
+        val diamondSplit = SwarUserIdentity.computeGiftDiamondSplit(
+          totalCost = totalCost,
+          hasDistinctRecipient = recipientRef != null && recipientSnap != null && recipientSnap.exists(),
+        )
+        awardedDiamondsForEvent = diamondSplit.recipientDiamonds
+        systemCutForEvent = diamondSplit.systemCutCoins
+
+        val eventPayloadWithSplit = eventPayload + mapOf(
+          "diamondsAwarded" to diamondSplit.recipientDiamonds,
+          "systemCutCoins" to diamondSplit.systemCutCoins,
+        )
+
         tx.update(userRef, userUpdates)
-        tx.set(eventRef, eventPayload)
+        if (diamondSplit.recipientDiamonds > 0L &&
+          recipientRef != null &&
+          recipientSnap != null &&
+          recipientSnap.exists()
+        ) {
+          val prevRecipientDiamonds = (recipientSnap.getLong("diamonds") ?: 0L).coerceAtLeast(0L)
+          val nextRecipientDiamonds = (prevRecipientDiamonds + diamondSplit.recipientDiamonds)
+            .coerceAtMost(999_999_999_999L)
+          tx.update(
+            recipientRef,
+            mapOf(
+              "diamonds" to nextRecipientDiamonds,
+              "lastDiamondGiftEventId" to eventId,
+              "updatedAt" to FieldValue.serverTimestamp(),
+            ),
+          )
+        }
+        tx.set(eventRef, eventPayloadWithSplit)
         tx.set(msgRef, msgPayload)
         if (progression.cpXpDelta > 0L && hasAcceptedCpPair && cpPairRef != null && cpSnap != null) {
           val prevXp = cpSnap.getLong("cpXp") ?: 0L
@@ -2557,6 +2617,7 @@ class SwarRoomRepository(
             "contributorNames" to nextNames,
             "contributorAvatars" to nextAvatars,
             "lastLaunchId" to launchId,
+            "cycleStartAtMs" to currentCycleStartMs,
             "updatedAt" to FieldValue.serverTimestamp(),
           )
           if (rocketSnap.exists()) {
@@ -2580,6 +2641,7 @@ class SwarRoomRepository(
             "contributorNames" to updatedNames,
             "contributorAvatars" to updatedAvatars,
             "lastLaunchId" to (existingRocket?.lastLaunchId.orEmpty()),
+            "cycleStartAtMs" to currentCycleStartMs,
             "updatedAt" to FieldValue.serverTimestamp(),
           )
           if (rocketSnap.exists()) {
@@ -2611,6 +2673,8 @@ class SwarRoomRepository(
         giftMediaType = safeMediaType,
         coinCost = totalCost,
         quantity = safeQty.toLong(),
+        diamondsAwarded = awardedDiamondsForEvent,
+        systemCutCoins = systemCutForEvent,
         isPublic = true,
         createdAt = Timestamp.now(),
       )
@@ -2620,6 +2684,59 @@ class SwarRoomRepository(
       throw e
     } catch (e: Exception) {
       handleFirestoreError(e, OperationType.WRITE, eventRef.path)
+      throw e
+    }
+  }
+
+  /**
+   * Atomically converts the signed-in user's 💎 Diamonds into 🪙 Coins in the Store (1 💎 = 1 🪙).
+   */
+  suspend fun exchangeDiamondsToCoins(requestedDiamonds: Long): Result<DiamondExchangeResult> = runCatching {
+    val uid = requireUserId()
+    val docRef = db.collection("users").document(uid)
+    if (requestedDiamonds <= 0L) {
+      throw IllegalStateException("बदलने के लिए कम से कम 1 💎 डायमंड दर्ज करें।")
+    }
+    try {
+      db.runTransaction { tx ->
+        val snap = tx.get(docRef)
+        if (!snap.exists()) {
+          throw IllegalStateException("प्रोफ़ाइल नहीं मिली।")
+        }
+        val currentDiamonds = (snap.getLong("diamonds") ?: 0L).coerceAtLeast(0L)
+        val currentCoins = (snap.getLong("coins") ?: 0L).coerceAtLeast(0L)
+        if (currentDiamonds <= 0L) {
+          throw IllegalStateException("आपके पास बदलने के लिए 💎 डायमंड उपलब्ध नहीं हैं।")
+        }
+        if (requestedDiamonds > currentDiamonds) {
+          throw IllegalStateException(
+            "पर्याप्त डायमंड नहीं हैं! उपलब्ध: ${SwarUserIdentity.formatIndianNumber(currentDiamonds)} 💎"
+          )
+        }
+        val result = SwarUserIdentity.computeDiamondToCoinExchange(
+          currentDiamonds = currentDiamonds,
+          currentCoins = currentCoins,
+          requestedDiamonds = requestedDiamonds,
+        )
+        if (result.exchangedDiamonds <= 0L) {
+          throw IllegalStateException("बदलने के लिए मान्य डायमंड संख्या दर्ज करें।")
+        }
+        tx.update(
+          docRef,
+          mapOf(
+            "diamonds" to result.remainingDiamonds,
+            "coins" to result.nextCoins,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          ),
+        )
+        result
+      }.await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: IllegalStateException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docRef.path)
       throw e
     }
   }
@@ -3897,6 +4014,49 @@ class SwarRoomRepository(
         }
         .catch { error -> handleFlowError(error, OperationType.GET, docRef.path, uid); throw error }
     )
+  }
+
+  /**
+   * Resets an existing room rocket document back to LV.1 (0 coins, 0 contributors) if its
+   * recorded 24-hour cycle ended at 06:00 AM IST before [nowMs].
+   */
+  suspend fun resetRoomRocketIfExpired(
+    room: VoiceRoom,
+    nowMs: Long = System.currentTimeMillis(),
+  ): Result<Boolean> = runCatching {
+    requireUserId()
+    val rocketRef = db.collection("room_rockets").document(room.id)
+    val currentCycleStartMs = SwarUserIdentity.currentRocketCycleStartMs(nowMs)
+    val lv1Spec = SwarUserIdentity.rocketTierSpec(1)
+    try {
+      db.runTransaction { tx ->
+        val snap = tx.get(rocketRef)
+        if (!snap.exists()) return@runTransaction false
+        val existing = snap.toObject(RoomRocketState::class.java) ?: return@runTransaction false
+        if (!SwarUserIdentity.isRocketCycleExpired(existing, nowMs)) return@runTransaction false
+        tx.update(
+          rocketRef,
+          mapOf(
+            "isRoomPublic" to room.isPublic,
+            "rocketLevel" to 1L,
+            "currentCoins" to 0L,
+            "targetCoins" to lv1Spec.targetCoins,
+            "contributors" to emptyMap<String, Long>(),
+            "contributorNames" to emptyMap<String, String>(),
+            "contributorAvatars" to emptyMap<String, String>(),
+            "lastLaunchId" to existing.lastLaunchId,
+            "cycleStartAtMs" to currentCycleStartMs,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          ),
+        )
+        true
+      }.await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, rocketRef.path)
+      throw e
+    }
   }
 
   fun observeRoomRocketLaunches(roomId: String): Flow<List<RocketLaunchEvent>> = flow {

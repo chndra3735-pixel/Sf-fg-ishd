@@ -121,11 +121,15 @@ fun RoomRocketCompactWidget(
   rocketState: RoomRocketState?,
   onOpenDetails: () -> Unit,
   modifier: Modifier = Modifier,
+  nowMs: Long = System.currentTimeMillis(),
 ) {
-  val rocketLevel = (rocketState?.rocketLevel ?: 1).coerceIn(1, 5)
+  val effectiveRocket = remember(rocketState, nowMs) {
+    SwarUserIdentity.effectiveRocketState(rocketState, nowMs)
+  }
+  val rocketLevel = (effectiveRocket?.rocketLevel ?: 1).coerceIn(1, 5)
   val spec = remember(rocketLevel) { SwarUserIdentity.rocketTierSpec(rocketLevel) }
-  val leader = remember(rocketState) {
-    SwarUserIdentity.rankedRocketContributors(rocketState).firstOrNull()
+  val leader = remember(effectiveRocket) {
+    SwarUserIdentity.rankedRocketContributors(effectiveRocket).firstOrNull()
   }
 
   val pulseTransition = rememberInfiniteTransition(label = "rocket_widget_pulse")
@@ -269,9 +273,13 @@ fun RocketDetailsDialog(
     frameUri: Uri?,
     onDone: () -> Unit,
   ) -> Unit = { _, _, _, onDone -> onDone() },
+  nowMs: Long = System.currentTimeMillis(),
   onDismiss: () -> Unit,
 ) {
-  val rocketLevel = (rocketState?.rocketLevel ?: 1).coerceIn(1, 5)
+  val effectiveRocket = remember(rocketState, nowMs) {
+    SwarUserIdentity.effectiveRocketState(rocketState, nowMs)
+  }
+  val rocketLevel = (effectiveRocket?.rocketLevel ?: 1).coerceIn(1, 5)
   var inspectedLevel by remember(rocketLevel) { mutableIntStateOf(rocketLevel) }
   val activeSpec = remember(rocketLevel) { SwarUserIdentity.rocketTierSpec(rocketLevel) }
   val inspectedSpec = remember(inspectedLevel) { SwarUserIdentity.rocketTierSpec(inspectedLevel) }
@@ -287,8 +295,8 @@ fun RocketDetailsDialog(
       }
     },
   )
-  val targetCoins = (rocketState?.targetCoins ?: activeSpec.targetCoins).coerceAtLeast(1L)
-  val currentCoins = (rocketState?.currentCoins ?: 0L).coerceIn(0L, targetCoins)
+  val targetCoins = (effectiveRocket?.targetCoins ?: activeSpec.targetCoins).coerceAtLeast(1L)
+  val currentCoins = (effectiveRocket?.currentCoins ?: 0L).coerceIn(0L, targetCoins)
   val remainingCoins = (targetCoins - currentCoins).coerceAtLeast(0L)
   val progress = (currentCoins.toFloat() / targetCoins.toFloat()).coerceIn(0f, 1f)
   val displayProgress = when {
@@ -297,7 +305,8 @@ fun RocketDetailsDialog(
     else -> 0f
   }
   val displayPercent = (displayProgress * 100f).roundToInt().coerceIn(0, 100)
-  val contributors = remember(rocketState) { SwarUserIdentity.rankedRocketContributors(rocketState) }
+  val contributors = remember(effectiveRocket) { SwarUserIdentity.rankedRocketContributors(effectiveRocket) }
+  val resetCountdownLabel = remember(nowMs) { SwarUserIdentity.formatRocketResetCountdown(nowMs) }
   val top1Share = remember(inspectedLevel) { SwarUserIdentity.podiumShareForRank(inspectedLevel, 1) }
   val top2Share = remember(inspectedLevel) { SwarUserIdentity.podiumShareForRank(inspectedLevel, 2) }
   val top3Share = remember(inspectedLevel) { SwarUserIdentity.podiumShareForRank(inspectedLevel, 3) }
@@ -765,6 +774,22 @@ fun RocketDetailsDialog(
                 }
               }
             }
+            Surface(
+              color = Color(0x33160A38),
+              shape = RoundedCornerShape(8.dp),
+              modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, Color(0x55A78BFA), RoundedCornerShape(8.dp))
+                .testTag("rocket_daily_reset_badge"),
+            ) {
+              Text(
+                text = "⏰ रोज़ सुबह 6:00 बजे ऑटो-रीसेट (24 घंटे) • शेष: $resetCountdownLabel",
+                color = Color(0xFFFFF2C2),
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+              )
+            }
           }
         }
 
@@ -1082,7 +1107,7 @@ fun RocketDetailsDialog(
               modifier = Modifier.size(22.dp),
             )
             Text(
-              text = "टॉप 3 भागीदार नियम: केवल सबसे ज़्यादा गिफ्ट भेजने वाले #1, #2 और #3 पार्टनर को ही बराबर कॉइंस + HP इनाम मिलेगा (#1 का DP रॉकेट पर उड़कर ब्लास्ट होगा)। #4 से आगे कोई इनाम नहीं।",
+              text = "टॉप 3 भागीदार नियम: केवल सबसे ज़्यादा गिफ्ट भेजने वाले #1, #2 और #3 पार्टनर को ही बराबर कॉइंस + HP इनाम मिलेगा (#1 का DP रॉकेट पर उड़कर ब्लास्ट होगा)। #4 से आगे कोई इनाम नहीं। हर 24 घंटे में सुबह 6:00 बजे अधूरा रॉकेट LV.1 (0%) से फिर शुरू होगा।",
               style = MaterialTheme.typography.bodySmall,
               color = Color(0xFFFFF2C2),
             )

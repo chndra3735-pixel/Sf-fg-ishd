@@ -469,6 +469,7 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
   val latestMarqueeGift by viewModel.latestMarqueeGift.collectAsStateWithLifecycle()
   val activeFullScreenGift by viewModel.activeFullScreenGift.collectAsStateWithLifecycle()
   val activeRoomRocket by viewModel.activeRoomRocket.collectAsStateWithLifecycle()
+  val syncedClockNowMs by viewModel.syncedClockNowMs.collectAsStateWithLifecycle()
   val activeRocketLaunchEvent by viewModel.activeRocketLaunchEvent.collectAsStateWithLifecycle()
   val activeConversationId by viewModel.activeConversationId.collectAsStateWithLifecycle()
   val activeDirectMessages by viewModel.activeDirectMessages.collectAsStateWithLifecycle()
@@ -526,6 +527,8 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
   val isRecordingSvipRecharge by viewModel.isRecordingSvipRecharge.collectAsStateWithLifecycle()
   val isClaimingSvipReward by viewModel.isClaimingSvipReward.collectAsStateWithLifecycle()
   val isRechargingCoins by viewModel.isRechargingCoins.collectAsStateWithLifecycle()
+  val isExchangingDiamonds by viewModel.isExchangingDiamonds.collectAsStateWithLifecycle()
+  val lastDiamondExchange by viewModel.lastDiamondExchange.collectAsStateWithLifecycle()
 
   var currentTab by remember { mutableStateOf(MainTab.ROOMS) }
   var showCreateRoomDialog by remember { mutableStateOf(false) }
@@ -942,6 +945,7 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
         isRechargingCoins = isRechargingCoins,
         onRechargePack = { pack -> viewModel.rechargeWalletPack(pack) },
         svipConfigs = svipConfigs,
+        rocketClockNowMs = syncedClockNowMs,
       )
       }
       SnackbarHost(
@@ -1214,6 +1218,10 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
               onDone = onDone,
             )
           },
+          isExchangingDiamonds = isExchangingDiamonds,
+          lastDiamondExchange = lastDiamondExchange,
+          onExchangeDiamonds = { amount -> viewModel.exchangeDiamondsToCoins(amount) },
+          onClearLastDiamondExchange = { viewModel.clearLastDiamondExchange() },
         )
       }
 

@@ -247,6 +247,98 @@ class SwarRoomRepositoryRuleTest : FirestoreEmulatorTestBase() {
     assertTrue(globalEvents.any { it.giftName == "शाही ड्रैगन वीडियो" })
   }
 
+  @Test
+  fun crossUserGift_credits30PercentDiamondsCuts70PercentAndExchangesOneToOne() = runBlocking {
+    val senderEmail = "gift_sender_${UUID.randomUUID().toString().take(8)}@test.com"
+    val receiverEmail = "gift_receiver_${UUID.randomUUID().toString().take(8)}@test.com"
+
+    val receiverUid = signInTestUser(receiverEmail)
+    val repoReceiver = SwarRoomRepository(firestore, auth)
+    val receiverInitial = withTimeout(TIMEOUT_MS) { repoReceiver.ensureUserProfile("Receiver", "").getOrThrow() }
+    assertEquals(0L, receiverInitial.diamonds)
+    assertEquals(1500L, receiverInitial.coins)
+
+    val senderUid = signInTestUser(senderEmail)
+    val repoSender = SwarRoomRepository(firestore, auth)
+    val senderProfile = withTimeout(TIMEOUT_MS) { repoSender.ensureUserProfile("Sender", "").getOrThrow() }
+    assertEquals(1500L, senderProfile.coins)
+
+    val roomId = withTimeout(TIMEOUT_MS) {
+      repoSender.createRoom(
+        title = "डायमंड गिफ्ट रूम",
+        category = "लोकप्रिय",
+        backgroundTheme = "stadium",
+        clubTag = "VIP",
+        welcomeNotice = "स्वागत",
+        coverUrl = "",
+        seatCount = 8,
+        hostProfile = senderProfile,
+      ).getOrThrow()
+    }
+    val room = withTimeout(TIMEOUT_MS) {
+      repoSender.observePublicRooms().first { list -> list.any { it.id == roomId } }.first { it.id == roomId }
+    }
+
+    val roseGift = GiftCatalogItem(
+      id = "diamond_test_gift",
+      name = "रॉयल गुलाब",
+      category = "लोकप्रिय",
+      emoji = "🌹",
+      coinCost = 500L,
+    )
+
+    // 1. Sender sends 2 x 500 = 1000 coin gift to distinct Receiver -> 300 diamonds (30%) + 700 system cut (70%)
+    val giftEvent = withTimeout(TIMEOUT_MS) {
+      repoSender.sendGiftTransaction(
+        room = room,
+        sender = senderProfile,
+        recipientUid = receiverUid,
+        recipientName = "Receiver",
+        gift = roseGift,
+        quantity = 2,
+      ).getOrThrow()
+    }
+    assertEquals(1000L, giftEvent.coinCost)
+    assertEquals(300L, giftEvent.diamondsAwarded)
+    assertEquals(700L, giftEvent.systemCutCoins)
+
+    val updatedSender = withTimeout(TIMEOUT_MS) { repoSender.getUserProfile(senderUid) }
+    val updatedReceiver = withTimeout(TIMEOUT_MS) { repoSender.getUserProfile(receiverUid) }
+    assertEquals(500L, updatedSender?.coins)
+    assertEquals(0L, updatedSender?.diamonds)
+    assertEquals(300L, updatedReceiver?.diamonds)
+    assertEquals(1500L, updatedReceiver?.coins)
+
+    // 2. Self-gift awards 0 diamonds (100% system cut)
+    val selfGift = withTimeout(TIMEOUT_MS) {
+      repoSender.sendGiftTransaction(
+        room = room,
+        sender = updatedSender!!,
+        recipientUid = senderUid,
+        recipientName = "Sender",
+        gift = roseGift.copy(coinCost = 100L),
+        quantity = 1,
+      ).getOrThrow()
+    }
+    assertEquals(0L, selfGift.diamondsAwarded)
+    assertEquals(100L, selfGift.systemCutCoins)
+    assertEquals(0L, withTimeout(TIMEOUT_MS) { repoSender.getUserProfile(senderUid) }?.diamonds)
+
+    // 3. Receiver signs in and exchanges 120 diamonds for +120 coins in the Store (1:1)
+    signInTestUser(receiverEmail)
+    val exchangeRes = withTimeout(TIMEOUT_MS) {
+      repoReceiver.exchangeDiamondsToCoins(120L).getOrThrow()
+    }
+    assertEquals(120L, exchangeRes.exchangedDiamonds)
+    assertEquals(120L, exchangeRes.addedCoins)
+    assertEquals(180L, exchangeRes.remainingDiamonds)
+    assertEquals(1620L, exchangeRes.nextCoins)
+
+    val receiverAfterExchange = withTimeout(TIMEOUT_MS) { repoReceiver.getUserProfile(receiverUid) }
+    assertEquals(180L, receiverAfterExchange?.diamonds)
+    assertEquals(1620L, receiverAfterExchange?.coins)
+  }
+
   private companion object {
     const val TIMEOUT_MS = 5000L
   }

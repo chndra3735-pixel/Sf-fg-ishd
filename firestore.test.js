@@ -1015,6 +1015,29 @@ test("Room rocket charge requires valid room & tier (1..5), allows Top-3 claim o
       contributorNames: {},
       contributorAvatars: {},
       lastLaunchId: "launch_1",
+      cycleStartAtMs: 1797400800000,
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Reject negative cycleStartAtMs, allow 6:00 AM daily reset back to LV.1 from 0 coins
+  await assertFails(
+    bob.collection("room_rockets").doc("room_rkt_1").update({
+      cycleStartAtMs: -5,
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertSucceeds(
+    bob.collection("room_rockets").doc("room_rkt_1").update({
+      isRoomPublic: true,
+      rocketLevel: 1,
+      currentCoins: 0,
+      targetCoins: 1063040,
+      contributors: {},
+      contributorNames: {},
+      contributorAvatars: {},
+      lastLaunchId: "launch_1",
+      cycleStartAtMs: 1797487200000,
       updatedAt: serverTimestamp(),
     })
   );
@@ -1940,6 +1963,155 @@ test("Only verified admin can credit SVIP recharges; user can claim exact tier r
     })
   );
 });
+
+// 22. Gift-to-Diamond 30% User / 70% System Cut & Store Diamond-to-Coin Exchange
+test("Gift sender atomically credits exact 30% Diamonds to recipient (70% system cut) and recipient exchanges Diamonds to Coins in Store", async () => {
+  const alice = testEnv.authenticatedContext(ALICE_UID, {
+    email: "alice@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const bob = testEnv.authenticatedContext(BOB_UID, {
+    email: "bob@gmail.com",
+    email_verified: true,
+  }).firestore();
+
+  await assertSucceeds(
+    alice.collection("users").doc(ALICE_UID).set({
+      ...validUserPayload(ALICE_UID),
+      coins: 1500,
+      diamonds: 0,
+    })
+  );
+  await assertSucceeds(
+    bob.collection("users").doc(BOB_UID).set({
+      ...validUserPayload(BOB_UID),
+      coins: 500,
+      diamonds: 0,
+    })
+  );
+  await assertSucceeds(alice.collection("rooms").doc("room_dmd_1").set(validRoomPayload(ALICE_UID, true)));
+
+  // 1. Self-minting diamonds on profile creation or update MUST fail
+  await assertFails(
+    bob.collection("users").doc(BOB_UID).update({
+      diamonds: 1000,
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // 2. Spoofed cross-user diamond update without spending coins / creating matching gift_event MUST fail
+  await assertFails(
+    alice.collection("users").doc(BOB_UID).update({
+      diamonds: 300,
+      lastDiamondGiftEventId: "evt_fake",
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // 3. Inflation attempt (giving Bob 100% = 1000 diamonds instead of 30% = 300 on a 1000-coin gift) MUST fail
+  {
+    const badBatch = alice.batch();
+    badBatch.update(alice.collection("users").doc(ALICE_UID), {
+      coins: 500,
+      updatedAt: serverTimestamp(),
+    });
+    badBatch.set(alice.collection("gift_events").doc("evt_bad_100pct"), {
+      roomId: "room_dmd_1",
+      roomTitle: "Diamond Room",
+      senderUid: ALICE_UID,
+      senderName: "Aarav Sharma",
+      senderAvatarUrl: "",
+      recipientUid: BOB_UID,
+      recipientName: "Bob",
+      giftId: "g_1",
+      giftName: "Rose",
+      giftEmoji: "🌹",
+      giftMediaUrl: "",
+      giftMediaType: "emoji",
+      coinCost: 1000,
+      quantity: 1,
+      diamondsAwarded: 300,
+      systemCutCoins: 700,
+      isPublic: true,
+      createdAt: serverTimestamp(),
+    });
+    badBatch.update(alice.collection("users").doc(BOB_UID), {
+      diamonds: 1000,
+      lastDiamondGiftEventId: "evt_bad_100pct",
+      updatedAt: serverTimestamp(),
+    });
+    await assertFails(badBatch.commit());
+  }
+
+  // 4. Valid atomic gift: Alice spends 1000 coins -> Bob receives exact 300 Diamonds (30%), 700 (70%) system cut
+  {
+    const okBatch = alice.batch();
+    okBatch.update(alice.collection("users").doc(ALICE_UID), {
+      coins: 500,
+      updatedAt: serverTimestamp(),
+    });
+    okBatch.set(alice.collection("gift_events").doc("evt_ok_30pct"), {
+      roomId: "room_dmd_1",
+      roomTitle: "Diamond Room",
+      senderUid: ALICE_UID,
+      senderName: "Aarav Sharma",
+      senderAvatarUrl: "",
+      recipientUid: BOB_UID,
+      recipientName: "Bob",
+      giftId: "g_1",
+      giftName: "Rose",
+      giftEmoji: "🌹",
+      giftMediaUrl: "",
+      giftMediaType: "emoji",
+      coinCost: 1000,
+      quantity: 1,
+      diamondsAwarded: 300,
+      systemCutCoins: 700,
+      isPublic: true,
+      createdAt: serverTimestamp(),
+    });
+    okBatch.update(alice.collection("users").doc(BOB_UID), {
+      diamonds: 300,
+      lastDiamondGiftEventId: "evt_ok_30pct",
+      updatedAt: serverTimestamp(),
+    });
+    await assertSucceeds(okBatch.commit());
+  }
+
+  // 5. Replaying evt_ok_30pct again MUST fail
+  {
+    const replayBatch = alice.batch();
+    replayBatch.update(alice.collection("users").doc(ALICE_UID), {
+      coins: 400,
+      updatedAt: serverTimestamp(),
+    });
+    replayBatch.update(alice.collection("users").doc(BOB_UID), {
+      diamonds: 600,
+      lastDiamondGiftEventId: "evt_ok_30pct",
+      updatedAt: serverTimestamp(),
+    });
+    await assertFails(replayBatch.commit());
+  }
+
+  // 6. Store exchange: Inflated coin gain (300 diamonds -> 500 coins) MUST fail
+  await assertFails(
+    bob.collection("users").doc(BOB_UID).update({
+      diamonds: 0,
+      coins: 500 + 500,
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // 7. Store exchange: Valid 1:1 exchange (200 diamonds -> +200 coins; 100 diamonds remain, 700 coins) SUCCEEDS
+  await assertSucceeds(
+    bob.collection("users").doc(BOB_UID).update({
+      diamonds: 100,
+      coins: 500 + 200,
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
 
 
 
