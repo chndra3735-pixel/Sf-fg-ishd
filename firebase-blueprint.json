@@ -242,6 +242,19 @@
       },
       "required": ["cpLevel", "entryVideoUrl", "avatarFrameUrl", "typingBannerUrl", "badgeUrl", "seatCollisionUrl", "collisionStyle", "rewardCoins", "updatedByUid", "updatedAt"]
     },
+    "SvipTierConfig": {
+      "title": "SvipTierConfig",
+      "description": "Admin-configured SVIP 1..5 animated DP frame URL and badge (ब्याज) URL synced in real time.",
+      "type": "object",
+      "properties": {
+        "svipLevel": { "type": "integer" },
+        "avatarFrameUrl": { "type": "string" },
+        "badgeUrl": { "type": "string" },
+        "updatedByUid": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["svipLevel", "avatarFrameUrl", "badgeUrl", "updatedByUid", "updatedAt"]
+    },
     "LevelRewardClaim": {
       "title": "LevelRewardClaim",
       "description": "Immutable record tracking one-time level-up reward coins claimed by a user for a level tier.",
@@ -557,6 +570,10 @@
     "/cp_level_configs/{tierId}": {
       "schema": { "$ref": "#/entities/CpLevelTierConfig" },
       "description": "Admin-managed 20-level CP tier rewards and seat heart-collision effects synced in real time."
+    },
+    "/svip_configs/{tierId}": {
+      "schema": { "$ref": "#/entities/SvipTierConfig" },
+      "description": "Admin-managed SVIP 1..5 DP frame and badge (ब्याज) URLs synced in real time."
     },
     "/level_claims/{claimId}": {
       "schema": { "$ref": "#/entities/LevelRewardClaim" },

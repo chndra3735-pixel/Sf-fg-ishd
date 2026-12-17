@@ -1472,7 +1472,7 @@ fun RoyalGoldenEntryBanner(
 
   val chipLabelText = when (effectiveCategory) {
     EntryPattiCategory.SVIP -> "SVIP $safeLevel"
-    EntryPattiCategory.CP -> "क • CP Lv.$safeLevel"
+    EntryPattiCategory.CP -> if (showLevelCrest) "क • CP Lv.$safeLevel" else "क • कपल"
     EntryPattiCategory.LEVEL -> if (showLevelCrest) "LV.$safeLevel" else "रॉयल एंट्री"
   }
   val titleHindiText = when (effectiveCategory) {
@@ -1491,7 +1491,7 @@ fun RoyalGoldenEntryBanner(
   }
   val medallionLabelText = when (effectiveCategory) {
     EntryPattiCategory.SVIP -> "SVIP $safeLevel"
-    EntryPattiCategory.CP -> "CP Lv.$safeLevel"
+    EntryPattiCategory.CP -> if (showLevelCrest) "CP Lv.$safeLevel" else "क जोड़ी"
     EntryPattiCategory.LEVEL -> if (showLevelCrest) levelTier.badgeLabel else "वीआईपी"
   }
 
@@ -1710,14 +1710,35 @@ fun RoyalGoldenEntryBanner(
           }
         }
 
-        // Engraved top double metallic accent
+        // Engraved top double metallic accent + Emperor corner filigree brackets
         drawLine(
           brush = Brush.horizontalGradient(
-            colors = listOf(Color.Transparent, Color(0xFFFFF1A8).copy(alpha = 0.78f), Color.Transparent)
+            colors = listOf(Color.Transparent, Color(0xFFFFF1A8).copy(alpha = 0.85f), Color.Transparent)
           ),
           start = Offset(14.dp.toPx(), 3.dp.toPx()),
           end = Offset(size.width - 14.dp.toPx(), 3.dp.toPx()),
-          strokeWidth = 1.dp.toPx(),
+          strokeWidth = 1.2.dp.toPx(),
+        )
+        val fil = if (compact) 7.dp.toPx() else 11.dp.toPx()
+        val filOff = if (compact) 4.dp.toPx() else 6.dp.toPx()
+        val filColor = haloAccent.copy(alpha = 0.72f * glowPulse)
+        val filStroke = if (compact) 1.dp.toPx() else 1.4.dp.toPx()
+        drawLine(filColor, Offset(filOff, filOff + fil), Offset(filOff, filOff), strokeWidth = filStroke, cap = StrokeCap.Round)
+        drawLine(filColor, Offset(filOff, filOff), Offset(filOff + fil, filOff), strokeWidth = filStroke, cap = StrokeCap.Round)
+        drawLine(filColor, Offset(size.width - filOff - fil, filOff), Offset(size.width - filOff, filOff), strokeWidth = filStroke, cap = StrokeCap.Round)
+        drawLine(filColor, Offset(size.width - filOff, filOff), Offset(size.width - filOff, filOff + fil), strokeWidth = filStroke, cap = StrokeCap.Round)
+
+        // Gliding comet flare along bottom chariot rim
+        val cometX = size.width * ((sheenX.coerceIn(0f, 1f)))
+        val cometY = size.height - 4.dp.toPx()
+        drawCircle(
+          brush = Brush.radialGradient(
+            colors = listOf(Color.White.copy(alpha = 0.95f), haloAccent.copy(alpha = 0.65f), Color.Transparent),
+            center = Offset(cometX, cometY),
+            radius = if (compact) 10.dp.toPx() else 16.dp.toPx(),
+          ),
+          center = Offset(cometX, cometY),
+          radius = if (compact) 10.dp.toPx() else 16.dp.toPx(),
         )
 
         // Category-specific floating particles: Hearts for CP, 4-point Diamonds for LEVEL & SVIP

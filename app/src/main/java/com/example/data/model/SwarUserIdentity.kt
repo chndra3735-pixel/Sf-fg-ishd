@@ -705,6 +705,12 @@ object SwarUserIdentity {
 
   fun isTypingBoxTier(badgeLevel: Int): Boolean = badgeLevel in TYPING_BOX_TIER_LEVELS
 
+  fun encodeSvipBagChoice(svipLevel: Int): Long =
+    svipLevel.coerceIn(1, SvipSystem.MAX_SVIP_LEVEL).toLong() + 1L
+
+  fun decodeSvipBagChoice(choice: Long): Int? =
+    if (choice in 2L..6L) (choice - 1L).toInt() else null
+
   fun defaultTypingBannerForTier(badgeLevel: Int): String {
     return if (isTypingBoxTier(badgeLevel)) "$BUILTIN_TYPING_PREFIX$badgeLevel" else ""
   }
@@ -748,6 +754,25 @@ object SwarUserIdentity {
     if (!isTypingBoxTier(badgeLevel)) return ""
     val custom = configs[badgeLevel]?.typingBannerUrl?.trim().orEmpty()
     return custom.ifBlank { defaultTypingBannerForTier(badgeLevel) }
+  }
+
+  fun effectiveBagLevelTypingBannerUrl(
+    badgeLevel: Int,
+    configs: Map<Int, LevelTierConfig>,
+  ): String {
+    val safe = badgeLevel.coerceIn(1, 120)
+    if (isTypingBoxTier(safe)) {
+      return effectiveTierTypingBannerUrl(safe, configs)
+    }
+    return builtinLevelTypingBannerUrl(safe)
+  }
+
+  fun isUniversalEntryPattiEnabled(
+    equippedEntryVideoLevel: Long,
+    cpLevel: Int,
+    equippedCpEntryVideoLevel: Long,
+  ): Boolean {
+    return !(equippedEntryVideoLevel == 0L && (cpLevel <= 0 || equippedCpEntryVideoLevel == 0L))
   }
 
   fun builtinTypingTierFromUrl(bannerUrl: String): Int? {
@@ -841,6 +866,43 @@ object SwarUserIdentity {
     return resolvedRocketFrameUrl(profile.awardedRocketFrames, profile.equippedRocketFrameLevel)
   }
 
+  fun highestUnlockedSvipFrameUrl(
+    svipLevel: Int,
+    svipConfigs: Map<Int, SvipTierConfig>,
+  ): String {
+    val safeSvip = svipLevel.coerceIn(0, SvipSystem.MAX_SVIP_LEVEL)
+    if (safeSvip <= 0) return ""
+    for (lvl in safeSvip downTo 1) {
+      val url = svipConfigs[lvl]?.avatarFrameUrl?.trim().orEmpty()
+      if (url.isNotBlank()) return url
+    }
+    return ""
+  }
+
+  fun svipBadgeUrlForTier(
+    svipLevel: Int,
+    svipConfigs: Map<Int, SvipTierConfig>,
+  ): String {
+    val safeSvip = svipLevel.coerceIn(0, SvipSystem.MAX_SVIP_LEVEL)
+    if (safeSvip <= 0) return ""
+    return svipConfigs[safeSvip]?.badgeUrl?.trim().orEmpty()
+  }
+
+  fun resolvedSvipBadgeUrl(
+    svipLevel: Int,
+    svipConfigs: Map<Int, SvipTierConfig>,
+  ): String {
+    val safeSvip = svipLevel.coerceIn(0, SvipSystem.MAX_SVIP_LEVEL)
+    if (safeSvip <= 0) return ""
+    val exact = svipBadgeUrlForTier(safeSvip, svipConfigs)
+    if (exact.isNotBlank()) return exact
+    for (lvl in safeSvip downTo 1) {
+      val url = svipConfigs[lvl]?.badgeUrl?.trim().orEmpty()
+      if (url.isNotBlank()) return url
+    }
+    return ""
+  }
+
   fun resolvedCombinedFrameUrl(
     baseLevel: Int,
     levelConfigs: Map<Int, LevelTierConfig>,
@@ -850,17 +912,35 @@ object SwarUserIdentity {
     equippedCpFrameLevel: Long = -1L,
     awardedRocketFrames: Map<String, String> = emptyMap(),
     equippedRocketFrameLevel: Long = 0L,
+    svipLevel: Int = 0,
+    svipConfigs: Map<Int, SvipTierConfig> = emptyMap(),
   ): String {
     val rocketFrame = resolvedRocketFrameUrl(awardedRocketFrames, equippedRocketFrameLevel)
     if (rocketFrame.isNotBlank()) return rocketFrame
     val cpExplicit = if (cpLevel > 0 && equippedCpFrameLevel > 0L) {
       resolvedCpFrameUrl(cpLevel, cpLevelConfigs, equippedCpFrameLevel)
     } else ""
-    val regular = resolvedFrameUrl(baseLevel, levelConfigs, equippedFrameLevel)
-    val cpAuto = if (cpLevel > 0 && equippedFrameLevel != 0L && equippedCpFrameLevel != 0L) {
+    if (cpExplicit.isNotBlank()) return cpExplicit
+
+    val explicitSvipTier = decodeSvipBagChoice(equippedFrameLevel)
+    val explicitSvipFrame = if (explicitSvipTier != null && explicitSvipTier in 1..svipLevel.coerceIn(0, SvipSystem.MAX_SVIP_LEVEL)) {
+      svipConfigs[explicitSvipTier]?.avatarFrameUrl?.trim().orEmpty()
+    } else ""
+    if (explicitSvipFrame.isNotBlank()) return explicitSvipFrame
+
+    val regularExplicit = if (equippedFrameLevel > 0L && explicitSvipTier == null) {
+      resolvedFrameUrl(baseLevel, levelConfigs, equippedFrameLevel)
+    } else ""
+    if (regularExplicit.isNotBlank()) return regularExplicit
+
+    if (equippedFrameLevel == 0L) return ""
+
+    val svipAuto = highestUnlockedSvipFrameUrl(svipLevel, svipConfigs)
+    val regularAuto = resolvedFrameUrl(baseLevel, levelConfigs, equippedFrameLevel)
+    val cpAuto = if (cpLevel > 0 && equippedCpFrameLevel != 0L) {
       resolvedCpFrameUrl(cpLevel, cpLevelConfigs, -1L)
     } else ""
-    return cpExplicit.ifBlank { regular }.ifBlank { cpAuto }
+    return svipAuto.ifBlank { regularAuto }.ifBlank { cpAuto }
   }
 
   fun resolvedCombinedFrameUrl(
@@ -868,8 +948,10 @@ object SwarUserIdentity {
     levelConfigs: Map<Int, LevelTierConfig>,
     cpLevelConfigs: Map<Int, CpLevelTierConfig> = emptyMap(),
     cpLevel: Int = 0,
+    svipConfigs: Map<Int, SvipTierConfig> = emptyMap(),
   ): String {
     val baseLevel = levelForProfile(profile).level
+    val activeSvip = SvipSystem.statusForProfile(profile).activeLevel
     return resolvedCombinedFrameUrl(
       baseLevel = baseLevel,
       levelConfigs = levelConfigs,
@@ -879,6 +961,8 @@ object SwarUserIdentity {
       equippedCpFrameLevel = profile?.equippedCpFrameLevel ?: -1L,
       awardedRocketFrames = profile?.awardedRocketFrames ?: emptyMap(),
       equippedRocketFrameLevel = profile?.equippedRocketFrameLevel ?: 0L,
+      svipLevel = activeSvip,
+      svipConfigs = svipConfigs,
     )
   }
 
@@ -1108,13 +1192,19 @@ object SwarUserIdentity {
     val safeSvip = svipLevel.coerceIn(0, SvipSystem.MAX_SVIP_LEVEL)
     val safeCp = cpLevel.coerceIn(0, MAX_CP_LEVEL)
 
-    // 1. Respect explicit user unequip ONLY when user has no active SVIP or CP override,
-    //    or specifically chose plain bubble on base cosmetics while SVIP is 0.
     val cpExplicit = if (safeCp > 0 && equippedCpTypingLevel > 0L) {
       resolvedCpTypingBannerUrl(safeCp, cpLevelConfigs, equippedCpTypingLevel)
     } else ""
 
-    val regularCustomOrMilestone = if (equippedTypingLevel != 0L) {
+    val svipExplicit = decodeSvipBagChoice(equippedTypingLevel)?.takeIf { it <= safeSvip }
+    val levelExplicitTier = if (equippedTypingLevel > 0L && decodeSvipBagChoice(equippedTypingLevel) == null) {
+      levelTiers.firstOrNull { it.badgeLevel == equippedTypingLevel.toInt() && safeLevel >= it.minLevel }
+    } else null
+    val levelExplicitBanner = levelExplicitTier?.let {
+      effectiveBagLevelTypingBannerUrl(it.badgeLevel, levelConfigs)
+    }.orEmpty()
+
+    val regularCustomOrMilestone = if (equippedTypingLevel != 0L && decodeSvipBagChoice(equippedTypingLevel) == null) {
       resolvedTypingBannerUrl(safeLevel, levelConfigs, equippedTypingLevel)
     } else ""
 
@@ -1123,8 +1213,10 @@ object SwarUserIdentity {
 
     val chosenBanner = when {
       cpExplicit.isNotBlank() -> cpExplicit
+      svipExplicit != null -> builtinSvipTypingBannerUrl(svipExplicit)
+      levelExplicitBanner.isNotBlank() -> levelExplicitBanner
+      equippedTypingLevel == 0L && (safeCp <= 0 || equippedCpTypingLevel == 0L) -> ""
       equippedTypingLevel > 0L && regularCustomOrMilestone.isNotBlank() -> regularCustomOrMilestone
-      equippedTypingLevel == 0L && safeSvip <= 0 && (safeCp <= 0 || equippedCpTypingLevel == 0L) -> ""
       hasExternalCustomMilestone && safeSvip <= 0 -> regularCustomOrMilestone
       safeSvip > 0 -> builtinSvipTypingBannerUrl(safeSvip)
       safeCp > 0 && equippedCpTypingLevel != 0L -> {
@@ -1168,20 +1260,27 @@ object SwarUserIdentity {
     val safeSvip = svipLevel.coerceIn(0, SvipSystem.MAX_SVIP_LEVEL)
     val safeCp = cpLevel.coerceIn(0, MAX_CP_LEVEL)
 
-    val useCp = when {
-      safeCp > 0 && equippedCpEntryVideoLevel > 0L -> true
-      safeSvip > 0 -> false
-      safeCp > 0 && equippedCpEntryVideoLevel != 0L && (hasCustomCpVideo || safeCp * 6 >= safeLevel) -> true
-      else -> false
+    val explicitSvip = decodeSvipBagChoice(equippedEntryVideoLevel)?.takeIf { it <= safeSvip }
+    val explicitCp = if (safeCp > 0 && equippedCpEntryVideoLevel in 1L..safeCp.toLong()) {
+      equippedCpEntryVideoLevel.toInt()
+    } else null
+    val explicitLevelTier = if (equippedEntryVideoLevel > 0L && decodeSvipBagChoice(equippedEntryVideoLevel) == null) {
+      levelTiers.firstOrNull { it.badgeLevel == equippedEntryVideoLevel.toInt() && safeLevel >= it.minLevel }
+    } else null
+
+    val chosenCategory: EntryPattiCategory = when {
+      explicitCp != null -> EntryPattiCategory.CP
+      explicitSvip != null -> EntryPattiCategory.SVIP
+      explicitLevelTier != null -> EntryPattiCategory.LEVEL
+      safeCp > 0 && equippedCpEntryVideoLevel != 0L && (hasCustomCpVideo || (safeSvip <= 0 && safeCp * 6 >= safeLevel)) ->
+        EntryPattiCategory.CP
+      safeSvip > 0 -> EntryPattiCategory.SVIP
+      else -> EntryPattiCategory.LEVEL
     }
 
-    return when {
-      useCp -> {
-        val chosenCp = if (equippedCpEntryVideoLevel in 1L..safeCp.toLong()) {
-          equippedCpEntryVideoLevel.toInt()
-        } else {
-          safeCp
-        }
+    return when (chosenCategory) {
+      EntryPattiCategory.CP -> {
+        val chosenCp = explicitCp ?: safeCp.coerceAtLeast(1)
         val cpSpec = cpTierForLevel(chosenCp)
         val cleanPartner = partnerName.trim()
         ResolvedEntryAppearance(
@@ -1200,37 +1299,34 @@ object SwarUserIdentity {
           badgeLabel = "क • CP Lv.$chosenCp",
         )
       }
-      safeSvip > 0 -> {
-        val svipSpec = SvipSystem.tierForLevel(safeSvip)
+      EntryPattiCategory.SVIP -> {
+        val chosenSvip = explicitSvip ?: safeSvip.coerceAtLeast(1)
+        val svipSpec = SvipSystem.tierForLevel(chosenSvip)
         ResolvedEntryAppearance(
           category = EntryPattiCategory.SVIP,
-          displayLevel = safeSvip,
+          displayLevel = chosenSvip,
           userBaseLevel = safeLevel,
-          svipLevel = safeSvip,
+          svipLevel = chosenSvip,
           cpLevel = safeCp,
           partnerName = partnerName.trim(),
-          titleHindi = "SVIP $safeSvip • ${svipSpec.titleHindi}",
-          subtitleHindi = "👑 सर्वोच्च SVIP $safeSvip शाही आगमन — स्वागत हो! 👑",
-          badgeLabel = "SVIP $safeSvip",
+          titleHindi = "SVIP $chosenSvip • ${svipSpec.titleHindi}",
+          subtitleHindi = "👑 सर्वोच्च SVIP $chosenSvip शाही आगमन — स्वागत हो! 👑",
+          badgeLabel = "SVIP $chosenSvip",
         )
       }
-      else -> {
-        val chosenLvl = if (equippedEntryVideoLevel in 1L..safeLevel.toLong()) {
-          equippedEntryVideoLevel.toInt()
-        } else {
-          safeLevel
-        }
+      EntryPattiCategory.LEVEL -> {
+        val chosenLvl = explicitLevelTier?.badgeLevel ?: safeLevel
         val tier = tierForLevel(chosenLvl)
         ResolvedEntryAppearance(
           category = EntryPattiCategory.LEVEL,
-          displayLevel = safeLevel,
+          displayLevel = chosenLvl,
           userBaseLevel = safeLevel,
           svipLevel = 0,
           cpLevel = safeCp,
           partnerName = partnerName.trim(),
           titleHindi = tier.titleHindi,
           subtitleHindi = "✨ ${tier.titleHindi} का शानदार रूम प्रवेश ✨",
-          badgeLabel = "LV.$safeLevel",
+          badgeLabel = "LV.$chosenLvl",
         )
       }
     }

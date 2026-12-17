@@ -1195,6 +1195,60 @@ class ExampleUnitTest {
   }
 
   @Test
+  fun svipCosmeticsResolution_supportsExplicitSvipBagSelectionAndBadgeFallback() {
+    val svipConfigs = mapOf(
+      1 to com.example.data.model.SvipTierConfig(
+        svipLevel = 1,
+        avatarFrameUrl = "https://cdn.example.com/svip1_frame.png",
+        badgeUrl = "https://cdn.example.com/svip1_badge.png",
+      ),
+      3 to com.example.data.model.SvipTierConfig(
+        svipLevel = 3,
+        avatarFrameUrl = "https://cdn.example.com/svip3_frame.gif",
+        badgeUrl = "",
+      ),
+    )
+    assertEquals(2L, SwarUserIdentity.encodeSvipBagChoice(1))
+    assertEquals(6L, SwarUserIdentity.encodeSvipBagChoice(5))
+    assertEquals(3, SwarUserIdentity.decodeSvipBagChoice(SwarUserIdentity.encodeSvipBagChoice(3)))
+    assertEquals(null, SwarUserIdentity.decodeSvipBagChoice(10L))
+
+    // Auto (-1L) picks highest unlocked SVIP frame (tier 3)
+    assertEquals(
+      "https://cdn.example.com/svip3_frame.gif",
+      SwarUserIdentity.resolvedCombinedFrameUrl(
+        baseLevel = 5,
+        levelConfigs = emptyMap(),
+        equippedFrameLevel = -1L,
+        svipLevel = 3,
+        svipConfigs = svipConfigs,
+      ),
+    )
+
+    // Bag selection of SVIP 1 picks SVIP 1 frame explicitly
+    assertEquals(
+      "https://cdn.example.com/svip1_frame.png",
+      SwarUserIdentity.resolvedCombinedFrameUrl(
+        baseLevel = 5,
+        levelConfigs = emptyMap(),
+        equippedFrameLevel = SwarUserIdentity.encodeSvipBagChoice(1),
+        svipLevel = 3,
+        svipConfigs = svipConfigs,
+      ),
+    )
+
+    // Badge falls back to lower unlocked SVIP tier badge if tier 3 badge is blank
+    assertEquals(
+      "https://cdn.example.com/svip1_badge.png",
+      SwarUserIdentity.resolvedSvipBadgeUrl(3, svipConfigs),
+    )
+    assertEquals(
+      "",
+      SwarUserIdentity.resolvedSvipBadgeUrl(0, svipConfigs),
+    )
+  }
+
+  @Test
   fun freshStartResetWhitelist_wipesOnlyUsersAndRoomsAndPreservesAllUploadedCatalogs() {
     val resetCollections = com.example.data.repository.SwarRoomRepository.RESETTABLE_TOP_LEVEL_COLLECTIONS.toSet()
     val preservedCatalogs = com.example.data.repository.SwarRoomRepository.PRESERVED_CATALOG_COLLECTIONS.toSet()
@@ -1229,6 +1283,7 @@ class ExampleUnitTest {
           "emoji_catalog",
           "gift_catalog",
           "level_configs",
+          "svip_configs",
           "cp_level_configs",
           "rocket_tier_configs",
           "app_config",
@@ -1587,19 +1642,23 @@ class ExampleUnitTest {
 
     assertEquals(4_000_000L, packs[0].coins)
     assertEquals("4,000,000", packs[0].displayCoins)
-    assertEquals("110.00 ₹", packs[0].priceLabel)
+    assertEquals(30, packs[0].priceInr)
+    assertEquals("30.00 ₹", packs[0].priceLabel)
 
     assertEquals(20_000_000L, packs[1].coins)
     assertEquals("20,000,000", packs[1].displayCoins)
-    assertEquals("520.00 ₹", packs[1].priceLabel)
+    assertEquals(60, packs[1].priceInr)
+    assertEquals("60.00 ₹", packs[1].priceLabel)
 
     assertEquals(100_000_000L, packs[2].coins)
     assertEquals("100,000,000", packs[2].displayCoins)
-    assertEquals("2,650.00 ₹", packs[2].priceLabel)
+    assertEquals(100, packs[2].priceInr)
+    assertEquals("100.00 ₹", packs[2].priceLabel)
 
     assertEquals(400_000_000L, packs[3].coins)
     assertEquals("400,000,000", packs[3].displayCoins)
-    assertEquals("10,700.00 ₹", packs[3].priceLabel)
+    assertEquals(150, packs[3].priceInr)
+    assertEquals("150.00 ₹", packs[3].priceLabel)
 
     val afterPack1 = com.example.data.model.WalletRechargeCatalog.nextCoinsBalance(1_500L, packs[0])
     assertEquals(4_001_500L, afterPack1)
@@ -1804,5 +1863,84 @@ class ExampleUnitTest {
       assertEquals("entry_svip_$svip", giftId)
       assertEquals(com.example.data.model.EntryPattiCategory.SVIP to svip, SwarUserIdentity.parseEntryFromGiftId(giftId))
     }
+  }
+
+  @Test
+  fun bagCosmeticSwitching_switchesCleanlyBetweenSvipCpLevelAndPlain() {
+    // 1. Typing switching: SVIP 2 -> CP Lv.3 -> Level LV.20 -> Level LV.60 -> Plain
+    val svip2Encoded = SwarUserIdentity.encodeSvipBagChoice(2)
+    assertEquals(2, SwarUserIdentity.decodeSvipBagChoice(svip2Encoded))
+
+    val svipTyping = SwarUserIdentity.resolvedUniversalTypingAppearance(
+      senderLevel = 60,
+      svipLevel = 3,
+      cpLevel = 4,
+      equippedTypingLevel = svip2Encoded,
+      equippedCpTypingLevel = 0L,
+    )
+    assertEquals("builtin://svip_typing_2", svipTyping.bannerUrl)
+
+    val cpTyping = SwarUserIdentity.resolvedUniversalTypingAppearance(
+      senderLevel = 60,
+      svipLevel = 3,
+      cpLevel = 4,
+      equippedTypingLevel = 0L,
+      equippedCpTypingLevel = 3L,
+    )
+    assertEquals("builtin://cp_typing_3", cpTyping.bannerUrl)
+
+    val lvl20Typing = SwarUserIdentity.resolvedUniversalTypingAppearance(
+      senderLevel = 60,
+      svipLevel = 3,
+      cpLevel = 4,
+      equippedTypingLevel = 20L,
+      equippedCpTypingLevel = 0L,
+    )
+    assertEquals("builtin://level_typing_20", lvl20Typing.bannerUrl)
+
+    val plainTyping = SwarUserIdentity.resolvedUniversalTypingAppearance(
+      senderLevel = 60,
+      svipLevel = 3,
+      cpLevel = 4,
+      equippedTypingLevel = 0L,
+      equippedCpTypingLevel = 0L,
+    )
+    assertEquals("", plainTyping.bannerUrl)
+
+    // 2. Entry switching: SVIP 2 -> CP Lv.3 -> Level LV.20 -> Plain toggle
+    val svipEntry = SwarUserIdentity.resolvedUniversalEntryAppearance(
+      senderLevel = 60,
+      svipLevel = 3,
+      cpLevel = 4,
+      equippedEntryVideoLevel = SwarUserIdentity.encodeSvipBagChoice(2),
+      equippedCpEntryVideoLevel = 0L,
+    )
+    assertEquals(com.example.data.model.EntryPattiCategory.SVIP, svipEntry.category)
+    assertEquals(2, svipEntry.displayLevel)
+
+    val cpEntry = SwarUserIdentity.resolvedUniversalEntryAppearance(
+      senderLevel = 60,
+      svipLevel = 3,
+      cpLevel = 4,
+      partnerName = "अंजलि",
+      equippedEntryVideoLevel = 0L,
+      equippedCpEntryVideoLevel = 3L,
+    )
+    assertEquals(com.example.data.model.EntryPattiCategory.CP, cpEntry.category)
+    assertEquals(3, cpEntry.displayLevel)
+
+    val lvl20Entry = SwarUserIdentity.resolvedUniversalEntryAppearance(
+      senderLevel = 60,
+      svipLevel = 3,
+      cpLevel = 4,
+      equippedEntryVideoLevel = 20L,
+      equippedCpEntryVideoLevel = 0L,
+    )
+    assertEquals(com.example.data.model.EntryPattiCategory.LEVEL, lvl20Entry.category)
+    assertEquals(20, lvl20Entry.displayLevel)
+
+    assertFalse(SwarUserIdentity.isUniversalEntryPattiEnabled(0L, cpLevel = 4, equippedCpEntryVideoLevel = 0L))
+    assertTrue(SwarUserIdentity.isUniversalEntryPattiEnabled(20L, cpLevel = 4, equippedCpEntryVideoLevel = 0L))
+    assertTrue(SwarUserIdentity.isUniversalEntryPattiEnabled(0L, cpLevel = 4, equippedCpEntryVideoLevel = 3L))
   }
 }

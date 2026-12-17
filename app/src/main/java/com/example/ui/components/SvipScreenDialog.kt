@@ -3,7 +3,11 @@ package com.example.ui.components
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -41,9 +45,11 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.TrendingDown
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Diamond
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material.icons.filled.Shield
@@ -85,6 +91,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
@@ -98,11 +105,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
 import com.example.data.model.EntryPattiCategory
 import com.example.data.model.SvipAccountStatus
 import com.example.data.model.SvipPerkSpec
 import com.example.data.model.SvipRechargeRecord
 import com.example.data.model.SvipSystem
+import com.example.data.model.SvipTierConfig
 import com.example.data.model.SvipTierSpec
 import com.example.data.model.SwarUserIdentity
 import com.example.data.model.UserProfile
@@ -118,6 +127,7 @@ import kotlin.math.roundToInt
 fun SvipBadgePill(
   svipLevel: Int,
   modifier: Modifier = Modifier,
+  badgeUrl: String = "",
 ) {
   if (svipLevel <= 0) return
   val spec = remember(svipLevel) { SvipSystem.tierForLevel(svipLevel) }
@@ -137,12 +147,23 @@ fun SvipBadgePill(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-      Icon(
-        imageVector = Icons.Filled.Shield,
-        contentDescription = "SVIP $svipLevel बैज",
-        tint = spec.shieldPrimary,
-        modifier = Modifier.size(11.dp),
-      )
+      if (badgeUrl.isNotBlank()) {
+        AsyncImage(
+          model = badgeUrl,
+          contentDescription = "SVIP $svipLevel ब्याज",
+          modifier = Modifier
+            .size(14.dp)
+            .clip(CircleShape),
+          contentScale = ContentScale.Crop,
+        )
+      } else {
+        Icon(
+          imageVector = Icons.Filled.Shield,
+          contentDescription = "SVIP $svipLevel बैज",
+          tint = spec.shieldPrimary,
+          modifier = Modifier.size(11.dp),
+        )
+      }
       Text(
         text = "SVIP $svipLevel",
         style = MaterialTheme.typography.labelSmall,
@@ -164,6 +185,16 @@ fun SvipScreenDialog(
   isRecordingRecharge: Boolean = false,
   onClaimGoldReward: () -> Unit = {},
   onAdminCreditInrRecharge: (numericId: String, amountInrText: String, bonusCoinsText: String) -> Unit = { _, _, _ -> },
+  svipConfigs: Map<Int, SvipTierConfig> = emptyMap(),
+  isUploadingMedia: Boolean = false,
+  onSaveSvipTierConfig: (
+    svipLevel: Int,
+    frameLink: String,
+    frameUri: Uri?,
+    badgeLink: String,
+    badgeUri: Uri?,
+    onDone: () -> Unit,
+  ) -> Unit = { _, _, _, _, _, onDone -> onDone() },
   onDismiss: () -> Unit,
 ) {
   val status = remember(profile) { SvipSystem.statusForProfile(profile) }
@@ -171,6 +202,12 @@ fun SvipScreenDialog(
     mutableIntStateOf(if (status.activeLevel in 1..SvipSystem.MAX_SVIP_LEVEL) status.activeLevel else 1)
   }
   val selectedSpec = remember(selectedLevel) { SvipSystem.tierForLevel(selectedLevel) }
+  val selectedTierConfig = svipConfigs[selectedSpec.level]
+  val selectedFrameUrl = selectedTierConfig?.avatarFrameUrl?.trim().orEmpty()
+  val selectedBadgeUrl = selectedTierConfig?.badgeUrl?.trim().orEmpty()
+  val activeBadgeUrl = remember(status.activeLevel, svipConfigs) {
+    SwarUserIdentity.resolvedSvipBadgeUrl(status.activeLevel, svipConfigs)
+  }
   var selectedPerkDetail by remember { mutableStateOf<SvipPerkSpec?>(null) }
 
   var adminTargetIdInput by remember(numericId) { mutableStateOf(numericId) }
@@ -288,7 +325,10 @@ fun SvipScreenDialog(
             )
             if (status.activeLevel > 0) {
               Spacer(modifier = Modifier.width(8.dp))
-              SvipBadgePill(svipLevel = status.activeLevel)
+              SvipBadgePill(
+                svipLevel = status.activeLevel,
+                badgeUrl = activeBadgeUrl,
+              )
             }
           }
           IconButton(
@@ -320,7 +360,7 @@ fun SvipScreenDialog(
             tierSpec = selectedSpec,
             isActiveTier = status.activeLevel >= selectedSpec.level,
             modifier = Modifier
-              .size(144.dp)
+              .size(116.dp)
               .testTag("svip_hero_crest_${selectedSpec.level}"),
           )
 
@@ -334,14 +374,12 @@ fun SvipScreenDialog(
                   Color(0xFFC27C12),
                 )
               ),
-              fontSize = 31.sp,
+              fontSize = 28.sp,
               fontWeight = FontWeight.Black,
               letterSpacing = 1.sp,
             ),
             modifier = Modifier.testTag("svip_hero_tier_title"),
           )
-
-          Spacer(modifier = Modifier.height(4.dp))
 
           Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -351,7 +389,7 @@ fun SvipScreenDialog(
               .clickable {
                 scope.launch { scrollState.animateScrollTo(rulesSectionY) }
               }
-              .padding(horizontal = 10.dp, vertical = 3.dp),
+              .padding(horizontal = 10.dp, vertical = 2.dp),
           ) {
             val subtitleText = when {
               status.activeLevel >= selectedSpec.level -> {
@@ -377,8 +415,6 @@ fun SvipScreenDialog(
           }
         }
 
-        Spacer(modifier = Modifier.height(4.dp))
-
         // Curved Glowing Horizon Selector Arc (SVIP 1 .. SVIP 5)
         SvipCurvedTierSelector(
           selectedLevel = selectedLevel,
@@ -386,9 +422,7 @@ fun SvipScreenDialog(
           onSelectLevel = { selectedLevel = it },
         )
 
-        Spacer(modifier = Modifier.height(4.dp))
-
-        // Rounded Sheet Container with Trapezoid "SVIP" Tab (Perks 3x3 grid first, matching screenshot!)
+        // Rounded Sheet Container with Trapezoid "SVIP" Tab (Mini Live Showcase first, then 3x3 perks grid)
         Box(
           modifier = Modifier.fillMaxWidth(),
           contentAlignment = Alignment.TopCenter,
@@ -396,7 +430,7 @@ fun SvipScreenDialog(
           Column(
             modifier = Modifier
               .fillMaxWidth()
-              .padding(top = 12.dp)
+              .padding(top = 10.dp)
               .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
               .background(
                 Brush.verticalGradient(
@@ -418,12 +452,132 @@ fun SvipScreenDialog(
                 ),
                 shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
               )
-              .padding(horizontal = 14.dp, vertical = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+              .padding(horizontal = 14.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
           ) {
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
-            // 1. 3x3 Perks Grid matching the screenshot layout IMMEDIATELY under the SVIP tab
+            // 0. Always-Visible Top Mini Live Preview Window (Frame + Badge/ब्याज + Typing Box + Entry Patti)
+            Surface(
+              shape = RoundedCornerShape(16.dp),
+              color = Color(0xFF1D1742),
+              modifier = Modifier
+                .fillMaxWidth()
+                .border(
+                  width = 1.2.dp,
+                  brush = Brush.horizontalGradient(
+                    listOf(selectedSpec.rimColor, selectedSpec.shieldPrimary, SwarCyan)
+                  ),
+                  shape = RoundedCornerShape(16.dp),
+                )
+                .testTag("svip_top_mini_showcase"),
+            ) {
+              Column(
+                modifier = Modifier.padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                  FramedUserAvatar(
+                    url = profile?.avatarUrl.orEmpty(),
+                    name = profile?.displayName?.ifBlank { "SVIP ${selectedSpec.level}" } ?: "SVIP ${selectedSpec.level}",
+                    avatarSize = 42.dp,
+                    frameUrl = selectedFrameUrl,
+                    borderColor = selectedSpec.rimColor,
+                    borderWidth = 2.dp,
+                    modifier = Modifier.testTag("svip_preview_dp_frame_${selectedSpec.level}"),
+                  )
+                  Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                  ) {
+                    Text(
+                      text = "SVIP ${selectedSpec.level} लाइव मिनी प्रीव्यू",
+                      style = MaterialTheme.typography.labelLarge,
+                      color = selectedSpec.rimColor,
+                      fontWeight = FontWeight.ExtraBold,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                      text = buildString {
+                        append(if (selectedFrameUrl.isNotBlank()) "फ्रेम: सेट ✓" else "फ्रेम: डिफ़ॉल्ट")
+                        append(" • ")
+                        append(if (selectedBadgeUrl.isNotBlank()) "ब्याज: सेट ✓" else "ब्याज: डिफ़ॉल्ट")
+                      },
+                      style = MaterialTheme.typography.labelSmall,
+                      color = Color(0xFFD5CEFF),
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
+                  if (selectedBadgeUrl.isNotBlank()) {
+                    AsyncImage(
+                      model = selectedBadgeUrl,
+                      contentDescription = "SVIP ${selectedSpec.level} ब्याज आइकन",
+                      modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .border(1.2.dp, selectedSpec.rimColor, CircleShape)
+                        .testTag("svip_preview_badge_img_${selectedSpec.level}"),
+                      contentScale = ContentScale.Crop,
+                    )
+                  }
+                  SvipBadgePill(
+                    svipLevel = selectedSpec.level,
+                    badgeUrl = selectedBadgeUrl,
+                  )
+                }
+
+                Surface(
+                  shape = RoundedCornerShape(12.dp),
+                  color = Color(0xFF140F31),
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("svip_typing_box_preview_card_${selectedSpec.level}"),
+                ) {
+                  TypingBannerChatBubble(
+                    senderName = "SVIP ${selectedSpec.level}",
+                    messageText = "इनबॉक्स और वॉइस रूम चैट में चमकता गोल्डन स्टाइल ✨",
+                    badgeTag = "SVIP${selectedSpec.level}",
+                    bannerUrl = SwarUserIdentity.builtinSvipTypingBannerUrl(selectedSpec.level),
+                    svipLevel = selectedSpec.level,
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .padding(6.dp)
+                      .testTag("svip_typing_box_live_${selectedSpec.level}"),
+                  )
+                }
+
+                Surface(
+                  shape = RoundedCornerShape(12.dp),
+                  color = Color(0xFF140F31),
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("svip_entry_patti_preview_card_${selectedSpec.level}"),
+                ) {
+                  RoyalGoldenEntryBanner(
+                    senderName = profile?.displayName?.ifBlank { "SVIP ${selectedSpec.level} सम्राट" } ?: "SVIP ${selectedSpec.level} सम्राट",
+                    senderAvatarUrl = profile?.avatarUrl.orEmpty(),
+                    entryLevel = selectedSpec.level,
+                    frameUrl = selectedFrameUrl,
+                    compact = true,
+                    entryCategory = EntryPattiCategory.SVIP,
+                    svipLevel = selectedSpec.level,
+                    userBaseLevel = SwarUserIdentity.levelForProfile(profile).level,
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .padding(4.dp)
+                      .testTag("svip_entry_patti_live_${selectedSpec.level}"),
+                  )
+                }
+              }
+            }
+
+            // 1. 3x3 Perks Grid matching the screenshot layout
             SvipPerksGridSection(
               selectedSpec = selectedSpec,
               activeUserLevel = status.activeLevel,
@@ -459,75 +613,17 @@ fun SvipScreenDialog(
               )
             }
 
-            // Live SVIP 1..5 Glowing Golden Typing Box Preview
-            Surface(
-              shape = RoundedCornerShape(16.dp),
-              color = Color(0xFF1A153A),
-              modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, selectedSpec.rimColor.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
-                .testTag("svip_typing_box_preview_card_${selectedSpec.level}"),
-            ) {
-              Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-              ) {
-                Row(
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                  Text(
-                    text = "✨ SVIP ${selectedSpec.level} लाइव गोल्डन टाइपिंग बॉक्स",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = selectedSpec.rimColor,
-                    fontWeight = FontWeight.ExtraBold,
-                  )
-                }
-                TypingBannerChatBubble(
-                  senderName = "SVIP ${selectedSpec.level}",
-                  messageText = "इनबॉक्स और वॉइस रूम चैट में चमकता गोल्डन स्टाइल ✨",
-                  badgeTag = "SVIP${selectedSpec.level}",
-                  bannerUrl = SwarUserIdentity.builtinSvipTypingBannerUrl(selectedSpec.level),
-                  svipLevel = selectedSpec.level,
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("svip_typing_box_live_${selectedSpec.level}"),
-                )
-              }
-            }
-
-            // Live SVIP 1..5 Royal Imperial Entry Patti Preview
-            Surface(
-              shape = RoundedCornerShape(16.dp),
-              color = Color(0xFF1A153A),
-              modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, selectedSpec.rimColor.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
-                .testTag("svip_entry_patti_preview_card_${selectedSpec.level}"),
-            ) {
-              Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-              ) {
-                Text(
-                  text = "👑 SVIP ${selectedSpec.level} शाही एंट्री पट्टी (लाइव मॉडल)",
-                  style = MaterialTheme.typography.labelLarge,
-                  color = selectedSpec.rimColor,
-                  fontWeight = FontWeight.ExtraBold,
-                )
-                RoyalGoldenEntryBanner(
-                  senderName = profile?.displayName?.ifBlank { "SVIP ${selectedSpec.level} सम्राट" } ?: "SVIP ${selectedSpec.level} सम्राट",
-                  senderAvatarUrl = profile?.avatarUrl.orEmpty(),
-                  entryLevel = selectedSpec.level,
-                  compact = true,
-                  entryCategory = EntryPattiCategory.SVIP,
-                  svipLevel = selectedSpec.level,
-                  userBaseLevel = SwarUserIdentity.levelForProfile(profile).level,
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("svip_entry_patti_live_${selectedSpec.level}"),
-                )
-              }
+            // Admin SVIP 1..5 Frame & Badge ("ब्याज") Upload + Link Card
+            if (isAdminUser) {
+              AdminSvipCosmeticsCard(
+                selectedLevel = selectedSpec.level,
+                tierSpec = selectedSpec,
+                currentConfig = selectedTierConfig,
+                isUploadingMedia = isUploadingMedia,
+                onSaveConfig = { frLink, frUri, bdgLink, bdgUri ->
+                  onSaveSvipTierConfig(selectedSpec.level, frLink, frUri, bdgLink, bdgUri) {}
+                },
+              )
             }
 
             // 3. Complete SVIP 1..5 Tier Roadmap (Monthly ₹ Targets)
@@ -1389,6 +1485,170 @@ private fun AdminSvipRechargeCard(
         } else {
           Text(
             text = "${SvipSystem.formatInr(parsedInr)} रीचार्ज क्रेडिट करें",
+            fontWeight = FontWeight.ExtraBold,
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun AdminSvipCosmeticsCard(
+  selectedLevel: Int,
+  tierSpec: SvipTierSpec,
+  currentConfig: SvipTierConfig?,
+  isUploadingMedia: Boolean,
+  onSaveConfig: (
+    frameLink: String,
+    frameUri: Uri?,
+    badgeLink: String,
+    badgeUri: Uri?,
+  ) -> Unit,
+) {
+  var frameLinkInput by remember(selectedLevel, currentConfig?.avatarFrameUrl) {
+    mutableStateOf(currentConfig?.avatarFrameUrl.orEmpty())
+  }
+  var pendingFrameUri by remember(selectedLevel) { mutableStateOf<Uri?>(null) }
+  var badgeLinkInput by remember(selectedLevel, currentConfig?.badgeUrl) {
+    mutableStateOf(currentConfig?.badgeUrl.orEmpty())
+  }
+  var pendingBadgeUri by remember(selectedLevel) { mutableStateOf<Uri?>(null) }
+
+  val framePicker = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.PickVisualMedia(),
+    onResult = { uri -> if (uri != null) pendingFrameUri = uri },
+  )
+  val badgePicker = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.PickVisualMedia(),
+    onResult = { uri -> if (uri != null) pendingBadgeUri = uri },
+  )
+
+  Surface(
+    shape = RoundedCornerShape(16.dp),
+    color = Color(0xFF1D1742),
+    modifier = Modifier
+      .fillMaxWidth()
+      .border(1.2.dp, tierSpec.rimColor.copy(alpha = 0.65f), RoundedCornerShape(16.dp))
+      .testTag("svip_admin_cosmetics_card"),
+  ) {
+    Column(
+      modifier = Modifier.padding(14.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Text(
+        text = "👑 SVIP $selectedLevel फ्रेम व ब्याज (बैज) एडमिन सेटअप",
+        style = MaterialTheme.typography.titleSmall,
+        color = tierSpec.rimColor,
+        fontWeight = FontWeight.ExtraBold,
+      )
+
+      // 1. SVIP Avatar Frame Upload / Link
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        OutlinedTextField(
+          value = frameLinkInput,
+          onValueChange = { frameLinkInput = it.take(800) },
+          label = { Text("SVIP $selectedLevel फ्रेम लिंक (PNG/GIF)") },
+          placeholder = { Text("https://... या दाएँ से गैलरी चुनें") },
+          leadingIcon = { Icon(Icons.Filled.Link, contentDescription = null, tint = SwarCyan) },
+          singleLine = true,
+          colors = svipOutlinedColors(),
+          modifier = Modifier
+            .weight(1f)
+            .testTag("svip_admin_frame_link_input"),
+        )
+        Button(
+          onClick = {
+            framePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+          },
+          colors = ButtonDefaults.buttonColors(
+            containerColor = if (pendingFrameUri != null) Color(0xFF22B573) else Color(0xFF2E2661),
+            contentColor = Color.White,
+          ),
+          shape = RoundedCornerShape(10.dp),
+          modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .testTag("svip_admin_frame_pick_button"),
+        ) {
+          Icon(Icons.Filled.AddPhotoAlternate, contentDescription = "गैलरी से फ्रेम अपलोड करें", modifier = Modifier.size(18.dp))
+          Spacer(modifier = Modifier.width(4.dp))
+          Text(
+            text = if (pendingFrameUri != null) "चुना ✓" else "अपलोड",
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+          )
+        }
+      }
+
+      // 2. SVIP Badge ("ब्याज") Upload / Link
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        OutlinedTextField(
+          value = badgeLinkInput,
+          onValueChange = { badgeLinkInput = it.take(800) },
+          label = { Text("SVIP $selectedLevel ब्याज / बैज लिंक") },
+          placeholder = { Text("https://... या दाएँ से गैलरी चुनें") },
+          leadingIcon = { Icon(Icons.Filled.Link, contentDescription = null, tint = tierSpec.rimColor) },
+          singleLine = true,
+          colors = svipOutlinedColors(),
+          modifier = Modifier
+            .weight(1f)
+            .testTag("svip_admin_badge_link_input"),
+        )
+        Button(
+          onClick = {
+            badgePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+          },
+          colors = ButtonDefaults.buttonColors(
+            containerColor = if (pendingBadgeUri != null) Color(0xFF22B573) else Color(0xFF2E2661),
+            contentColor = Color.White,
+          ),
+          shape = RoundedCornerShape(10.dp),
+          modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .testTag("svip_admin_badge_pick_button"),
+        ) {
+          Icon(Icons.Filled.AddPhotoAlternate, contentDescription = "गैलरी से ब्याज अपलोड करें", modifier = Modifier.size(18.dp))
+          Spacer(modifier = Modifier.width(4.dp))
+          Text(
+            text = if (pendingBadgeUri != null) "चुना ✓" else "अपलोड",
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+          )
+        }
+      }
+
+      Button(
+        onClick = {
+          onSaveConfig(frameLinkInput, pendingFrameUri, badgeLinkInput, pendingBadgeUri)
+          pendingFrameUri = null
+          pendingBadgeUri = null
+        },
+        enabled = !isUploadingMedia,
+        colors = ButtonDefaults.buttonColors(
+          containerColor = tierSpec.rimColor,
+          contentColor = Color(0xFF1F1200),
+        ),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier
+          .fillMaxWidth()
+          .minimumInteractiveComponentSize()
+          .testTag("svip_admin_save_cosmetics_button"),
+      ) {
+        if (isUploadingMedia) {
+          CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color(0xFF1F1200))
+          Spacer(modifier = Modifier.width(8.dp))
+          Text("अपलोड व सेव हो रहा है...", fontWeight = FontWeight.Bold)
+        } else {
+          Text(
+            text = "SVIP $selectedLevel फ्रेम व ब्याज सेव करें ✓",
             fontWeight = FontWeight.ExtraBold,
           )
         }

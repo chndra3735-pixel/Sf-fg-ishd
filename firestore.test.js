@@ -327,6 +327,35 @@ test("Only verified admin can write cp_level_configs (1..20); all signed-in user
   await assertSucceeds(bob.collection("cp_level_configs").get());
 });
 
+// 5c. SVIP 1..5 Frame & Badge ("ब्याज") Configs
+test("Only verified admin can write svip_configs (1..5); all signed-in users can read them", async () => {
+  const verifiedAdmin = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const bob = testEnv.authenticatedContext(BOB_UID, {
+    email: "bob@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const unauth = testEnv.unauthenticatedContext().firestore();
+
+  const svipPayload = {
+    svipLevel: 3,
+    avatarFrameUrl: "https://example.supabase.co/storage/v1/object/public/swarroom-media/svip_frames/tier3.gif",
+    badgeUrl: "https://example.supabase.co/storage/v1/object/public/swarroom-media/svip_badges/tier3.png",
+    updatedByUid: ADMIN_UID,
+    updatedAt: serverTimestamp(),
+  };
+
+  await assertFails(unauth.collection("svip_configs").get());
+  await assertFails(bob.collection("svip_configs").doc("3").set({ ...svipPayload, updatedByUid: BOB_UID }));
+  await assertFails(verifiedAdmin.collection("svip_configs").doc("6").set({ ...svipPayload, svipLevel: 6 }));
+  await assertFails(verifiedAdmin.collection("svip_configs").doc("3").set({ ...svipPayload, svipLevel: 2 }));
+  await assertSucceeds(verifiedAdmin.collection("svip_configs").doc("3").set(svipPayload));
+  await assertSucceeds(verifiedAdmin.collection("svip_configs").doc("5").set({ ...svipPayload, svipLevel: 5 }));
+  await assertSucceeds(bob.collection("svip_configs").get());
+});
+
 // 6. Live Room Presence, Heartbeats & Entry Message Cleanup
 test("Users manage own room presence heartbeat, host can prune stale presence, and users delete own join messages", async () => {
   const alice = testEnv.authenticatedContext(ALICE_UID).firestore();

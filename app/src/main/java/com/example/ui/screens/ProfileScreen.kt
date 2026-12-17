@@ -98,6 +98,7 @@ import com.example.data.model.GiftCatalogItem
 import com.example.data.model.LevelTierConfig
 import com.example.data.model.SvipRechargeRecord
 import com.example.data.model.SvipSystem
+import com.example.data.model.SvipTierConfig
 import com.example.data.model.SwarCatalogDefaults
 import com.example.data.model.SwarUserIdentity
 import com.example.data.model.UserActivityLog
@@ -244,6 +245,15 @@ fun ProfileScreen(
   isRechargingCoins: Boolean = false,
   onRechargePack: ((WalletRechargePack) -> Unit)? = null,
   onAdminRechargeWalletPackById: ((numericId: String, pack: WalletRechargePack) -> Unit)? = null,
+  svipConfigs: Map<Int, SvipTierConfig> = emptyMap(),
+  onSaveSvipTierConfig: (
+    svipLevel: Int,
+    frameLink: String,
+    frameUri: Uri?,
+    badgeLink: String,
+    badgeUri: Uri?,
+    onDone: () -> Unit,
+  ) -> Unit = { _, _, _, _, _, onDone -> onDone() },
 ) {
   var showEditDialog by remember { mutableStateOf(false) }
   var showWalletDialog by remember { mutableStateOf(false) }
@@ -302,26 +312,53 @@ fun ProfileScreen(
     profile?.equippedCpFrameLevel,
     profile?.awardedRocketFrames,
     profile?.equippedRocketFrameLevel,
+    svipStatus.activeLevel,
+    svipConfigs,
   ) {
     SwarUserIdentity.resolvedCombinedFrameUrl(
       profile = profile,
       levelConfigs = levelConfigs,
       cpLevelConfigs = cpLevelConfigs,
       cpLevel = activeCpLevel,
+      svipConfigs = svipConfigs,
     )
   }
-  val unlockedBagItemCount = remember(levelInfo.level, levelConfigs, profile?.awardedRocketFrames) {
+  val activeCpPartnerName = remember(activeCpLink, profile?.userId) {
+    activeCpLink?.partnerNameFor(profile?.userId.orEmpty()).orEmpty()
+  }
+  val unlockedBagItemCount = remember(
+    levelInfo.level,
+    levelConfigs,
+    profile?.awardedRocketFrames,
+    svipStatus.activeLevel,
+    svipConfigs,
+    activeCpLevel,
+    cpLevelConfigs,
+  ) {
     val unlocked = SwarUserIdentity.unlockedTiersForLevel(levelInfo.level)
-    val tierCount = unlocked.sumOf { t ->
+    val levelTierCount = unlocked.sumOf { t ->
       val cfg = levelConfigs[t.badgeLevel]
       val f = if (cfg?.avatarFrameUrl?.isNotBlank() == true) 1 else 0
-      val e = if (cfg?.entryVideoUrl?.isNotBlank() == true) 1 else 0
-      val p = if (SwarUserIdentity.isTypingBoxTier(t.badgeLevel)) 1 else 0
       val b = if (cfg?.profileBadgeUrl?.isNotBlank() == true) 1 else 0
-      f + e + p + b
+      // Built-in Entry Patti + Built-in Golden Typing Patti unlocked for every level tier
+      f + b + 2
+    }
+    val activeSvipCount = svipStatus.activeLevel.coerceIn(0, SvipSystem.MAX_SVIP_LEVEL)
+    val svipItemCount = activeSvipCount * 2 + (1..activeSvipCount).sumOf { lvl ->
+      val cfg = svipConfigs[lvl]
+      val f = if (cfg?.avatarFrameUrl?.isNotBlank() == true) 1 else 0
+      val b = if (cfg?.badgeUrl?.isNotBlank() == true) 1 else 0
+      f + b
+    }
+    val cpUnlocked = if (activeCpLevel > 0) SwarUserIdentity.unlockedCpTiersForLevel(activeCpLevel) else emptyList()
+    val cpItemCount = cpUnlocked.sumOf { cpSpec ->
+      val cpCfg = cpLevelConfigs[cpSpec.cpLevel]
+      val f = if (cpCfg?.avatarFrameUrl?.isNotBlank() == true) 1 else 0
+      val b = if (cpCfg?.badgeUrl?.isNotBlank() == true) 1 else 0
+      f + b + 2
     }
     val rocketFrameCount = profile?.awardedRocketFrames?.values?.count { it.isNotBlank() } ?: 0
-    tierCount + rocketFrameCount
+    levelTierCount + svipItemCount + cpItemCount + rocketFrameCount
   }
   val coins = profile?.coins ?: 1500L
   val clubTag = profile?.clubTag.orEmpty().ifBlank { "SWAR" }
@@ -443,6 +480,7 @@ fun ProfileScreen(
           if (svipStatus.activeLevel > 0) {
             SvipBadgePill(
               svipLevel = svipStatus.activeLevel,
+              badgeUrl = SwarUserIdentity.resolvedSvipBadgeUrl(svipStatus.activeLevel, svipConfigs),
               modifier = Modifier.clickable { showSvipDialog = true },
             )
           }
@@ -695,7 +733,12 @@ fun ProfileScreen(
           iconBgColor = Color(0xFF8E54E9),
           trailingText = if (svipStatus.activeLevel > 0) "${svipStatus.daysRemaining} दिन" else "अनलॉक करें",
           trailingContent = if (svipStatus.activeLevel > 0) {
-            { SvipBadgePill(svipLevel = svipStatus.activeLevel) }
+            {
+              SvipBadgePill(
+                svipLevel = svipStatus.activeLevel,
+                badgeUrl = SwarUserIdentity.resolvedSvipBadgeUrl(svipStatus.activeLevel, svipConfigs),
+              )
+            }
           } else null,
           onClick = { showSvipDialog = true },
           modifier = Modifier.testTag("profile_svip_row"),
@@ -873,6 +916,15 @@ fun ProfileScreen(
       awardedRocketFrames = profile?.awardedRocketFrames.orEmpty(),
       equippedRocketFrameLevel = profile?.equippedRocketFrameLevel ?: 0L,
       onEquipRocketFrame = onEquipRocketFrame,
+      svipLevel = svipStatus.activeLevel,
+      svipConfigs = svipConfigs,
+      cpLevel = activeCpLevel,
+      cpLevelConfigs = cpLevelConfigs,
+      cpPartnerName = activeCpPartnerName,
+      equippedCpFrameLevel = profile?.equippedCpFrameLevel ?: -1L,
+      equippedCpTypingLevel = profile?.equippedCpTypingLevel ?: -1L,
+      equippedCpEntryVideoLevel = profile?.equippedCpEntryVideoLevel ?: -1L,
+      onEquipCpCosmetic = onEquipCpCosmetic,
       onDismiss = { showBackpackDialog = false },
     )
   }
@@ -988,6 +1040,9 @@ fun ProfileScreen(
       isRecordingRecharge = isRecordingSvipRecharge,
       onClaimGoldReward = onClaimSvipReward,
       onAdminCreditInrRecharge = onRecordSvipRechargeById,
+      svipConfigs = svipConfigs,
+      isUploadingMedia = isUploadingMedia,
+      onSaveSvipTierConfig = onSaveSvipTierConfig,
       onDismiss = { showSvipDialog = false },
     )
   }

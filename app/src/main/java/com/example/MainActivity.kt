@@ -488,6 +488,7 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
   val giftUploadError by viewModel.giftUploadError.collectAsStateWithLifecycle()
   val emojiUploadError by viewModel.emojiUploadError.collectAsStateWithLifecycle()
   val levelConfigs by viewModel.levelConfigs.collectAsStateWithLifecycle()
+  val svipConfigs by viewModel.svipConfigs.collectAsStateWithLifecycle()
   val cpLevelConfigs by viewModel.cpLevelConfigs.collectAsStateWithLifecycle()
   val rocketTierConfigs by viewModel.rocketTierConfigs.collectAsStateWithLifecycle()
   val claimedLevelTiers by viewModel.claimedLevelTiers.collectAsStateWithLifecycle()
@@ -940,6 +941,7 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
         onUserRoomActivity = { viewModel.recordRoomUserActivity() },
         isRechargingCoins = isRechargingCoins,
         onRechargePack = { pack -> viewModel.rechargeWalletPack(pack) },
+        svipConfigs = svipConfigs,
       )
       }
       SnackbarHost(
@@ -1200,6 +1202,17 @@ private fun AuthenticatedSwarRoomApp(user: FirebaseUser) {
           onRechargePack = { pack -> viewModel.rechargeWalletPack(pack) },
           onAdminRechargeWalletPackById = { numericId, pack ->
             viewModel.adminRechargeWalletPackById(numericId, pack)
+          },
+          svipConfigs = svipConfigs,
+          onSaveSvipTierConfig = { svipLvl, frameLink, frameUri, badgeLink, badgeUri, onDone ->
+            viewModel.saveSvipTierConfig(
+              svipLevel = svipLvl,
+              frameLink = frameLink,
+              frameImageUri = frameUri,
+              badgeLink = badgeLink,
+              badgeImageUri = badgeUri,
+              onDone = onDone,
+            )
           },
         )
       }

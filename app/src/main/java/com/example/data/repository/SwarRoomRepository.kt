@@ -27,6 +27,7 @@ import com.example.data.model.RoomRocketState
 import com.example.data.model.RoomSeat
 import com.example.data.model.SvipRechargeRecord
 import com.example.data.model.SvipSystem
+import com.example.data.model.SvipTierConfig
 import com.example.data.model.SwarCatalogDefaults
 import com.example.data.model.SwarUserIdentity
 import com.example.data.model.UserActivityLog
@@ -638,6 +639,9 @@ class SwarRoomRepository(
     frameLevel: Long? = null,
     typingLevel: Long? = null,
     entryVideoLevel: Long? = null,
+    cpFrameLevel: Long? = null,
+    cpTypingLevel: Long? = null,
+    cpEntryVideoLevel: Long? = null,
   ): Result<Unit> = runCatching {
     val uid = requireUserId()
     val docRef = db.collection("users").document(uid)
@@ -653,6 +657,15 @@ class SwarRoomRepository(
     }
     if (entryVideoLevel != null) {
       updates["equippedEntryVideoLevel"] = entryVideoLevel.coerceIn(-1L, 120L)
+    }
+    if (cpFrameLevel != null) {
+      updates["equippedCpFrameLevel"] = cpFrameLevel.coerceIn(-1L, 20L)
+    }
+    if (cpTypingLevel != null) {
+      updates["equippedCpTypingLevel"] = cpTypingLevel.coerceIn(-1L, 20L)
+    }
+    if (cpEntryVideoLevel != null) {
+      updates["equippedCpEntryVideoLevel"] = cpEntryVideoLevel.coerceIn(-1L, 20L)
     }
     if (updates.size <= 1) return@runCatching
     try {
@@ -2763,12 +2776,55 @@ class SwarRoomRepository(
     }
   }
 
+  // --- Admin-Managed SVIP 1..5 Frame & Badge ("ब्याज") Configs ---
+
+  fun observeSvipConfigs(): Flow<Map<Int, SvipTierConfig>> = flow {
+    val uid = requireUserId()
+    val colRef = db.collection("svip_configs")
+    emitAll(
+      colRef.snapshots()
+        .map { snapshot ->
+          snapshot.toObjects(SvipTierConfig::class.java, ServerTimestampBehavior.ESTIMATE)
+            .associateBy { it.svipLevel.toInt() }
+        }
+        .catch { error -> handleFlowError(error, OperationType.LIST, "svip_configs", uid); throw error }
+    )
+  }
+
+  suspend fun upsertSvipConfig(
+    svipLevel: Int,
+    avatarFrameUrl: String,
+    badgeUrl: String,
+  ): Result<Unit> = runCatching {
+    val uid = requireUserId()
+    require(svipLevel in 1..SvipSystem.MAX_SVIP_LEVEL) { "अमान्य SVIP स्तर चयनित है (1-5)।" }
+    val docRef = db.collection("svip_configs").document(svipLevel.toString())
+    val payload = mapOf(
+      "svipLevel" to svipLevel.toLong(),
+      "avatarFrameUrl" to avatarFrameUrl.trim().take(800),
+      "badgeUrl" to badgeUrl.trim().take(800),
+      "updatedByUid" to uid,
+      "updatedAt" to FieldValue.serverTimestamp(),
+    )
+    try {
+      docRef.set(payload).await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, docRef.path)
+      throw e
+    }
+  }
+
   suspend fun updateEquippedCpCosmetics(
     cpFrameLevel: Long,
     cpTypingLevel: Long,
     cpEntryVideoLevel: Long,
     cpCollisionLevel: Long,
     clearRocketFrame: Boolean = false,
+    clearBaseFrame: Boolean = false,
+    clearBaseTyping: Boolean = false,
+    clearBaseEntry: Boolean = false,
   ): Result<Unit> = runCatching {
     val uid = requireUserId()
     val docRef = db.collection("users").document(uid)
@@ -2781,6 +2837,15 @@ class SwarRoomRepository(
     )
     if (clearRocketFrame) {
       updates["equippedRocketFrameLevel"] = 0L
+    }
+    if (clearBaseFrame) {
+      updates["equippedFrameLevel"] = 0L
+    }
+    if (clearBaseTyping) {
+      updates["equippedTypingLevel"] = 0L
+    }
+    if (clearBaseEntry) {
+      updates["equippedEntryVideoLevel"] = 0L
     }
     try {
       docRef.update(updates).await()
@@ -4214,6 +4279,7 @@ class SwarRoomRepository(
       "gift_catalog",
       "level_configs",
       "cp_level_configs",
+      "svip_configs",
       "rocket_tier_configs",
       "app_config",
       "admins",

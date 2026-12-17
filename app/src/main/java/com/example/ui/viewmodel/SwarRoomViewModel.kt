@@ -41,6 +41,7 @@ import com.example.data.model.RoomRocketState
 import com.example.data.model.RoomSeat
 import com.example.data.model.SvipRechargeRecord
 import com.example.data.model.SvipSystem
+import com.example.data.model.SvipTierConfig
 import com.example.data.model.SwarCatalogDefaults
 import com.example.data.model.SwarUserIdentity
 import com.example.data.model.UserActivityLog
@@ -370,6 +371,12 @@ class SwarRoomViewModel(
   // --- 5-Tier Rocket Reward Frame Link Configs (Admin managed) ---
   val rocketTierConfigs: StateFlow<Map<Int, RocketTierConfig>> =
     repository.observeRocketTierConfigs()
+      .catch { emit(emptyMap()) }
+      .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+  // --- SVIP 1..5 Frame & Badge ("ब्याज") Configs (Admin managed) ---
+  val svipConfigs: StateFlow<Map<Int, SvipTierConfig>> =
+    repository.observeSvipConfigs()
       .catch { emit(emptyMap()) }
       .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
@@ -3106,10 +3113,21 @@ class SwarRoomViewModel(
   ) {
     val profile = currentProfileOrDefault()
     val userLevel = SwarUserIdentity.levelForProfile(profile).level
+    val activeSvip = com.example.data.model.SvipSystem.statusForProfile(profile).activeLevel
 
-    fun validateTier(levelChoice: Long?): Long? {
+    fun validateChoice(levelChoice: Long?, allowSvip: Boolean): Long? {
       if (levelChoice == null) return null
       if (levelChoice <= 0L) return levelChoice.coerceIn(-1L, 0L)
+      if (allowSvip) {
+        val svipRequested = SwarUserIdentity.decodeSvipBagChoice(levelChoice)
+        if (svipRequested != null) {
+          if (svipRequested > activeSvip) {
+            _events.tryEmit("यह स्टाइल SVIP $svipRequested पर अनलॉक होगा।")
+            return null
+          }
+          return levelChoice
+        }
+      }
       val tier = SwarUserIdentity.levelTiers.firstOrNull { it.badgeLevel == levelChoice.toInt() }
       if (tier == null || userLevel < tier.minLevel) {
         _events.tryEmit("यह स्टाइल LV.${tier?.minLevel ?: levelChoice} पर अनलॉक होगा।")
@@ -3118,27 +3136,40 @@ class SwarRoomViewModel(
       return tier.badgeLevel.toLong()
     }
 
-    val safeFrame = validateTier(frameLevel)
-    val safeTyping = validateTier(typingLevel)
-    val safeEntry = validateTier(entryVideoLevel)
+    val safeFrame = validateChoice(frameLevel, allowSvip = true)
+    val safeTyping = validateChoice(typingLevel, allowSvip = true)
+    val safeEntry = validateChoice(entryVideoLevel, allowSvip = true)
     if (safeFrame == null && safeTyping == null && safeEntry == null) return
+
+    val cpFrameOverride = safeFrame?.let { if (it < 0L) -1L else 0L }
+    val cpTypingOverride = safeTyping?.let { if (it < 0L) -1L else 0L }
+    val cpEntryOverride = safeEntry?.let { if (it < 0L) -1L else 0L }
 
     viewModelScope.launch {
       repository.updateEquippedCosmetics(
         frameLevel = safeFrame,
         typingLevel = safeTyping,
         entryVideoLevel = safeEntry,
+        cpFrameLevel = cpFrameOverride,
+        cpTypingLevel = cpTypingOverride,
+        cpEntryVideoLevel = cpEntryOverride,
       ).onSuccess {
+        val svipFrame = safeFrame?.let { SwarUserIdentity.decodeSvipBagChoice(it) }
+        val svipTyping = safeTyping?.let { SwarUserIdentity.decodeSvipBagChoice(it) }
+        val svipEntry = safeEntry?.let { SwarUserIdentity.decodeSvipBagChoice(it) }
         val msg = when {
           safeFrame == 0L -> "DP फ्रेम हटाकर सादा किया गया ✓"
           safeFrame == -1L -> "DP फ्रेम ऑटो (सर्वोच्च) पर सेट किया गया ✓"
+          svipFrame != null -> "SVIP $svipFrame DP फ्रेम पहना गया ✓"
           safeFrame != null -> "LV.$safeFrame DP फ्रेम पहना गया ✓"
-          safeTyping == 0L -> "टाइपिंग बॉक्स सादा (डिफ़ॉल्ट) किया गया ✓"
-          safeTyping == -1L -> "टाइपिंग बॉक्स ऑटो (सर्वोच्च) पर सेट किया गया ✓"
-          safeTyping != null -> "LV.$safeTyping टाइपिंग बॉक्स पहना गया ✓"
-          safeEntry == 0L -> "एंट्री वीडियो बंद (सादा प्रवेश) किया गया ✓"
-          safeEntry == -1L -> "एंट्री वीडियो ऑटो (सर्वोच्च) पर सेट किया गया ✓"
-          safeEntry != null -> "LV.$safeEntry एंट्री वीडियो सेट किया गया ✓"
+          safeTyping == 0L -> "टाइपिंग पट्टी सादा (डिफ़ॉल्ट) की गई ✓"
+          safeTyping == -1L -> "टाइपिंग पट्टी ऑटो (सर्वोच्च) पर सेट की गई ✓"
+          svipTyping != null -> "SVIP $svipTyping गोल्डन टाइपिंग पट्टी पहनी गई ✓"
+          safeTyping != null -> "LV.$safeTyping गोल्डन टाइपिंग पट्टी पहनी गई ✓"
+          safeEntry == 0L -> "एंट्री पट्टी बंद (सादा प्रवेश) की गई ✓"
+          safeEntry == -1L -> "एंट्री पट्टी ऑटो (सर्वोच्च) पर सेट की गई ✓"
+          svipEntry != null -> "SVIP $svipEntry शाही एंट्री पट्टी सक्रिय की गई ✓"
+          safeEntry != null -> "LV.$safeEntry शाही एंट्री पट्टी सक्रिय की गई ✓"
           else -> "स्टाइल अपडेट हो गया ✓"
         }
         _events.tryEmit(msg)
@@ -4244,6 +4275,77 @@ class SwarRoomViewModel(
     }
   }
 
+  fun saveSvipTierConfig(
+    svipLevel: Int,
+    frameLink: String,
+    frameImageUri: Uri? = null,
+    badgeLink: String,
+    badgeImageUri: Uri? = null,
+    onDone: () -> Unit = {},
+  ) {
+    if (!isAdminUser) {
+      _events.tryEmit("केवल एडमिन ही SVIP फ्रेम व ब्याज अपलोड कर सकते हैं।")
+      return
+    }
+    if ((frameImageUri != null || badgeImageUri != null) && !supabaseStorage.isConfigured()) {
+      _events.tryEmit("गैलरी से इमेज अपलोड करने के लिए Supabase स्टोरेज कॉन्फ़िगर आवश्यक है — लिंक डालकर सीधे सेव कर सकते हैं।")
+      return
+    }
+    viewModelScope.launch {
+      _isUploadingMedia.value = true
+      try {
+        suspend fun resolveOrUploadImage(
+          rawLink: String,
+          uri: Uri?,
+          folder: String,
+          errorLabel: String,
+        ): String? {
+          var url = VideoLinkResolver.extractFirstHttpUrl(rawLink)
+          if (uri != null) {
+            val up = supabaseStorage.uploadMediaFromUri(
+              uri = uri,
+              folder = folder,
+              uid = currentUserId,
+              isVideo = false,
+            )
+            up.onSuccess { url = it }
+              .onFailure { err ->
+                _events.tryEmit(err.message ?: "$errorLabel अपलोड विफल")
+                return null
+              }
+          } else if (url.isNotBlank() && url.length <= 800 &&
+            !url.lowercase().let {
+              it.contains(".gif") || it.contains(".png") || it.contains(".webp") || it.contains(".jpg") || it.contains(".jpeg") || it.contains("supabase.co")
+            }
+          ) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+              VideoLinkResolver.resolveImageUrl(url)
+            }.onSuccess { resolved ->
+              if (resolved.length <= 800) url = resolved
+            }
+          }
+          return url
+        }
+
+        val finalFrameUrl = resolveOrUploadImage(frameLink, frameImageUri, "svip_frames", "SVIP फ्रेम") ?: return@launch
+        val finalBadgeUrl = resolveOrUploadImage(badgeLink, badgeImageUri, "svip_badges", "SVIP ब्याज") ?: return@launch
+
+        repository.upsertSvipConfig(
+          svipLevel = svipLevel.coerceIn(1, SvipSystem.MAX_SVIP_LEVEL),
+          avatarFrameUrl = finalFrameUrl.take(800),
+          badgeUrl = finalBadgeUrl.take(800),
+        ).onSuccess {
+          _events.tryEmit("SVIP $svipLevel फ्रेम व ब्याज लाइव सेव हो गया! 👑")
+          onDone()
+        }.onFailure { err ->
+          _events.tryEmit(err.message ?: "SVIP फ्रेम व ब्याज सेव करने में त्रुटि")
+        }
+      } finally {
+        _isUploadingMedia.value = false
+      }
+    }
+  }
+
   fun equipCpCosmetic(
     cpFrameLevel: Long? = null,
     cpTypingLevel: Long? = null,
@@ -4261,7 +4363,10 @@ class SwarRoomViewModel(
         cpTypingLevel = nextTyping,
         cpEntryVideoLevel = nextEntry,
         cpCollisionLevel = nextCollision,
-        clearRocketFrame = (cpFrameLevel != null),
+        clearRocketFrame = (cpFrameLevel != null && cpFrameLevel > 0L),
+        clearBaseFrame = (cpFrameLevel != null && cpFrameLevel > 0L),
+        clearBaseTyping = (cpTypingLevel != null && cpTypingLevel > 0L),
+        clearBaseEntry = (cpEntryVideoLevel != null && cpEntryVideoLevel > 0L),
       )
         .onSuccess {
           val msg = if (nextFrame == 0L && nextTyping == 0L && nextEntry == 0L && nextCollision == 0L) {

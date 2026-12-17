@@ -163,6 +163,7 @@ import com.example.data.model.RoomPresenceMember
 import com.example.data.model.RoomRocketState
 import com.example.data.model.RoomSeat
 import com.example.data.model.SvipSystem
+import com.example.data.model.SvipTierConfig
 import com.example.data.model.SwarUserIdentity
 import com.example.data.model.UserProfile
 import com.example.data.model.VoiceRoom
@@ -420,6 +421,7 @@ fun VoiceRoomScreen(
   isBluetoothAudioRoute: Boolean = false,
   isWiredHeadsetAudioRoute: Boolean = false,
   onRefreshAudioRouting: () -> Unit = {},
+  svipConfigs: Map<Int, SvipTierConfig> = emptyMap(),
 ) {
   val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
   val coroutineScope = rememberCoroutineScope()
@@ -708,6 +710,7 @@ fun VoiceRoomScreen(
         currentUserEmail = currentUserEmail,
         userHp = effectiveOwnHp,
         ownSvipLevel = ownSvipLevel,
+        svipConfigs = svipConfigs,
         userProfiles = userProfiles,
         liveListeners = liveListeners,
         onOwnProfileClick = {
@@ -1043,6 +1046,11 @@ fun VoiceRoomScreen(
         val cpChoice = if (uid == currentUserId) ownEquippedCpFrameLevel else (userProfiles[uid]?.equippedCpFrameLevel ?: -1L)
         val rocketFrames = if (uid == currentUserId) ownAwardedRocketFrames else (userProfiles[uid]?.awardedRocketFrames ?: emptyMap())
         val rocketChoice = if (uid == currentUserId) ownEquippedRocketFrameLevel else (userProfiles[uid]?.equippedRocketFrameLevel ?: 0L)
+        val svipLvl = if (uid == currentUserId) {
+          maxOf(ownSvipLevel, SvipSystem.statusForProfile(userProfiles[uid]).activeLevel)
+        } else {
+          SvipSystem.statusForProfile(userProfiles[uid]).activeLevel
+        }
         return SwarUserIdentity.resolvedCombinedFrameUrl(
           baseLevel = baseLevel,
           levelConfigs = levelConfigs,
@@ -1052,6 +1060,8 @@ fun VoiceRoomScreen(
           equippedCpFrameLevel = cpChoice,
           awardedRocketFrames = rocketFrames,
           equippedRocketFrameLevel = rocketChoice,
+          svipLevel = svipLvl,
+          svipConfigs = svipConfigs,
         )
       }
 
@@ -1600,41 +1610,50 @@ fun VoiceRoomScreen(
         }.orEmpty()
         val joinCpEntryChoice = if (isSelfJoin) ownEquippedCpEntryVideoLevel else (joinProfile?.equippedCpEntryVideoLevel ?: -1L)
         val joinRegEntryChoice = if (isSelfJoin) ownEquippedEntryVideoLevel else (joinProfile?.equippedEntryVideoLevel ?: -1L)
-        val joinAppearance = SwarUserIdentity.resolvedUniversalEntryAppearance(
-          senderLevel = joinLevel,
-          svipLevel = joinSvip,
-          cpLevel = joinCpLvl,
-          partnerName = joinPartnerName,
+        val joinEntryEnabled = SwarUserIdentity.isUniversalEntryPattiEnabled(
           equippedEntryVideoLevel = joinRegEntryChoice,
-          equippedCpEntryVideoLevel = joinCpEntryChoice,
-          hasCustomCpVideo = joinCpLvl > 0 && cpLevelConfigs[joinCpLvl]?.entryVideoUrl?.isNotBlank() == true,
-        )
-        val joinFrameUrl = SwarUserIdentity.resolvedCombinedFrameUrl(
-          baseLevel = joinLevel,
-          levelConfigs = levelConfigs,
-          equippedFrameLevel = if (isSelfJoin) ownEquippedFrameLevel else (joinProfile?.equippedFrameLevel ?: -1L),
           cpLevel = joinCpLvl,
-          cpLevelConfigs = cpLevelConfigs,
-          equippedCpFrameLevel = if (isSelfJoin) ownEquippedCpFrameLevel else (joinProfile?.equippedCpFrameLevel ?: -1L),
-          awardedRocketFrames = if (isSelfJoin) ownAwardedRocketFrames else (joinProfile?.awardedRocketFrames ?: emptyMap()),
-          equippedRocketFrameLevel = if (isSelfJoin) ownEquippedRocketFrameLevel else (joinProfile?.equippedRocketFrameLevel ?: 0L),
+          equippedCpEntryVideoLevel = joinCpEntryChoice,
         )
-        RoyalGoldenEntryBanner(
-          senderName = joinEvt.senderName,
-          senderAvatarUrl = joinProfile?.avatarUrl?.ifBlank { joinEvt.senderAvatarUrl } ?: joinEvt.senderAvatarUrl,
-          entryLevel = joinAppearance.displayLevel,
-          frameUrl = joinFrameUrl,
-          compact = true,
-          entryCategory = joinAppearance.category,
-          svipLevel = joinAppearance.svipLevel,
-          cpLevel = joinAppearance.cpLevel,
-          userBaseLevel = joinAppearance.userBaseLevel,
-          partnerName = joinAppearance.partnerName,
-          modifier = Modifier
-            .fillMaxWidth()
-            .widthIn(max = 500.dp)
-            .testTag("room_floating_entry_banner"),
-        )
+        if (joinEntryEnabled) {
+          val joinAppearance = SwarUserIdentity.resolvedUniversalEntryAppearance(
+            senderLevel = joinLevel,
+            svipLevel = joinSvip,
+            cpLevel = joinCpLvl,
+            partnerName = joinPartnerName,
+            equippedEntryVideoLevel = joinRegEntryChoice,
+            equippedCpEntryVideoLevel = joinCpEntryChoice,
+            hasCustomCpVideo = joinCpLvl > 0 && cpLevelConfigs[joinCpLvl]?.entryVideoUrl?.isNotBlank() == true,
+          )
+          val joinFrameUrl = SwarUserIdentity.resolvedCombinedFrameUrl(
+            baseLevel = joinLevel,
+            levelConfigs = levelConfigs,
+            equippedFrameLevel = if (isSelfJoin) ownEquippedFrameLevel else (joinProfile?.equippedFrameLevel ?: -1L),
+            cpLevel = joinCpLvl,
+            cpLevelConfigs = cpLevelConfigs,
+            equippedCpFrameLevel = if (isSelfJoin) ownEquippedCpFrameLevel else (joinProfile?.equippedCpFrameLevel ?: -1L),
+            awardedRocketFrames = if (isSelfJoin) ownAwardedRocketFrames else (joinProfile?.awardedRocketFrames ?: emptyMap()),
+            equippedRocketFrameLevel = if (isSelfJoin) ownEquippedRocketFrameLevel else (joinProfile?.equippedRocketFrameLevel ?: 0L),
+            svipLevel = joinSvip,
+            svipConfigs = svipConfigs,
+          )
+          RoyalGoldenEntryBanner(
+            senderName = joinEvt.senderName,
+            senderAvatarUrl = joinProfile?.avatarUrl?.ifBlank { joinEvt.senderAvatarUrl } ?: joinEvt.senderAvatarUrl,
+            entryLevel = joinAppearance.displayLevel,
+            frameUrl = joinFrameUrl,
+            compact = true,
+            entryCategory = joinAppearance.category,
+            svipLevel = joinAppearance.svipLevel,
+            cpLevel = joinAppearance.cpLevel,
+            userBaseLevel = joinAppearance.userBaseLevel,
+            partnerName = joinAppearance.partnerName,
+            modifier = Modifier
+              .fillMaxWidth()
+              .widthIn(max = 500.dp)
+              .testTag("room_floating_entry_banner"),
+          )
+        }
       }
     }
 
@@ -1744,6 +1763,8 @@ fun VoiceRoomScreen(
           equippedCpFrameLevel = senderCpChoice,
           awardedRocketFrames = senderRocketFrames,
           equippedRocketFrameLevel = senderRocketChoice,
+          svipLevel = entrySvipLvl,
+          svipConfigs = svipConfigs,
         )
       } else {
         ""
@@ -1843,6 +1864,11 @@ fun VoiceRoomScreen(
         val sheetCpFrameChoice = if (isSelf) ownEquippedCpFrameLevel else (remoteProfile?.equippedCpFrameLevel ?: -1L)
         val sheetRocketFrames = if (isSelf) ownAwardedRocketFrames else (remoteProfile?.awardedRocketFrames ?: emptyMap())
         val sheetRocketFrameChoice = if (isSelf) ownEquippedRocketFrameLevel else (remoteProfile?.equippedRocketFrameLevel ?: 0L)
+        val targetSvipLevel = if (isSelf) {
+          maxOf(ownSvipLevel, SvipSystem.statusForProfile(remoteProfile).activeLevel)
+        } else {
+          SvipSystem.statusForProfile(remoteProfile).activeLevel
+        }
         val activeFrameUrl = remember(
           levelInfo.level,
           levelConfigs,
@@ -1852,6 +1878,8 @@ fun VoiceRoomScreen(
           sheetCpFrameChoice,
           sheetRocketFrames,
           sheetRocketFrameChoice,
+          targetSvipLevel,
+          svipConfigs,
         ) {
           SwarUserIdentity.resolvedCombinedFrameUrl(
             baseLevel = levelInfo.level,
@@ -1862,6 +1890,8 @@ fun VoiceRoomScreen(
             equippedCpFrameLevel = sheetCpFrameChoice,
             awardedRocketFrames = sheetRocketFrames,
             equippedRocketFrameLevel = sheetRocketFrameChoice,
+            svipLevel = targetSvipLevel,
+            svipConfigs = svipConfigs,
           )
         }
         // 1. Top Circular DP with Animated Level Frame
@@ -1875,11 +1905,6 @@ fun VoiceRoomScreen(
         )
 
         // 2. Below DP: Name (+ SVIP + Role + Club Tag)
-        val targetSvipLevel = if (isSelf) {
-          maxOf(ownSvipLevel, SvipSystem.statusForProfile(remoteProfile).activeLevel)
-        } else {
-          SvipSystem.statusForProfile(remoteProfile).activeLevel
-        }
         Row(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1893,7 +1918,10 @@ fun VoiceRoomScreen(
             overflow = TextOverflow.Ellipsis,
           )
           if (targetSvipLevel > 0) {
-            SvipBadgePill(svipLevel = targetSvipLevel)
+            SvipBadgePill(
+              svipLevel = targetSvipLevel,
+              badgeUrl = SwarUserIdentity.resolvedSvipBadgeUrl(targetSvipLevel, svipConfigs),
+            )
           }
           if (profileTarget.uid == room.ownerId || profileTarget.uid in room.managerUids) {
             val roleLabel = if (profileTarget.uid == room.ownerId) "होस्ट" else "मैनेजर"
@@ -2682,6 +2710,7 @@ private fun RoomParticipantsDrawerSheet(
   currentUserEmail: String = "",
   userHp: Long,
   ownSvipLevel: Int = 0,
+  svipConfigs: Map<Int, SvipTierConfig> = emptyMap(),
   userProfiles: Map<String, UserProfile>,
   liveListeners: List<RoomPresenceMember>,
   onOwnProfileClick: () -> Unit,
@@ -2912,7 +2941,10 @@ private fun RoomParticipantsDrawerSheet(
                     modifier = Modifier.weight(1f, fill = false),
                   )
                   if (seatSvip > 0) {
-                    SvipBadgePill(svipLevel = seatSvip)
+                    SvipBadgePill(
+                      svipLevel = seatSvip,
+                      badgeUrl = SwarUserIdentity.resolvedSvipBadgeUrl(seatSvip, svipConfigs),
+                    )
                   }
                 }
                 Text(
@@ -2960,6 +2992,7 @@ private fun RoomParticipantsDrawerSheet(
             avatarUrl = currentUserAvatar,
             subtitle = "लिसनर (आप) • Lv.${ownLevel.level}",
             svipLevel = ownSvipLevel,
+            svipConfigs = svipConfigs,
             onClick = onOwnProfileClick,
           )
         }
@@ -2971,6 +3004,7 @@ private fun RoomParticipantsDrawerSheet(
             avatarUrl = participant.avatarUrl,
             subtitle = "लिसनर • Lv.${listenerLevel.level}",
             svipLevel = listenerSvip,
+            svipConfigs = svipConfigs,
             onClick = {
               onListenerMemberClick(
                 participant.userId,
@@ -3078,6 +3112,7 @@ private fun DrawerListenerRow(
   avatarUrl: String,
   subtitle: String,
   svipLevel: Int = 0,
+  svipConfigs: Map<Int, SvipTierConfig> = emptyMap(),
   onClick: () -> Unit = {},
 ) {
   Surface(
@@ -3118,7 +3153,10 @@ private fun DrawerListenerRow(
             modifier = Modifier.weight(1f, fill = false),
           )
           if (svipLevel > 0) {
-            SvipBadgePill(svipLevel = svipLevel)
+            SvipBadgePill(
+              svipLevel = svipLevel,
+              badgeUrl = SwarUserIdentity.resolvedSvipBadgeUrl(svipLevel, svipConfigs),
+            )
           }
         }
         Text(

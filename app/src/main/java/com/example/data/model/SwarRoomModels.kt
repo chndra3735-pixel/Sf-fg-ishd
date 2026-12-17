@@ -228,6 +228,17 @@ data class CpLevelTierConfig(
 
 @androidx.annotation.Keep
 @IgnoreExtraProperties
+data class SvipTierConfig(
+  @DocumentId val id: String = "",
+  val svipLevel: Long = 1L,
+  val avatarFrameUrl: String = "",
+  val badgeUrl: String = "",
+  val updatedByUid: String = "",
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@androidx.annotation.Keep
+@IgnoreExtraProperties
 data class RoomPresenceMember(
   @DocumentId val id: String = "",
   val userId: String = "",

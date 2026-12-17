@@ -4071,24 +4071,26 @@ class ExampleRobolectricTest {
 
     composeTestRule.onNodeWithTag("svip_screen_dialog").assertIsDisplayed()
     composeTestRule.onNodeWithTag("svip_hero_tier_title").assertTextContains("SVIP 1")
-    // 3x3 perks grid (top & bottom rows) matches screenshot layout above the fold
-    composeTestRule.onNodeWithTag("svip_perks_grid").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("svip_perk_wealth_hierarchy").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("svip_perk_gold_coin_reward").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("svip_perk_server_wide_gift_news").assertIsDisplayed()
+    // Top mini preview window is immediately visible at top without extra clicks
+    composeTestRule.onNodeWithTag("svip_top_mini_showcase").performScrollTo().assertIsDisplayed()
+    // 3x3 perks grid right below the compact mini showcase
+    composeTestRule.onNodeWithTag("svip_perks_grid").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("svip_perk_wealth_hierarchy").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("svip_perk_gold_coin_reward").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("svip_perk_server_wide_gift_news").performScrollTo().assertIsDisplayed()
     // At SVIP 1: dynamic_mic (tier 2) & server_wide_gift_news (tier 5) are locked
     composeTestRule.onNodeWithTag("svip_perk_lock_dynamic_mic", useUnmergedTree = true).assertExists()
     composeTestRule.onNodeWithTag("svip_perk_lock_server_wide_gift_news", useUnmergedTree = true).assertExists()
 
     // Select SVIP 2 -> dynamic_mic lock disappears
-    composeTestRule.onNodeWithTag("svip_tier_tab_2").performClick()
+    composeTestRule.onNodeWithTag("svip_tier_tab_2").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("svip_hero_tier_title").assertTextContains("SVIP 2")
     composeTestRule.onNodeWithTag("svip_perk_lock_dynamic_mic", useUnmergedTree = true).assertDoesNotExist()
     composeTestRule.onNodeWithTag("svip_perk_lock_server_wide_gift_news", useUnmergedTree = true).assertExists()
 
     // Select SVIP 5 -> all 9 perks unlocked
-    composeTestRule.onNodeWithTag("svip_tier_tab_5").performClick()
+    composeTestRule.onNodeWithTag("svip_tier_tab_5").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("svip_hero_tier_title").assertTextContains("SVIP 5")
     composeTestRule.onNodeWithTag("svip_perk_lock_server_wide_gift_news", useUnmergedTree = true).assertDoesNotExist()
@@ -4233,11 +4235,15 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithText("गूगल बटुआ").assertIsDisplayed()
     composeTestRule.onNodeWithTag("google_wallet_user_id_text").assertIsDisplayed()
     composeTestRule.onNodeWithTag("recharge_pack_price_pack_4m_110").assertIsDisplayed()
+    composeTestRule.onNodeWithText("30.00 ₹").assertIsDisplayed()
     composeTestRule.onNodeWithTag("recharge_pack_price_pack_20m_520").assertIsDisplayed()
+    composeTestRule.onNodeWithText("60.00 ₹").assertIsDisplayed()
     composeTestRule.onNodeWithTag("recharge_pack_price_pack_100m_2650").assertIsDisplayed()
+    composeTestRule.onNodeWithText("100.00 ₹").assertIsDisplayed()
     composeTestRule.onNodeWithTag("recharge_pack_price_pack_400m_10700").assertIsDisplayed()
+    composeTestRule.onNodeWithText("150.00 ₹").assertIsDisplayed()
 
-    // Customer tapping 110.00 ₹ pill must NOT auto-credit coins; shows admin recharge request dialog
+    // Customer tapping 30.00 ₹ pill must NOT auto-credit coins; shows admin recharge request dialog
     composeTestRule.onNodeWithTag("recharge_pack_price_pack_4m_110").performClick()
     composeTestRule.waitForIdle()
     assertEquals(1_500L, walletCoins)
@@ -4766,5 +4772,186 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("entry_video_royal_banner").assertIsDisplayed()
     composeTestRule.onAllNodesWithText("SVIP 5", substring = true, useUnmergedTree = true).onFirst().assertIsDisplayed()
+  }
+
+  @Test
+  fun `profile backpack organizes svip cp and level entry and typing pattis by category and switches on click`() {
+    val hp40 = SwarUserIdentity.requiredHpForLevel(40)
+    var equippedTyping = -1L
+    var equippedEntry = -1L
+    var equippedCpTyping = -1L
+    var equippedCpEntry = -1L
+
+    composeTestRule.setContent {
+      val typingState = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(-1L) }
+      val entryState = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(-1L) }
+      val cpTypingState = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(-1L) }
+      val cpEntryState = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(-1L) }
+
+      SwarRoomTheme {
+        com.example.ui.components.ProfileBackpackDialog(
+          levelInfo = SwarUserIdentity.levelForCoins(hp40),
+          levelConfigs = emptyMap(),
+          sampleAvatarUrl = "",
+          sampleDisplayName = "सम्राट आर्यन",
+          equippedFrameLevel = -1L,
+          equippedTypingLevel = typingState.value,
+          equippedEntryVideoLevel = entryState.value,
+          onEquipCosmetic = { _, t, e ->
+            t?.let {
+              typingState.value = it
+              equippedTyping = it
+              cpTypingState.value = if (it < 0L) -1L else 0L
+              equippedCpTyping = cpTypingState.value
+            }
+            e?.let {
+              entryState.value = it
+              equippedEntry = it
+              cpEntryState.value = if (it < 0L) -1L else 0L
+              equippedCpEntry = cpEntryState.value
+            }
+          },
+          isEntryVideoMuted = false,
+          onToggleEntryVideoMuted = {},
+          svipLevel = 2,
+          cpLevel = 3,
+          cpPartnerName = "चाँदनी",
+          equippedCpTypingLevel = cpTypingState.value,
+          equippedCpEntryVideoLevel = cpEntryState.value,
+          onEquipCpCosmetic = { _, cpT, cpE, _ ->
+            cpT?.let {
+              cpTypingState.value = it
+              equippedCpTyping = it
+              if (it > 0L) {
+                typingState.value = 0L
+                equippedTyping = 0L
+              }
+            }
+            cpE?.let {
+              cpEntryState.value = it
+              equippedCpEntry = it
+              if (it > 0L) {
+                entryState.value = 0L
+                equippedEntry = 0L
+              }
+            }
+          },
+          onDismiss = {},
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("profile_backpack_dialog").assertIsDisplayed()
+
+    // 0. Top Showcase displays Entry Patti & Typing Patti immediately without clicking any tab
+    composeTestRule.onNodeWithTag("bag_live_showcase_stage").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("bag_live_entry_stage").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("bag_live_typing_stage").assertIsDisplayed()
+
+    // 1. Entry Patti tab organizes SVIP, CP ("क"), and Level categories without external links & switches on click
+    composeTestRule.onNodeWithTag("bag_tab_entries").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("bag_live_entry_stage").assertIsDisplayed()
+
+    // Click SVIP 2 -> active
+    composeTestRule.onNodeWithTag("bag_items_lazy_list").performScrollToNode(hasTestTag("bag_wear_svip_entry_2"))
+    composeTestRule.onNodeWithTag("bag_wear_svip_entry_2").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(SwarUserIdentity.encodeSvipBagChoice(2), equippedEntry)
+    assertEquals(0L, equippedCpEntry)
+
+    // Click CP ("क") 3 -> switches immediately to CP
+    composeTestRule.onNodeWithTag("bag_items_lazy_list").performScrollToNode(hasTestTag("bag_wear_cp_entry_3"))
+    composeTestRule.onNodeWithTag("bag_wear_cp_entry_3").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(3L, equippedCpEntry)
+    assertEquals(0L, equippedEntry)
+
+    // Click Level 10 -> switches immediately to Level 10
+    composeTestRule.onNodeWithTag("bag_items_lazy_list").performScrollToNode(hasTestTag("bag_wear_entry_10"))
+    composeTestRule.onNodeWithTag("bag_wear_entry_10").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(10L, equippedEntry)
+    assertEquals(0L, equippedCpEntry)
+
+    // 2. Typing Patti tab organizes SVIP, CP ("क"), and Level 1..40 & switches cleanly on click
+    composeTestRule.onNodeWithTag("bag_tab_typing").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("bag_items_lazy_list").performScrollToNode(hasTestTag("bag_wear_svip_typing_2"))
+    composeTestRule.onNodeWithTag("bag_wear_svip_typing_2").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(SwarUserIdentity.encodeSvipBagChoice(2), equippedTyping)
+    composeTestRule.onNodeWithTag("bag_live_typing_stage").assertIsDisplayed()
+
+    composeTestRule.onNodeWithTag("bag_items_lazy_list").performScrollToNode(hasTestTag("bag_wear_cp_typing_3"))
+    composeTestRule.onNodeWithTag("bag_wear_cp_typing_3").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(3L, equippedCpTyping)
+    assertEquals(0L, equippedTyping)
+
+    composeTestRule.onNodeWithTag("bag_items_lazy_list").performScrollToNode(hasTestTag("bag_wear_typing_10"))
+    composeTestRule.onNodeWithTag("bag_wear_typing_10").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(10L, equippedTyping)
+    assertEquals(0L, equippedCpTyping)
+
+    // Zero "LV." text leaks inside Bag cards
+    assertTrue(composeTestRule.onAllNodesWithText("LV.", substring = true).fetchSemanticsNodes().isEmpty())
+  }
+
+  @Test
+  fun `svip admin cosmetics card saves frame and badge links and shows top mini preview without clicks`() {
+    val savedCalls = mutableListOf<Triple<Int, String, String>>()
+    val configs = mapOf(
+      1 to com.example.data.model.SvipTierConfig(
+        svipLevel = 1,
+        avatarFrameUrl = "https://cdn.example.com/svip1_frame_init.png",
+        badgeUrl = "https://cdn.example.com/svip1_badge_init.png",
+      )
+    )
+    composeTestRule.setContent {
+      SwarRoomTheme {
+        com.example.ui.components.SvipScreenDialog(
+          profile = com.example.data.model.UserProfile(
+            id = "admin_1",
+            userId = "admin_1",
+            displayName = "रॉयल एडमिन",
+            svipLevel = 1L,
+            svipCycleEndMs = System.currentTimeMillis() + 10L * com.example.data.model.SvipSystem.DAY_MS,
+          ),
+          numericId = "1000000001",
+          isAdminUser = true,
+          svipConfigs = configs,
+          onSaveSvipTierConfig = { lvl, frameLink, _, badgeLink, _, onDone ->
+            savedCalls += Triple(lvl, frameLink, badgeLink)
+            onDone()
+          },
+          onDismiss = {},
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    // Top mini showcase with DP Frame, Badge, Typing Box & Entry Patti exists right at top
+    composeTestRule.onNodeWithTag("svip_top_mini_showcase").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("svip_preview_dp_frame_1").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("svip_preview_badge_img_1").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("svip_typing_box_preview_card_1").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("svip_entry_patti_preview_card_1").assertIsDisplayed()
+
+    // Admin fills new Frame & Badge ("ब्याज") links for SVIP 1 and clicks Save
+    composeTestRule.onNodeWithTag("svip_admin_cosmetics_card").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("svip_admin_frame_link_input").performTextReplacement("https://cdn.example.com/svip1_new_frame.gif")
+    composeTestRule.onNodeWithTag("svip_admin_badge_link_input").performTextReplacement("https://cdn.example.com/svip1_new_badge.png")
+    composeTestRule.onNodeWithTag("svip_admin_save_cosmetics_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+
+    assertEquals(1, savedCalls.size)
+    assertEquals(
+      Triple(1, "https://cdn.example.com/svip1_new_frame.gif", "https://cdn.example.com/svip1_new_badge.png"),
+      savedCalls[0],
+    )
   }
 }

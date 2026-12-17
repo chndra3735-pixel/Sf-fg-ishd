@@ -1195,7 +1195,7 @@ private fun AdminCoinTopUpCard(
         Spacer(modifier = Modifier.width(6.dp))
         Text(
           text = if (isValidId) {
-            "गूगल बटुआ पैकेट खोलें (₹110 – ₹10,700)"
+            "गूगल बटुआ पैकेट खोलें (₹30 – ₹150)"
           } else {
             "रिचार्ज पैकेट खोलने के लिए 10-अंक ID डालें"
           },

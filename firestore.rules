@@ -315,6 +315,15 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function isValidSvipTierConfig(data) {
+      return data.svipLevel is int &&
+             data.svipLevel >= 1 && data.svipLevel <= 5 &&
+             data.avatarFrameUrl is string && data.avatarFrameUrl.size() <= 800 &&
+             data.badgeUrl is string && data.badgeUrl.size() <= 800 &&
+             data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
     function isValidLevelClaim(data) {
       return data.userId is string && data.userId == request.auth.uid &&
              data.badgeLevel is int &&
@@ -794,6 +803,23 @@ service cloud.firestore {
                                incoming().keys().hasAll(['cpLevel', 'entryVideoUrl', 'avatarFrameUrl', 'typingBannerUrl', 'badgeUrl', 'seatCollisionUrl', 'collisionStyle', 'rewardCoins', 'updatedByUid', 'updatedAt']) &&
                                incoming().keys().hasOnly(['cpLevel', 'entryVideoUrl', 'avatarFrameUrl', 'typingBannerUrl', 'badgeUrl', 'seatCollisionUrl', 'collisionStyle', 'rewardCoins', 'updatedByUid', 'updatedAt']) &&
                                isValidCpLevelTierConfig(incoming());
+
+      allow delete: if isAdmin() && isValidId(tierId);
+    }
+
+    // 8c. Admin-managed SVIP 1..5 Frame & Badge ("ब्याज") Configs
+    match /svip_configs/{tierId} {
+      allow get: if isSignedIn() && isValidId(tierId);
+      allow list: if isSignedIn();
+
+      allow create, update: if isAdmin() &&
+                               isValidId(tierId) &&
+                               tierId in ['1', '2', '3', '4', '5'] &&
+                               incoming().updatedByUid == request.auth.uid &&
+                               string(incoming().svipLevel) == tierId &&
+                               incoming().keys().hasAll(['svipLevel', 'avatarFrameUrl', 'badgeUrl', 'updatedByUid', 'updatedAt']) &&
+                               incoming().keys().hasOnly(['svipLevel', 'avatarFrameUrl', 'badgeUrl', 'updatedByUid', 'updatedAt']) &&
+                               isValidSvipTierConfig(incoming());
 
       allow delete: if isAdmin() && isValidId(tierId);
     }
