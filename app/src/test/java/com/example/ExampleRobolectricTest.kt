@@ -5307,4 +5307,102 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("google_wallet_admin_target_banner").assertIsDisplayed()
     composeTestRule.onAllNodesWithText(uploaderNumericId, substring = true).onFirst().assertExists()
   }
+
+  @Test
+  fun `store dialog is clean without bottom gift showcase section`() {
+    val sampleGift = com.example.data.model.GiftCatalogItem(
+      id = "gift_hidden_in_store",
+      name = "रॉयल कार",
+      emoji = "🏎️",
+      coinCost = 5000L,
+    )
+    composeTestRule.setContent {
+      SwarRoomTheme {
+        com.example.ui.components.SwarStoreDialog(
+          coins = 2500L,
+          diamonds = 400L,
+          gifts = listOf(sampleGift),
+          onDismiss = {},
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("store_diamonds_balance").assertIsDisplayed().assertTextContains("💎 400")
+    composeTestRule.onNodeWithTag("store_coins_balance").assertIsDisplayed().assertTextContains("2,500")
+    composeTestRule.onNodeWithTag("store_exchange_diamonds_button").performScrollTo().assertIsDisplayed()
+    assertTrue(composeTestRule.onAllNodesWithText("स्टोर गिफ्ट शोकेस", substring = true).fetchSemanticsNodes().isEmpty())
+    assertTrue(composeTestRule.onAllNodesWithText("रॉयल कार", substring = true).fetchSemanticsNodes().isEmpty())
+  }
+
+  @Test
+  fun `profile medal row opens received gifts medal dialog with summary grid and sender history`() {
+    val profile = com.example.data.model.UserProfile(
+      id = "u_receiver",
+      userId = "u_receiver",
+      displayName = "रिया",
+      coins = 1200L,
+      diamonds = 90L,
+    )
+    val receivedGifts = listOf(
+      com.example.data.model.GiftEvent(
+        id = "ev_r1",
+        roomTitle = "संगीत मंच",
+        senderUid = "u_alice",
+        senderName = "एलिस",
+        recipientUid = "u_receiver",
+        giftId = "gift_rose",
+        giftName = "गोल्डन गुलाब",
+        giftEmoji = "🌹",
+        coinCost = 200L,
+        quantity = 2L,
+      ),
+      com.example.data.model.GiftEvent(
+        id = "ev_r2",
+        roomTitle = "दोस्ती रूम",
+        senderUid = "u_bob",
+        senderName = "बॉब",
+        recipientUid = "u_receiver",
+        giftId = "gift_crown",
+        giftName = "शाही ताज",
+        giftEmoji = "👑",
+        coinCost = 500L,
+        quantity = 1L,
+      ),
+    )
+
+    composeTestRule.setContent {
+      SwarRoomTheme {
+        com.example.ui.screens.ProfileScreen(
+          profileState = com.example.ui.viewmodel.UiState.Success(profile),
+          isUploadingMedia = false,
+          isSupabaseConfigured = true,
+          onUploadAvatarDp = {},
+          onUpdateProfile = { _, _, _, _, _ -> },
+          onSignOut = {},
+          receivedGifts = receivedGifts,
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("profile_medal_row").performScrollTo().assertIsDisplayed().performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("received_gifts_medal_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("medal_gifts_grid").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("medal_gift_card_gift_rose").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("medal_gift_card_gift_crown").assertIsDisplayed()
+    composeTestRule.onNode(
+      hasText("x2") and hasAnyAncestor(hasTestTag("medal_gift_count_gift_rose")),
+      useUnmergedTree = true,
+    ).assertIsDisplayed()
+
+    // Tap history tab to see who sent each gift
+    composeTestRule.onNodeWithTag("medal_tab_history").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("medal_history_list").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("medal_history_item_ev_r1").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("medal_history_item_ev_r2").assertIsDisplayed()
+    composeTestRule.onAllNodesWithText("एलिस ने भेजा", substring = true).onFirst().assertIsDisplayed()
+    composeTestRule.onAllNodesWithText("बॉब ने भेजा", substring = true).onFirst().assertIsDisplayed()
+  }
 }

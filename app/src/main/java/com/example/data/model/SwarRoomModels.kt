@@ -206,6 +206,22 @@ data class DiamondExchangeResult(
 )
 
 @androidx.annotation.Keep
+data class ReceivedGiftMedalSummary(
+  val key: String = "",
+  val giftId: String = "",
+  val giftName: String = "",
+  val giftEmoji: String = "🎁",
+  val giftMediaUrl: String = "",
+  val giftMediaType: String = "emoji",
+  val unitCoinCost: Long = 0L,
+  val totalQuantity: Long = 0L,
+  val totalCoinValue: Long = 0L,
+  val senderCount: Int = 0,
+  val latestSenderName: String = "",
+  val latestReceivedAtMs: Long = 0L,
+)
+
+@androidx.annotation.Keep
 @IgnoreExtraProperties
 data class LevelTierConfig(
   @DocumentId val id: String = "",
@@ -596,5 +612,77 @@ object SwarCatalogDefaults {
   )
 
   val builtInGifts: List<GiftCatalogItem> = emptyList()
+
+  /**
+   * Keeps gift events genuinely received by [targetUid] from another user (excludes self-gifts and "all" broadcasts).
+   */
+  fun filterReceivedGiftsForUser(
+    targetUid: String,
+    events: List<GiftEvent>,
+  ): List<GiftEvent> {
+    val cleanTarget = targetUid.trim()
+    if (cleanTarget.isBlank() || cleanTarget.equals("all", ignoreCase = true)) {
+      return emptyList()
+    }
+    return events.filter { ev ->
+      ev.recipientUid.trim() == cleanTarget &&
+        ev.senderUid.isNotBlank() &&
+        ev.senderUid.trim() != cleanTarget
+    }
+  }
+
+  /**
+   * Groups received [GiftEvent] records into per-gift Medal summaries sorted by quantity and value.
+   */
+  fun aggregateReceivedGiftMedals(
+    events: List<GiftEvent>,
+    giftCatalog: List<GiftCatalogItem> = emptyList(),
+  ): List<ReceivedGiftMedalSummary> {
+    if (events.isEmpty()) return emptyList()
+    val catalogById = giftCatalog.filter { it.id.isNotBlank() }.associateBy { it.id }
+    return events
+      .groupBy { ev ->
+        ev.giftId.trim().takeIf { it.isNotBlank() && it != "builtin_gift" }
+          ?: "${ev.giftName.trim().ifBlank { "गिफ्ट" }}::${ev.giftEmoji.trim()}"
+      }
+      .map { (key, group) ->
+        val sortedByTime = group.sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+        val latest = sortedByTime.first()
+        val totalQty = group.sumOf { it.quantity.coerceAtLeast(1L) }
+        val totalValue = group.sumOf { it.coinCost.coerceAtLeast(0L) }
+        val unitCost = if (totalQty > 0L && totalValue > 0L) {
+          (totalValue / totalQty).coerceAtLeast(1L)
+        } else {
+          catalogById[latest.giftId]?.coinCost?.coerceAtLeast(0L) ?: 0L
+        }
+        val catalogItem = catalogById[latest.giftId]
+        val resolvedVisualUrl = catalogItem?.thumbnailUrl?.trim()?.takeIf { it.isNotBlank() }
+          ?: catalogItem?.takeIf { it.mediaType == "image" && it.mediaUrl.isNotBlank() }?.mediaUrl?.trim()
+          ?: group.firstOrNull { it.giftMediaType == "image" && it.giftMediaUrl.isNotBlank() }?.giftMediaUrl?.trim()
+          ?: ""
+        val senders = group.mapNotNull { ev ->
+          ev.senderUid.trim().ifBlank { ev.senderName.trim() }.ifBlank { null }
+        }.distinct()
+        ReceivedGiftMedalSummary(
+          key = key,
+          giftId = latest.giftId,
+          giftName = latest.giftName.ifBlank { catalogItem?.name.orEmpty().ifBlank { "गिफ्ट" } },
+          giftEmoji = latest.giftEmoji.ifBlank { catalogItem?.emoji.orEmpty().ifBlank { "🎁" } },
+          giftMediaUrl = resolvedVisualUrl,
+          giftMediaType = if (resolvedVisualUrl.isNotBlank()) "image" else latest.giftMediaType.ifBlank { "emoji" },
+          unitCoinCost = unitCost,
+          totalQuantity = totalQty,
+          totalCoinValue = totalValue,
+          senderCount = senders.size,
+          latestSenderName = latest.senderName.ifBlank { "Swar User" },
+          latestReceivedAtMs = latest.createdAt?.toDate()?.time ?: 0L,
+        )
+      }
+      .sortedWith(
+        compareByDescending<ReceivedGiftMedalSummary> { it.totalQuantity }
+          .thenByDescending { it.totalCoinValue }
+          .thenByDescending { it.latestReceivedAtMs }
+      )
+  }
 }
 

@@ -618,6 +618,8 @@ private fun AuthenticatedSwarRoomApp(
   val adminRechargeReceipts by viewModel.adminRechargeReceipts.collectAsStateWithLifecycle()
   val isUploadingRechargeScreenshot by viewModel.isUploadingRechargeScreenshot.collectAsStateWithLifecycle()
   val lastUploadedReceipt by viewModel.lastUploadedReceipt.collectAsStateWithLifecycle()
+  val myReceivedGifts by viewModel.myReceivedGifts.collectAsStateWithLifecycle()
+  val userReceivedGiftsMap by viewModel.userReceivedGiftsMap.collectAsStateWithLifecycle()
   var showShareSheetUploadDialog by remember { mutableStateOf(false) }
 
   var currentTab by remember { mutableStateOf(MainTab.ROOMS) }
@@ -1064,6 +1066,8 @@ private fun AuthenticatedSwarRoomApp(
         onUploadPaymentScreenshot = { uri, pack ->
           viewModel.uploadRechargeScreenshot(imageUri = uri, pack = pack)
         },
+        myReceivedGifts = myReceivedGifts,
+        userReceivedGiftsMap = userReceivedGiftsMap,
       )
       }
       SnackbarHost(
@@ -1352,6 +1356,7 @@ private fun AuthenticatedSwarRoomApp(
           onDeleteRechargeReceipt = { receipt ->
             viewModel.deleteRechargeReceiptAsAdmin(receipt)
           },
+          receivedGifts = myReceivedGifts,
         )
       }
 

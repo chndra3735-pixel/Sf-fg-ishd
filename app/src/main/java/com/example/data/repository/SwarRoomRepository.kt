@@ -2331,6 +2331,52 @@ class SwarRoomRepository(
     )
   }
 
+  fun observeReceivedGiftsForUser(targetUid: String): Flow<List<GiftEvent>> = flow {
+    val uid = requireUserId()
+    val cleanTarget = targetUid.trim()
+    if (cleanTarget.isBlank() || cleanTarget.equals("all", ignoreCase = true)) {
+      emit(emptyList())
+      return@flow
+    }
+    val query = db.collection("gift_events")
+      .whereEqualTo("isPublic", true)
+      .whereEqualTo("recipientUid", cleanTarget)
+    emitAll(
+      query.snapshots()
+        .map { snapshot ->
+          val fallbackNow = Timestamp.now()
+          SwarCatalogDefaults.filterReceivedGiftsForUser(
+            targetUid = cleanTarget,
+            events = snapshot.toObjects(GiftEvent::class.java, ServerTimestampBehavior.ESTIMATE),
+          ).sortedByDescending { it.createdAt ?: fallbackNow }
+        }
+        .catch { error -> handleFlowError(error, OperationType.LIST, "gift_events", uid); throw error }
+    )
+  }
+
+  suspend fun fetchReceivedGiftsForUser(targetUid: String): List<GiftEvent> {
+    if (auth.currentUser?.uid.isNullOrBlank()) return emptyList()
+    val cleanTarget = targetUid.trim()
+    if (cleanTarget.isBlank() || cleanTarget.equals("all", ignoreCase = true)) return emptyList()
+    return try {
+      val snap = db.collection("gift_events")
+        .whereEqualTo("isPublic", true)
+        .whereEqualTo("recipientUid", cleanTarget)
+        .get()
+        .await()
+      val fallbackNow = Timestamp.now()
+      SwarCatalogDefaults.filterReceivedGiftsForUser(
+        targetUid = cleanTarget,
+        events = snap.toObjects(GiftEvent::class.java, ServerTimestampBehavior.ESTIMATE),
+      ).sortedByDescending { it.createdAt ?: fallbackNow }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.LIST, "gift_events")
+      emptyList()
+    }
+  }
+
   suspend fun sendGiftTransaction(
     room: VoiceRoom,
     sender: UserProfile,

@@ -96,6 +96,7 @@ import com.example.data.model.CpLevelTierConfig
 import com.example.data.model.CpRelationship
 import com.example.data.model.DiamondExchangeResult
 import com.example.data.model.GiftCatalogItem
+import com.example.data.model.GiftEvent
 import com.example.data.model.LevelTierConfig
 import com.example.data.model.RechargeScreenshotReceipt
 import com.example.data.model.SvipRechargeRecord
@@ -124,6 +125,7 @@ import com.example.ui.components.LevelDetailsDialog
 import com.example.ui.components.ProfileBackpackDialog
 import com.example.ui.components.ProfileFeatureInfoDialog
 import com.example.ui.components.ProfileMenuRow
+import com.example.ui.components.ReceivedGiftsMedalDialog
 import com.example.ui.components.StoreGradientCard
 import com.example.ui.components.SupabaseConfigNoticeCard
 import com.example.ui.components.SvipBadgePill
@@ -266,6 +268,7 @@ fun ProfileScreen(
   adminRechargeReceipts: List<RechargeScreenshotReceipt> = emptyList(),
   onUpdateRechargeReceiptStatus: (receiptId: String, status: String) -> Unit = { _, _ -> },
   onDeleteRechargeReceipt: (RechargeScreenshotReceipt) -> Unit = {},
+  receivedGifts: List<GiftEvent> = emptyList(),
 ) {
   var showEditDialog by remember { mutableStateOf(false) }
   var showWalletDialog by remember { mutableStateOf(false) }
@@ -281,6 +284,7 @@ fun ProfileScreen(
   var showBlockedUsersDialog by remember { mutableStateOf(false) }
   var showUpdateCenterDialog by remember { mutableStateOf(false) }
   var showAdminAuditDialog by remember { mutableStateOf(false) }
+  var showMedalDialog by remember { mutableStateOf(false) }
   var selectedLanguage by remember { mutableStateOf("हिंदी (डिफ़ॉल्ट)") }
   var activeFeatureInfo by remember { mutableStateOf<ProfileInfoPayload?>(null) }
 
@@ -709,18 +713,21 @@ fun ProfileScreen(
         )
         MenuHairlineDivider()
 
+        val totalReceivedGiftQty = remember(receivedGifts) {
+          receivedGifts.sumOf { it.quantity.coerceAtLeast(1L) }
+        }
         ProfileMenuRow(
           title = "पदक",
           icon = Icons.Filled.MilitaryTech,
           iconTint = Color.White,
           iconBgColor = Color(0xFFFF9800),
-          onClick = {
-            activeFeatureInfo = ProfileInfoPayload(
-              title = "उपलब्धि पदक",
-              highlight = "वर्तमान पदक स्तर: Lv.${levelInfo.level}",
-              description = "उपाधि '${levelInfo.title}' सक्रिय है! रॉकेट ब्लास्ट से मिलने वाले HP और लाइव रूम गतिविधि से नए गोल्डन पदक अनलॉक होते हैं।",
-            )
+          trailingText = if (totalReceivedGiftQty > 0L) {
+            "${SwarUserIdentity.formatIndianNumber(totalReceivedGiftQty)} गिफ्ट"
+          } else {
+            "गिफ्ट देखें"
           },
+          onClick = { showMedalDialog = true },
+          modifier = Modifier.testTag("profile_medal_row"),
         )
         MenuHairlineDivider()
 
@@ -918,6 +925,15 @@ fun ProfileScreen(
         showStoreDialog = false
         onClearLastDiamondExchange()
       },
+    )
+  }
+
+  if (showMedalDialog) {
+    ReceivedGiftsMedalDialog(
+      recipientName = displayName,
+      receivedGifts = receivedGifts,
+      giftCatalog = giftCatalog,
+      onDismiss = { showMedalDialog = false },
     )
   }
 

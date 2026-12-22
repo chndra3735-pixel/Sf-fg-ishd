@@ -77,6 +77,7 @@ import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MailOutline
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.MilitaryTech
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonRemove
@@ -182,6 +183,7 @@ import com.example.ui.components.JointCpProfileCard
 import com.example.ui.components.LevelCardsShowcaseDialog
 import com.example.ui.components.OrnateWingedLevelCrest
 import com.example.ui.components.ProfileSideBadgesShowcaseCard
+import com.example.ui.components.ReceivedGiftsMedalDialog
 import com.example.ui.components.RocketDetailsDialog
 import com.example.ui.components.RoomRocketCompactWidget
 import com.example.ui.components.RoomSettingsSheet
@@ -426,6 +428,8 @@ fun VoiceRoomScreen(
   isUploadingRechargeScreenshot: Boolean = false,
   lastUploadedReceiptUrl: String = "",
   onUploadPaymentScreenshot: ((Uri, WalletRechargePack?) -> Unit)? = null,
+  myReceivedGifts: List<GiftEvent> = emptyList(),
+  userReceivedGiftsMap: Map<String, List<GiftEvent>> = emptyMap(),
 ) {
   val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
   val coroutineScope = rememberCoroutineScope()
@@ -2184,6 +2188,41 @@ fun VoiceRoomScreen(
             onEquipCosmetic = if (isSelf) onEquipCosmetic else { _, _, _ -> },
             isEntryVideoMuted = isEntryVideoMuted,
             onToggleEntryVideoMuted = onToggleEntryVideoMuted,
+          )
+        }
+
+        var showSheetMedalsDialog by remember(profileTarget.uid) { mutableStateOf(false) }
+        val targetReceivedGifts = remember(profileTarget.uid, isSelf, myReceivedGifts, userReceivedGiftsMap) {
+          if (isSelf) myReceivedGifts else userReceivedGiftsMap[profileTarget.uid].orEmpty()
+        }
+        val targetReceivedTotalQty = remember(targetReceivedGifts) {
+          targetReceivedGifts.sumOf { it.quantity.coerceAtLeast(1L) }
+        }
+        OutlinedButton(
+          onClick = { showSheetMedalsDialog = true },
+          modifier = Modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .testTag("sheet_open_medals_button"),
+        ) {
+          Icon(Icons.Filled.MilitaryTech, contentDescription = null, tint = SwarGold, modifier = Modifier.size(18.dp))
+          Spacer(modifier = Modifier.width(6.dp))
+          Text(
+            text = if (targetReceivedTotalQty > 0L) {
+              "पदक • प्राप्त गिफ्ट (${SwarUserIdentity.formatIndianNumber(targetReceivedTotalQty)})"
+            } else {
+              "पदक • प्राप्त गिफ्ट देखें"
+            },
+            color = SwarGold,
+            fontWeight = FontWeight.Bold,
+          )
+        }
+        if (showSheetMedalsDialog) {
+          ReceivedGiftsMedalDialog(
+            recipientName = resolvedName,
+            receivedGifts = targetReceivedGifts,
+            giftCatalog = giftCatalog,
+            onDismiss = { showSheetMedalsDialog = false },
           )
         }
 

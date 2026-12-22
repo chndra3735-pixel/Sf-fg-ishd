@@ -465,6 +465,14 @@ class SwarRoomViewModel(
   private var activeRoomVisitToken = 0L
   private var handledInitialRoomSnapshotToken = -1L
 
+  val myReceivedGifts: StateFlow<List<GiftEvent>> =
+    repository.observeReceivedGiftsForUser(currentUserId)
+      .catch { emit(emptyList()) }
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+  private val _userReceivedGiftsMap = MutableStateFlow<Map<String, List<GiftEvent>>>(emptyMap())
+  val userReceivedGiftsMap: StateFlow<Map<String, List<GiftEvent>>> = _userReceivedGiftsMap.asStateFlow()
+
   // --- Active Voice Room ---
   private val _activeRoomId = MutableStateFlow<String?>(null)
   val activeRoomId: StateFlow<String?> = _activeRoomId.asStateFlow()
@@ -2206,6 +2214,16 @@ class SwarRoomViewModel(
     viewModelScope.launch {
       val fetched = repository.getUserProfile(uid) ?: return@launch
       _memberProfiles.update { it + (uid to fetched) }
+    }
+    loadUserReceivedGifts(uid)
+  }
+
+  fun loadUserReceivedGifts(uid: String) {
+    val cleanUid = uid.trim()
+    if (cleanUid.isBlank() || cleanUid.equals("all", ignoreCase = true)) return
+    viewModelScope.launch {
+      val fetched = repository.fetchReceivedGiftsForUser(cleanUid)
+      _userReceivedGiftsMap.update { it + (cleanUid to fetched) }
     }
   }
 
@@ -4647,6 +4665,16 @@ class SwarRoomViewModel(
         if (_activeRoomId.value == event.roomId && seenGiftEventIds.add(event.id)) {
           enqueueFullScreenGift(event)
           triggerOrQueueMarquee(event)
+        }
+        if (event.recipientUid.isNotBlank() &&
+          !event.recipientUid.equals("all", ignoreCase = true) &&
+          event.recipientUid != currentUserId
+        ) {
+          _userReceivedGiftsMap.update { currentMap ->
+            val existing = currentMap[event.recipientUid].orEmpty()
+            if (existing.any { it.id == event.id }) currentMap
+            else currentMap + (event.recipientUid to (listOf(event) + existing))
+          }
         }
         if (event.diamondsAwarded > 0L) {
           _events.tryEmit("🎁 ${event.recipientName} को ${event.giftName} गिफ्ट भेजा गया!")

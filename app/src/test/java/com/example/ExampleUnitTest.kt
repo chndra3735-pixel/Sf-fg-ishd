@@ -2082,4 +2082,96 @@ class ExampleUnitTest {
     assertEquals(200L, zero.remainingDiamonds)
     assertEquals(100L, zero.nextCoins)
   }
+
+  @Test
+  fun receivedGiftsMedalHelpers_filterSelfAndAllAndAggregateByGift() {
+    val events = listOf(
+      GiftEvent(
+        id = "g1",
+        senderUid = "u_sender_a",
+        senderName = "रोहित",
+        recipientUid = "u_target",
+        giftId = "gift_rose",
+        giftName = "गुलाब",
+        giftEmoji = "🌹",
+        coinCost = 100L,
+        quantity = 2L,
+        createdAt = Timestamp(Date(1_760_000_001_000L)),
+      ),
+      GiftEvent(
+        id = "g2",
+        senderUid = "u_sender_b",
+        senderName = "प्रिया",
+        recipientUid = "u_target",
+        giftId = "gift_rose",
+        giftName = "गुलाब",
+        giftEmoji = "🌹",
+        coinCost = 150L,
+        quantity = 3L,
+        createdAt = Timestamp(Date(1_760_000_005_000L)),
+      ),
+      GiftEvent(
+        id = "g3",
+        senderUid = "u_sender_a",
+        senderName = "रोहित",
+        recipientUid = "u_target",
+        giftId = "gift_crown",
+        giftName = "ताज",
+        giftEmoji = "👑",
+        coinCost = 500L,
+        quantity = 1L,
+        createdAt = Timestamp(Date(1_760_000_003_000L)),
+      ),
+      GiftEvent(
+        id = "g_self",
+        senderUid = "u_target",
+        senderName = "खुद",
+        recipientUid = "u_target",
+        giftId = "gift_rose",
+        giftName = "गुलाब",
+        giftEmoji = "🌹",
+        coinCost = 50L,
+        quantity = 1L,
+      ),
+      GiftEvent(
+        id = "g_all",
+        senderUid = "u_sender_a",
+        senderName = "रोहित",
+        recipientUid = "all",
+        giftId = "gift_crown",
+        giftName = "ताज",
+        giftEmoji = "👑",
+        coinCost = 500L,
+        quantity = 1L,
+      ),
+      GiftEvent(
+        id = "g_other",
+        senderUid = "u_sender_a",
+        senderName = "रोहित",
+        recipientUid = "u_someone_else",
+        giftId = "gift_crown",
+        giftName = "ताज",
+        giftEmoji = "👑",
+        coinCost = 500L,
+        quantity = 1L,
+      ),
+    )
+
+    val filtered = SwarCatalogDefaults.filterReceivedGiftsForUser("u_target", events)
+    assertEquals(listOf("g1", "g2", "g3"), filtered.map { it.id })
+
+    val summaries = SwarCatalogDefaults.aggregateReceivedGiftMedals(filtered)
+    assertEquals(2, summaries.size)
+    // Rose has 5 total quantity -> comes first
+    assertEquals("gift_rose", summaries[0].giftId)
+    assertEquals(5L, summaries[0].totalQuantity)
+    assertEquals(250L, summaries[0].totalCoinValue)
+    assertEquals(2, summaries[0].senderCount)
+    assertEquals("प्रिया", summaries[0].latestSenderName)
+    // Crown has 1 total quantity -> comes second
+    assertEquals("gift_crown", summaries[1].giftId)
+    assertEquals(1L, summaries[1].totalQuantity)
+    assertEquals(500L, summaries[1].totalCoinValue)
+    assertEquals(1, summaries[1].senderCount)
+  }
 }
