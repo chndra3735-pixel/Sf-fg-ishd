@@ -179,7 +179,9 @@ fun FramedUserAvatar(
         model = frameUrl,
         contentDescription = "लेवल फ्रेम",
         modifier = Modifier.fillMaxSize(),
+        alignment = Alignment.Center,
         contentScale = ContentScale.Fit,
+        autoFitFrame = true,
       )
     }
   }

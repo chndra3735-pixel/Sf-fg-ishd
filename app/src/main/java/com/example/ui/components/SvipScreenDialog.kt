@@ -274,11 +274,12 @@ fun SvipScreenDialog(
     frameUri: Uri?,
     badgeLink: String,
     badgeUri: Uri?,
+    rewardCoins: Long,
     onDone: () -> Unit,
-  ) -> Unit = { _, _, _, _, _, onDone -> onDone() },
+  ) -> Unit = { _, _, _, _, _, _, onDone -> onDone() },
   onDismiss: () -> Unit,
 ) {
-  val status = remember(profile) { SvipSystem.statusForProfile(profile) }
+  val status = remember(profile, svipConfigs) { SvipSystem.statusForProfile(profile, svipConfigs = svipConfigs) }
   var selectedLevel by remember(status.activeLevel) {
     mutableIntStateOf(if (status.activeLevel in 1..SvipSystem.MAX_SVIP_LEVEL) status.activeLevel else 1)
   }
@@ -703,6 +704,7 @@ fun SvipScreenDialog(
             SvipPerksGridSection(
               selectedSpec = selectedSpec,
               activeUserLevel = status.activeLevel,
+              svipConfigs = svipConfigs,
               onPerkClick = { selectedPerkDetail = it },
             )
 
@@ -735,23 +737,24 @@ fun SvipScreenDialog(
               )
             }
 
-            // Admin SVIP 1..5 Frame & Badge ("ब्याज") Upload + Link Card
+            // Admin SVIP 1..5 Frame, Badge ("ब्याज") & Company Reward Coins Setup Card
             if (isAdminUser) {
               AdminSvipCosmeticsCard(
                 selectedLevel = selectedSpec.level,
                 tierSpec = selectedSpec,
                 currentConfig = selectedTierConfig,
                 isUploadingMedia = isUploadingMedia,
-                onSaveConfig = { frLink, frUri, bdgLink, bdgUri ->
-                  onSaveSvipTierConfig(selectedSpec.level, frLink, frUri, bdgLink, bdgUri) {}
+                onSaveConfig = { frLink, frUri, bdgLink, bdgUri, rewardCoins ->
+                  onSaveSvipTierConfig(selectedSpec.level, frLink, frUri, bdgLink, bdgUri, rewardCoins) {}
                 },
               )
             }
 
-            // 3. Compact SVIP 1..5 Tier Roadmap (Monthly ₹ Chips)
+            // 3. Compact SVIP 1..5 Tier Roadmap (Monthly ₹ Chips & Admin-Set Reward Coins)
             SvipTierRoadmapSection(
               selectedLevel = selectedLevel,
               activeLevel = status.activeLevel,
+              svipConfigs = svipConfigs,
               onSelectTier = { selectedLevel = it },
             )
 
@@ -1508,9 +1511,9 @@ private fun SvipProgressAndStatusCard(
           }
           Text(
             text = if (status.isRewardClaimable) {
-              "सोने का सिक्का इनाम क्लेम करें (${status.claimableRewardLabel} कॉइंस)"
+              "इनाम क्लेम करें (${SwarUserIdentity.formatIndianNumber(status.claimableRewardCoins)} कॉइंस)"
             } else {
-              "SVIP ${status.activeLevel} सोने का सिक्का इनाम (${status.claimableRewardLabel}) क्लेम हो चुका ✓"
+              "इनाम क्लेम हो चुका ✓ (${status.claimableRewardLabel})"
             },
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.ExtraBold,
@@ -1714,6 +1717,7 @@ private fun AdminSvipCosmeticsCard(
     frameUri: Uri?,
     badgeLink: String,
     badgeUri: Uri?,
+    rewardCoins: Long,
   ) -> Unit,
 ) {
   var frameLinkInput by remember(selectedLevel, currentConfig?.avatarFrameUrl) {
@@ -1724,6 +1728,10 @@ private fun AdminSvipCosmeticsCard(
     mutableStateOf(currentConfig?.badgeUrl.orEmpty())
   }
   var pendingBadgeUri by remember(selectedLevel) { mutableStateOf<Uri?>(null) }
+  var rewardCoinsInput by remember(selectedLevel, currentConfig?.rewardCoins) {
+    val initial = currentConfig?.rewardCoins?.takeIf { it > 0L } ?: tierSpec.rewardCoins
+    mutableStateOf(initial.toString())
+  }
 
   val framePicker = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.PickVisualMedia(),
@@ -1747,7 +1755,7 @@ private fun AdminSvipCosmeticsCard(
       verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
       Text(
-        text = "👑 SVIP $selectedLevel फ्रेम व ब्याज (बैज) एडमिन सेटअप",
+        text = "👑 SVIP $selectedLevel एडमिन सेटअप (फ्रेम • ब्याज • इनाम कॉइंस)",
         style = MaterialTheme.typography.titleSmall,
         color = tierSpec.rimColor,
         fontWeight = FontWeight.ExtraBold,
@@ -1835,9 +1843,25 @@ private fun AdminSvipCosmeticsCard(
         }
       }
 
+      // 3. Admin-Configurable Company Reward Coins when user unlocks SVIP
+      OutlinedTextField(
+        value = rewardCoinsInput,
+        onValueChange = { rewardCoinsInput = it.filter { ch -> ch.isDigit() }.take(9) },
+        label = { Text("SVIP $selectedLevel कंपनी इनाम कॉइंस (यूज़र को मिलेंगे)") },
+        placeholder = { Text("उदाहरण: 500000") },
+        leadingIcon = { Icon(Icons.Filled.MonetizationOn, contentDescription = null, tint = SwarGold) },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        colors = svipOutlinedColors(),
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("svip_admin_reward_coins_input"),
+      )
+
       Button(
         onClick = {
-          onSaveConfig(frameLinkInput, pendingFrameUri, badgeLinkInput, pendingBadgeUri)
+          val parsedCoins = rewardCoinsInput.filter { it.isDigit() }.toLongOrNull()?.coerceIn(0L, 999_999_999L) ?: 0L
+          onSaveConfig(frameLinkInput, pendingFrameUri, badgeLinkInput, pendingBadgeUri, parsedCoins)
           pendingFrameUri = null
           pendingBadgeUri = null
         },
@@ -1858,7 +1882,7 @@ private fun AdminSvipCosmeticsCard(
           Text("अपलोड व सेव हो रहा है...", fontWeight = FontWeight.Bold)
         } else {
           Text(
-            text = "SVIP $selectedLevel फ्रेम व ब्याज सेव करें ✓",
+            text = "SVIP $selectedLevel सेटिंग सेव करें ✓",
             fontWeight = FontWeight.ExtraBold,
           )
         }
@@ -1882,6 +1906,7 @@ private fun svipOutlinedColors() = OutlinedTextFieldDefaults.colors(
 private fun SvipPerksGridSection(
   selectedSpec: SvipTierSpec,
   activeUserLevel: Int,
+  svipConfigs: Map<Int, SvipTierConfig>,
   onPerkClick: (SvipPerkSpec) -> Unit,
 ) {
   val rows = remember { SvipSystem.perks.chunked(3) }
@@ -1901,6 +1926,7 @@ private fun SvipPerksGridSection(
           SvipPerkTile(
             perk = perk,
             selectedTier = selectedSpec,
+            svipConfigs = svipConfigs,
             isUnlocked = isUnlockedAtTier,
             onClick = { onPerkClick(perk) },
             modifier = Modifier.weight(1f),
@@ -1915,12 +1941,17 @@ private fun SvipPerksGridSection(
 private fun SvipPerkTile(
   perk: SvipPerkSpec,
   selectedTier: SvipTierSpec,
+  svipConfigs: Map<Int, SvipTierConfig>,
   isUnlocked: Boolean,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  val badgeLabel = remember(perk.id, selectedTier.level) {
-    perk.shortBadgeForTier(selectedTier.level)
+  val badgeLabel = remember(perk.id, selectedTier.level, svipConfigs) {
+    if (perk.id == "gold_coin_reward") {
+      SvipSystem.effectiveRewardLabel(selectedTier.level, svipConfigs)
+    } else {
+      perk.shortBadgeForTier(selectedTier.level)
+    }
   }
 
   Column(
@@ -2241,6 +2272,7 @@ private fun SvipPerkIllustration(
 private fun SvipTierRoadmapSection(
   selectedLevel: Int,
   activeLevel: Int,
+  svipConfigs: Map<Int, SvipTierConfig>,
   onSelectTier: (Int) -> Unit,
 ) {
   Column(
@@ -2264,6 +2296,7 @@ private fun SvipTierRoadmapSection(
       SvipSystem.tiers.forEach { spec ->
         val isSelected = selectedLevel == spec.level
         val isOwned = activeLevel >= spec.level
+        val rewardLabel = SvipSystem.effectiveRewardLabel(spec.level, svipConfigs)
         Surface(
           onClick = { onSelectTier(spec.level) },
           shape = RoundedCornerShape(14.dp),
@@ -2307,9 +2340,10 @@ private fun SvipTierRoadmapSection(
               fontWeight = FontWeight.Bold,
             )
             Text(
-              text = "कॉइन इनाम: ${spec.rewardCoinsLabel}",
+              text = "इनाम: $rewardLabel कॉइंस",
               style = MaterialTheme.typography.labelSmall,
               color = SwarCyan,
+              modifier = Modifier.testTag("svip_roadmap_reward_${spec.level}"),
             )
           }
         }

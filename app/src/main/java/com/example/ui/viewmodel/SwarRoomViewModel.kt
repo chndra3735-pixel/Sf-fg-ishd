@@ -3194,10 +3194,10 @@ class SwarRoomViewModel(
       try {
         repository.claimSvipGoldReward()
           .onSuccess { rewardCoins ->
-            _events.tryEmit("बधाई हो! ${SwarUserIdentity.formatIndianNumber(rewardCoins)} सोने के सिक्के इनाम वॉलेट में जुड़ गए!")
+            _events.tryEmit("बधाई हो! ${SwarUserIdentity.formatIndianNumber(rewardCoins)} कॉइंस इनाम वॉलेट में जुड़ गए!")
           }
           .onFailure { err ->
-            _events.tryEmit(err.message ?: "SVIP सोने का सिक्का इनाम क्लेम नहीं हो सका।")
+            _events.tryEmit(err.message ?: "SVIP कॉइन इनाम क्लेम नहीं हो सका।")
           }
       } finally {
         _isClaimingSvipReward.value = false
@@ -4380,6 +4380,7 @@ class SwarRoomViewModel(
     frameImageUri: Uri? = null,
     badgeLink: String,
     badgeImageUri: Uri? = null,
+    rewardCoins: Long = 0L,
     onDone: () -> Unit = {},
   ) {
     if (!isAdminUser) {
@@ -4429,15 +4430,18 @@ class SwarRoomViewModel(
         val finalFrameUrl = resolveOrUploadImage(frameLink, frameImageUri, "svip_frames", "SVIP फ्रेम") ?: return@launch
         val finalBadgeUrl = resolveOrUploadImage(badgeLink, badgeImageUri, "svip_badges", "SVIP ब्याज") ?: return@launch
 
+        val safeRewardCoins = rewardCoins.coerceIn(0L, 999_999_999L)
         repository.upsertSvipConfig(
           svipLevel = svipLevel.coerceIn(1, SvipSystem.MAX_SVIP_LEVEL),
           avatarFrameUrl = finalFrameUrl.take(800),
           badgeUrl = finalBadgeUrl.take(800),
+          rewardCoins = safeRewardCoins,
         ).onSuccess {
-          _events.tryEmit("SVIP $svipLevel फ्रेम व ब्याज लाइव सेव हो गया! 👑")
+          val coinText = if (safeRewardCoins > 0L) " • इनाम: ${SwarUserIdentity.formatIndianNumber(safeRewardCoins)} कॉइंस" else ""
+          _events.tryEmit("SVIP $svipLevel सेटिंग सेव हो गई$coinText 👑")
           onDone()
         }.onFailure { err ->
-          _events.tryEmit(err.message ?: "SVIP फ्रेम व ब्याज सेव करने में त्रुटि")
+          _events.tryEmit(err.message ?: "SVIP सेटिंग सेव करने में त्रुटि")
         }
       } finally {
         _isUploadingMedia.value = false

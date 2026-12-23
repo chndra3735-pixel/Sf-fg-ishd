@@ -13,11 +13,12 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import coil.compose.AsyncImage
 import coil.compose.AsyncImagePainter
 import coil.intercept.Interceptor
+import coil.request.ImageRequest
 import coil.request.ImageResult
-import coil.size.Precision
 import coil.size.Size
 import coil.transform.Transformation
 import kotlin.math.abs
@@ -404,6 +405,97 @@ object MediaQualityEnhancer {
       setPixels(modified, 0, w, 0, 0, w, h)
     }
   }
+
+  /**
+   * Automatically trims uneven transparent padding around any uploaded/pasted frame
+   * (Rocket, SVIP, Level, CP), re-centers the visible frame artwork dead-center on a
+   * balanced square canvas so off-center or stretched links align perfectly around DPs.
+   */
+  fun autoFitAvatarFrame(input: Bitmap): Bitmap {
+    if (input.isRecycled) return input
+    val w = input.width
+    val h = input.height
+    if (w < 16 || h < 16 || max(w, h) > MAX_TRANSFORM_INPUT_DIM) return input
+
+    return try {
+      val software = if (input.config == Bitmap.Config.ARGB_8888) {
+        input
+      } else {
+        input.copy(Bitmap.Config.ARGB_8888, false) ?: return input
+      }
+      val pixels = IntArray(w * h)
+      software.getPixels(pixels, 0, w, 0, 0, w, h)
+
+      var minX = w
+      var minY = h
+      var maxX = -1
+      var maxY = -1
+      val alphaThreshold = 18
+
+      for (y in 0 until h) {
+        val row = y * w
+        for (x in 0 until w) {
+          val a = (pixels[row + x] ushr 24) and 0xFF
+          if (a >= alphaThreshold) {
+            if (x < minX) minX = x
+            if (x > maxX) maxX = x
+            if (y < minY) minY = y
+            if (y > maxY) maxY = y
+          }
+        }
+      }
+
+      if (maxX < minX || maxY < minY) {
+        if (software !== input) software.recycle()
+        return input
+      }
+
+      val contentW = maxX - minX + 1
+      val contentH = maxY - minY + 1
+      val minSide = min(contentW, contentH)
+      val maxSide = max(contentW, contentH)
+      if (minSide < 8) {
+        if (software !== input) software.recycle()
+        return input
+      }
+
+      // Check if frame is already reasonably square and centered within ~4% tolerance
+      val leftPad = minX
+      val rightPad = w - 1 - maxX
+      val topPad = minY
+      val botPad = h - 1 - maxY
+      val aspectDiff = abs(w - h).toFloat() / max(w, h).toFloat()
+      val horizImbalance = abs(leftPad - rightPad).toFloat() / w.toFloat()
+      val vertImbalance = abs(topPad - botPad).toFloat() / h.toFloat()
+      val contentCoverage = maxSide.toFloat() / max(w, h).toFloat()
+
+      if (aspectDiff < 0.04f && horizImbalance < 0.04f && vertImbalance < 0.04f && contentCoverage in 0.86f..0.98f) {
+        if (software !== input) software.recycle()
+        return input
+      }
+
+      // Add subtle balanced 3% margin on all 4 sides so outer glows/crowns never clip
+      val canvasSide = ((maxSide * 1.06f).roundToInt()).coerceIn(maxSide, MAX_TRANSFORM_INPUT_DIM)
+      val out = Bitmap.createBitmap(canvasSide, canvasSide, Bitmap.Config.ARGB_8888)
+      val canvas = android.graphics.Canvas(out)
+      val srcRect = android.graphics.Rect(minX, minY, maxX + 1, maxY + 1)
+
+      val targetMax = canvasSide * 0.94f
+      val drawScale = targetMax / maxSide.toFloat()
+      val drawW = contentW * drawScale
+      val drawH = contentH * drawScale
+      val left = (canvasSide - drawW) / 2f
+      val top = (canvasSide - drawH) / 2f
+      val dstRect = android.graphics.RectF(left, top, left + drawW, top + drawH)
+
+      val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)
+      canvas.drawBitmap(software, srcRect, dstRect, paint)
+      if (software !== input) software.recycle()
+      out
+    } catch (_: Throwable) {
+      input
+    }
+  }
 }
 
 /**
@@ -416,6 +508,24 @@ class HdRestorationTransformation : Transformation {
 
   override suspend fun transform(input: Bitmap, size: Size): Bitmap =
     MediaQualityEnhancer.enhanceBitmap(input)
+}
+
+/**
+ * Coil [Transformation] for avatar frames (Rocket, SVIP, Level, CP):
+ * trims uneven margins, auto-centers on a balanced square canvas, then applies
+ * full HD restoration & unsharp mask sharpening.
+ */
+class FrameAutoFitTransformation : Transformation {
+  override val cacheKey: String = "swar_frame_autofit_hd_v1"
+
+  override suspend fun transform(input: Bitmap, size: Size): Bitmap {
+    val fitted = MediaQualityEnhancer.autoFitAvatarFrame(input)
+    val enhanced = MediaQualityEnhancer.enhanceBitmap(fitted)
+    if (fitted !== input && fitted !== enhanced) {
+      runCatching { fitted.recycle() }
+    }
+    return enhanced
+  }
 }
 
 /**
@@ -438,7 +548,9 @@ class EnhancedMediaQualityInterceptor : Interceptor {
       else -> d
     }
 
-    val alreadyHasEnhancer = request.transformations.any { it is HdRestorationTransformation }
+    val alreadyHasEnhancer = request.transformations.any {
+      it is HdRestorationTransformation || it is FrameAutoFitTransformation
+    }
     val updatedTransformations = if (alreadyHasEnhancer) {
       request.transformations
     } else {
@@ -462,6 +574,7 @@ class EnhancedMediaQualityInterceptor : Interceptor {
  * Drop-in replacement for Coil `AsyncImage` for frames, badges, banners, and pasted links.
  * Applies:
  * - URL cleanup & unsigned thumbnail upgrade (videos untouched)
+ * - Optional automatic dead-center square frame fitting (`autoFitFrame = true`)
  * - `FilterQuality.High` crisp resampling
  * - Live GPU `ColorMatrix` enhancement ONLY when the loaded drawable is animated
  *   (so static images are never double-boosted after [HdRestorationTransformation]).
@@ -474,17 +587,32 @@ fun EnhancedMediaImage(
   alignment: Alignment = Alignment.Center,
   contentScale: ContentScale = ContentScale.Fit,
   alpha: Float = 1f,
+  autoFitFrame: Boolean = false,
 ) {
+  val context = LocalContext.current
   val normalizedModel = remember(model) {
     when (model) {
       is String -> MediaQualityEnhancer.normalizeMediaLink(model).ifBlank { model }
       else -> model
     }
   }
+  val effectiveModel = remember(normalizedModel, autoFitFrame, context) {
+    if (autoFitFrame && normalizedModel != null && !MediaQualityEnhancer.isVideoUrl(normalizedModel.toString())) {
+      ImageRequest.Builder(context)
+        .data(normalizedModel)
+        .allowRgb565(false)
+        .allowHardware(false)
+        .allowConversionToBitmap(false)
+        .transformations(FrameAutoFitTransformation())
+        .build()
+    } else {
+      normalizedModel
+    }
+  }
   var isAnimatedDrawable by remember(normalizedModel) { mutableStateOf(false) }
 
   AsyncImage(
-    model = normalizedModel,
+    model = effectiveModel,
     contentDescription = contentDescription,
     modifier = modifier,
     alignment = alignment,

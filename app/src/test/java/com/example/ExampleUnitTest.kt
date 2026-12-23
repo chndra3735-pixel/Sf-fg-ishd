@@ -2284,4 +2284,29 @@ class ExampleUnitTest {
     val videoUrl = "https://cdn.example.com/entry_animation.mp4?v=1"
     assertEquals(videoUrl, enhancer.normalizeMediaLink(videoUrl))
   }
+
+  @Test
+  fun svipEffectiveRewardCoins_usesAdminConfigAndFormatsCompactly() {
+    val configs = mapOf(
+      1 to com.example.data.model.SvipTierConfig(svipLevel = 1, rewardCoins = 500_000L),
+      2 to com.example.data.model.SvipTierConfig(svipLevel = 2, rewardCoins = 1_500_000L),
+      3 to com.example.data.model.SvipTierConfig(svipLevel = 3, rewardCoins = 0L),
+    )
+    assertEquals(500_000L, com.example.data.model.SvipSystem.effectiveRewardCoins(1, configs))
+    assertEquals("500K", com.example.data.model.SvipSystem.effectiveRewardLabel(1, configs))
+    assertEquals("1.5M", com.example.data.model.SvipSystem.effectiveRewardLabel(2, configs))
+    // 0L falls back cleanly to built-in default (1.2M for SVIP 3)
+    assertEquals(1_200_000L, com.example.data.model.SvipSystem.effectiveRewardCoins(3, configs))
+    assertEquals("1.2M", com.example.data.model.SvipSystem.effectiveRewardLabel(3, configs))
+
+    val profile = com.example.data.model.UserProfile(
+      id = "u1",
+      svipLevel = 1L,
+      svipCycleStartMs = 1_000L,
+      svipCycleEndMs = System.currentTimeMillis() + 10L * com.example.data.model.SvipSystem.DAY_MS,
+    )
+    val status = com.example.data.model.SvipSystem.statusForProfile(profile, svipConfigs = configs)
+    assertEquals(500_000L, status.claimableRewardCoins)
+    assertEquals("500K", status.claimableRewardLabel)
+  }
 }

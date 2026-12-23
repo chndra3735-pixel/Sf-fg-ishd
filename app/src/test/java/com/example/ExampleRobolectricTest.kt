@@ -4912,11 +4912,13 @@ class ExampleRobolectricTest {
   @Test
   fun `svip admin cosmetics card saves frame and badge links and shows top mini preview without clicks`() {
     val savedCalls = mutableListOf<Triple<Int, String, String>>()
+    var savedRewardCoins = -1L
     val configs = mapOf(
       1 to com.example.data.model.SvipTierConfig(
         svipLevel = 1,
         avatarFrameUrl = "https://cdn.example.com/svip1_frame_init.png",
         badgeUrl = "https://cdn.example.com/svip1_badge_init.png",
+        rewardCoins = 450_000L,
       )
     )
     composeTestRule.setContent {
@@ -4932,8 +4934,9 @@ class ExampleRobolectricTest {
           numericId = "1000000001",
           isAdminUser = true,
           svipConfigs = configs,
-          onSaveSvipTierConfig = { lvl, frameLink, _, badgeLink, _, onDone ->
+          onSaveSvipTierConfig = { lvl, frameLink, _, badgeLink, _, rewardCoins, onDone ->
             savedCalls += Triple(lvl, frameLink, badgeLink)
+            savedRewardCoins = rewardCoins
             onDone()
           },
           onDismiss = {},
@@ -4942,8 +4945,14 @@ class ExampleRobolectricTest {
     }
 
     composeTestRule.waitForIdle()
+    // Old "सोने का सिक्का" wording removed cleanly and admin reward coin shows dynamically
+    composeTestRule.onNodeWithText("सोने का सिक्का", substring = true).assertDoesNotExist()
+    composeTestRule.onNodeWithTag("svip_tier_roadmap").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("svip_roadmap_card_1").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("svip_roadmap_reward_1", useUnmergedTree = true).assertTextContains("450K", substring = true)
+
     // Uploaded animated badge ("ब्याज") is lifted right into the top hero crest pedestal
-    composeTestRule.onNodeWithTag("svip_hero_badge_image_1").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("svip_hero_badge_image_1").performScrollTo().assertIsDisplayed()
     // Top mini showcase with DP Frame, Badge, Typing Box & Entry Patti exists right at top
     composeTestRule.onNodeWithTag("svip_top_mini_showcase").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("svip_preview_dp_frame_1").assertIsDisplayed()
@@ -4951,10 +4960,11 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("svip_typing_box_preview_card_1").assertIsDisplayed()
     composeTestRule.onNodeWithTag("svip_entry_patti_preview_card_1").assertIsDisplayed()
 
-    // Admin fills new Frame & Badge ("ब्याज") links for SVIP 1 and clicks Save
+    // Admin fills new Frame, Badge ("ब्याज"), and Reward Coins for SVIP 1 and clicks Save
     composeTestRule.onNodeWithTag("svip_admin_cosmetics_card").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("svip_admin_frame_link_input").performTextReplacement("https://cdn.example.com/svip1_new_frame.gif")
     composeTestRule.onNodeWithTag("svip_admin_badge_link_input").performTextReplacement("https://cdn.example.com/svip1_new_badge.png")
+    composeTestRule.onNodeWithTag("svip_admin_reward_coins_input").performTextReplacement("750000")
     composeTestRule.onNodeWithTag("svip_admin_save_cosmetics_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
 
@@ -4963,6 +4973,7 @@ class ExampleRobolectricTest {
       Triple(1, "https://cdn.example.com/svip1_new_frame.gif", "https://cdn.example.com/svip1_new_badge.png"),
       savedCalls[0],
     )
+    assertEquals(750_000L, savedRewardCoins)
   }
 
   @Test
@@ -5446,5 +5457,41 @@ class ExampleRobolectricTest {
     val repaired = out.getPixel(64, 64)
     val repairedBlue = android.graphics.Color.blue(repaired)
     assertTrue("Damaged white speck should be healed toward warm gold (blue=$repairedBlue)", repairedBlue < 180)
+  }
+
+  @Test
+  fun `autoFitAvatarFrame trims off-center padding and centers frame artwork on a square canvas`() {
+    // Wide rectangular 160x100 canvas with frame shoved far right & bottom
+    val src = android.graphics.Bitmap.createBitmap(160, 100, android.graphics.Bitmap.Config.ARGB_8888)
+    for (y in 40 until 90) {
+      for (x in 95 until 145) {
+        src.setPixel(x, y, android.graphics.Color.rgb(255, 210, 80))
+      }
+    }
+
+    val fitted = com.example.ui.util.MediaQualityEnhancer.autoFitAvatarFrame(src)
+    assertEquals("Auto-fitted frame must be square", fitted.width, fitted.height)
+
+    // Find resulting visible bounding box and confirm it is dead-centered within 3px
+    var minX = fitted.width
+    var maxX = -1
+    var minY = fitted.height
+    var maxY = -1
+    for (y in 0 until fitted.height) {
+      for (x in 0 until fitted.width) {
+        if (android.graphics.Color.alpha(fitted.getPixel(x, y)) >= 18) {
+          if (x < minX) minX = x
+          if (x > maxX) maxX = x
+          if (y < minY) minY = y
+          if (y > maxY) maxY = y
+        }
+      }
+    }
+    val leftPad = minX
+    val rightPad = fitted.width - 1 - maxX
+    val topPad = minY
+    val botPad = fitted.height - 1 - maxY
+    assertTrue("Horizontal padding must be centered (left=$leftPad right=$rightPad)", kotlin.math.abs(leftPad - rightPad) <= 3)
+    assertTrue("Vertical padding must be centered (top=$topPad bot=$botPad)", kotlin.math.abs(topPad - botPad) <= 3)
   }
 }

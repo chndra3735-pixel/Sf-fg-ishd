@@ -375,6 +375,7 @@ service cloud.firestore {
              data.svipLevel >= 1 && data.svipLevel <= 5 &&
              data.avatarFrameUrl is string && data.avatarFrameUrl.size() <= 800 &&
              data.badgeUrl is string && data.badgeUrl.size() <= 800 &&
+             (!('rewardCoins' in data) || (data.rewardCoins is int && data.rewardCoins >= 0 && data.rewardCoins <= 999999999)) &&
              data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
              isValidTimestamp(data.updatedAt);
     }
@@ -860,7 +861,7 @@ service cloud.firestore {
                                incoming().updatedByUid == request.auth.uid &&
                                string(incoming().svipLevel) == tierId &&
                                incoming().keys().hasAll(['svipLevel', 'avatarFrameUrl', 'badgeUrl', 'updatedByUid', 'updatedAt']) &&
-                               incoming().keys().hasOnly(['svipLevel', 'avatarFrameUrl', 'badgeUrl', 'updatedByUid', 'updatedAt']) &&
+                               incoming().keys().hasOnly(['svipLevel', 'avatarFrameUrl', 'badgeUrl', 'rewardCoins', 'updatedByUid', 'updatedAt']) &&
                                isValidSvipTierConfig(incoming());
 
       allow delete: if isAdmin() && isValidId(tierId);

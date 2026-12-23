@@ -1332,13 +1332,14 @@ private fun AuthenticatedSwarRoomApp(
             viewModel.adminRechargeWalletPackById(numericId, pack)
           },
           svipConfigs = svipConfigs,
-          onSaveSvipTierConfig = { svipLvl, frameLink, frameUri, badgeLink, badgeUri, onDone ->
+          onSaveSvipTierConfig = { svipLvl, frameLink, frameUri, badgeLink, badgeUri, rewardCoins, onDone ->
             viewModel.saveSvipTierConfig(
               svipLevel = svipLvl,
               frameLink = frameLink,
               frameImageUri = frameUri,
               badgeLink = badgeLink,
               badgeImageUri = badgeUri,
+              rewardCoins = rewardCoins,
               onDone = onDone,
             )
           },

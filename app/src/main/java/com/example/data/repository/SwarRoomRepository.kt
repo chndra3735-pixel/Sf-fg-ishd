@@ -2959,6 +2959,7 @@ class SwarRoomRepository(
     svipLevel: Int,
     avatarFrameUrl: String,
     badgeUrl: String,
+    rewardCoins: Long = 0L,
   ): Result<Unit> = runCatching {
     val uid = requireUserId()
     require(svipLevel in 1..SvipSystem.MAX_SVIP_LEVEL) { "अमान्य SVIP स्तर चयनित है (1-5)।" }
@@ -2967,6 +2968,7 @@ class SwarRoomRepository(
       "svipLevel" to svipLevel.toLong(),
       "avatarFrameUrl" to avatarFrameUrl.trim().take(800),
       "badgeUrl" to badgeUrl.trim().take(800),
+      "rewardCoins" to rewardCoins.coerceIn(0L, 999_999_999L),
       "updatedByUid" to uid,
       "updatedAt" to FieldValue.serverTimestamp(),
     )
@@ -3643,16 +3645,22 @@ class SwarRoomRepository(
         }
         val activeLevel = (snap.getLong("svipLevel") ?: 0L).toInt()
         require(activeLevel in 1..SvipSystem.MAX_SVIP_LEVEL) {
-          "सोने का सिक्का इनाम पाने के लिए कम से कम SVIP 1 अनलॉक होना ज़रूरी है।"
+          "कॉइन इनाम पाने के लिए कम से कम SVIP 1 अनलॉक होना ज़रूरी है।"
+        }
+        val configSnap = tx.get(db.collection("svip_configs").document(activeLevel.toString()))
+        val configuredCoins = if (configSnap.exists()) {
+          (configSnap.getLong("rewardCoins") ?: 0L).coerceIn(0L, 999_999_999L)
+        } else {
+          0L
         }
         val cycleStartMs = (snap.getLong("svipCycleStartMs") ?: 0L).coerceAtLeast(0L)
         val claimedLevel = (snap.getLong("svipClaimedRewardLevel") ?: 0L).toInt()
         val claimedCycleMs = (snap.getLong("svipClaimedRewardCycleMs") ?: 0L).coerceAtLeast(0L)
         require(claimedLevel != activeLevel || claimedCycleMs != cycleStartMs) {
-          "इस सक्रिय SVIP $activeLevel चक्र का सोने का सिक्का इनाम पहले ही क्लेम किया जा चुका है।"
+          "इस सक्रिय SVIP $activeLevel चक्र का कॉइन इनाम पहले ही क्लेम किया जा चुका है।"
         }
-        val rewardCoins = SvipSystem.rewardCoinsForLevel(activeLevel)
-        require(rewardCoins > 0L) { "इस SVIP स्तर पर कोई कॉइन इनाम नहीं मिला।" }
+        val rewardCoins = if (configuredCoins > 0L) configuredCoins else SvipSystem.rewardCoinsForLevel(activeLevel)
+        require(rewardCoins > 0L) { "इस SVIP स्तर पर कोई कॉइन इनाम सेट नहीं है।" }
         val prevCoins = (snap.getLong("coins") ?: 0L).coerceAtLeast(0L)
         val nextCoins = (prevCoins + rewardCoins).coerceIn(prevCoins, 999_999_999_999L)
         tx.update(

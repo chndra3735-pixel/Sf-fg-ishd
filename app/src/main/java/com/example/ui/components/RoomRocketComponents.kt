@@ -99,6 +99,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import com.example.ui.util.EnhancedMediaImage
 import com.example.data.model.RocketContributorUi
 import com.example.data.model.RocketLaunchEvent
 import com.example.data.model.RocketPodiumTierShare
@@ -916,9 +917,9 @@ fun RocketDetailsDialog(
                   )
                   Text(
                     text = if (previewFrameUrl.isNotBlank()) {
-                      "टॉप-3 विजेताओं को यह फ्रेम ऑटो-मिलेगा और प्रोफ़ाइल व सीट पर दिखेगा।"
+                      "ऑटो-सेंटर व ऑटो-फिट सक्रिय ✓ — कोई भी लिंक अपने-आप DP के बीच सही साइज में दिखेगा।"
                     } else {
-                      "अभी इस रॉकेट स्तर के लिए कोई फ्रेम लिंक सेट नहीं है।"
+                      "लिंक पेस्ट करें — ऐप फ्रेम को ऑटो-सेंटर व सही साइज में फिट कर देगा।"
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = Color(0xFFD6CEFA),
@@ -1265,7 +1266,7 @@ private fun RocketPodiumSlot(
         }
       } else {
         Box(
-          modifier = Modifier.size(if (rewardFrameUrl.isNotBlank()) (avatarSizeDp + 16).dp else avatarSizeDp.dp),
+          modifier = Modifier.size(if (rewardFrameUrl.isNotBlank()) (avatarSizeDp * 1.24f).dp else avatarSizeDp.dp),
           contentAlignment = Alignment.Center,
         ) {
           Box(
@@ -1286,11 +1287,13 @@ private fun RocketPodiumSlot(
             )
           }
           if (rewardFrameUrl.isNotBlank()) {
-            AsyncImage(
+            EnhancedMediaImage(
               model = rewardFrameUrl,
               contentDescription = "रॉकेट फ्रेम पूर्वावलोकन",
               modifier = Modifier.fillMaxSize(),
+              alignment = Alignment.Center,
               contentScale = ContentScale.Fit,
+              autoFitFrame = true,
             )
           }
         }

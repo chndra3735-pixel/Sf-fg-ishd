@@ -133,8 +133,8 @@ object SvipSystem {
     ),
     SvipPerkSpec(
       id = "gold_coin_reward",
-      titleHindi = "सोने का सिक्का इनाम",
-      descriptionHindi = "हर सक्रिय SVIP 30-दिन के चक्र में बोनस गोल्ड कॉइंस क्लेम करें।",
+      titleHindi = "कॉइन इनाम",
+      descriptionHindi = "SVIP खुलने पर कंपनी की ओर से निर्धारित कॉइन इनाम प्राप्त करें।",
       requiredSvipLevel = 1,
       shortBadgeForTier = { tier -> tierForLevel(tier.coerceIn(1, MAX_SVIP_LEVEL)).rewardCoinsLabel },
     ),
@@ -195,6 +195,36 @@ object SvipSystem {
   fun rewardCoinsForLevel(level: Int): Long {
     if (level <= 0) return 0L
     return tierForLevel(level).rewardCoins
+  }
+
+  fun effectiveRewardCoins(
+    level: Int,
+    svipConfigs: Map<Int, SvipTierConfig> = emptyMap(),
+  ): Long {
+    if (level <= 0) return 0L
+    val configured = svipConfigs[level]?.rewardCoins ?: 0L
+    return if (configured > 0L) configured else rewardCoinsForLevel(level)
+  }
+
+  fun formatCompactCoins(coins: Long): String {
+    val safe = coins.coerceAtLeast(0L)
+    return when {
+      safe >= 1_000_000L && safe % 1_000_000L == 0L -> "${safe / 1_000_000L}M"
+      safe >= 1_000_000L -> {
+        val text = String.format(Locale.US, "%.1f", safe / 1_000_000.0).removeSuffix(".0")
+        "${text}M"
+      }
+      safe >= 1_000L && safe % 1_000L == 0L -> "${safe / 1_000L}K"
+      else -> SwarUserIdentity.formatIndianNumber(safe)
+    }
+  }
+
+  fun effectiveRewardLabel(
+    level: Int,
+    svipConfigs: Map<Int, SvipTierConfig> = emptyMap(),
+  ): String {
+    val coins = effectiveRewardCoins(level, svipConfigs)
+    return if (coins > 0L) formatCompactCoins(coins) else "0"
   }
 
   fun formatInr(amount: Long): String {
@@ -357,6 +387,7 @@ object SvipSystem {
   fun statusForProfile(
     profile: UserProfile?,
     nowMs: Long = System.currentTimeMillis(),
+    svipConfigs: Map<Int, SvipTierConfig> = emptyMap(),
   ): SvipAccountStatus {
     val settled = settleExpiredCycles(
       currentLevel = profile?.svipLevel ?: 0L,
@@ -407,8 +438,9 @@ object SvipSystem {
       profile.svipClaimedRewardCycleMs == settled.cycleStartMs &&
       settled.cycleStartMs > 0L
 
-    val claimableCoins = if (active > 0 && !alreadyClaimedThisCycle) rewardCoinsForLevel(active) else 0L
-    val claimableLabel = if (active > 0) tierForLevel(active).rewardCoinsLabel else "280K"
+    val effectiveCoins = if (active > 0) effectiveRewardCoins(active, svipConfigs) else 0L
+    val claimableCoins = if (active > 0 && !alreadyClaimedThisCycle) effectiveCoins else 0L
+    val claimableLabel = if (active > 0) formatCompactCoins(effectiveCoins) else effectiveRewardLabel(1, svipConfigs)
 
     return SvipAccountStatus(
       activeLevel = active,

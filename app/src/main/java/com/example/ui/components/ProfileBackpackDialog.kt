@@ -1812,7 +1812,9 @@ private fun BagFrameGridTile(
             model = frameUrl,
             contentDescription = "${tier.titleHindi} फ्रेम",
             modifier = Modifier.fillMaxSize(),
+            alignment = Alignment.Center,
             contentScale = ContentScale.Fit,
+            autoFitFrame = true,
           )
         }
       }
@@ -1898,7 +1900,9 @@ private fun BagCpFrameGridTile(
             model = frameUrl,
             contentDescription = "क ${cpSpec.titleHindi} फ्रेम",
             modifier = Modifier.fillMaxSize(),
+            alignment = Alignment.Center,
             contentScale = ContentScale.Fit,
+            autoFitFrame = true,
           )
         }
       }
@@ -1983,7 +1987,9 @@ private fun BagRocketFrameGridTile(
             model = frameUrl,
             contentDescription = "रॉकेट ${spec.titleHindi} फ्रेम",
             modifier = Modifier.fillMaxSize(),
+            alignment = Alignment.Center,
             contentScale = ContentScale.Fit,
+            autoFitFrame = true,
           )
         }
       }
@@ -2168,7 +2174,9 @@ private fun BagSvipFrameGridTile(
             model = frameUrl,
             contentDescription = "SVIP $svipLevel फ्रेम",
             modifier = Modifier.fillMaxSize(),
+            alignment = Alignment.Center,
             contentScale = ContentScale.Fit,
+            autoFitFrame = true,
           )
         }
       }

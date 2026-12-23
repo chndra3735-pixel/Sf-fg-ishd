@@ -268,6 +268,7 @@ data class SvipTierConfig(
   val svipLevel: Long = 1L,
   val avatarFrameUrl: String = "",
   val badgeUrl: String = "",
+  val rewardCoins: Long = 0L,
   val updatedByUid: String = "",
   @ServerTimestamp val updatedAt: Timestamp? = null,
 )
