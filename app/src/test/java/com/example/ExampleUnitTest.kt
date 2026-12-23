@@ -2174,4 +2174,53 @@ class ExampleUnitTest {
     assertEquals(500L, summaries[1].totalCoinValue)
     assertEquals(1, summaries[1].senderCount)
   }
+
+  @Test
+  fun cpCollisionThemeFor_scalesProgressivelyFromLv1ToLv20AndHonorsStyles() {
+    val now = System.currentTimeMillis()
+    val themes = (1..SwarUserIdentity.MAX_CP_LEVEL).map { lvl ->
+      val info = SwarUserIdentity.cpLevelInfoFor(SwarUserIdentity.requiredXpForCpLevel(lvl), now, now)
+      com.example.ui.components.cpCollisionThemeFor(info = info, collisionStyle = "heart_clash")
+    }
+
+    // Verify all 5 stages map strictly to CP levels 1-4, 5-8, 9-12, 13-16, 17-20
+    assertEquals(1, themes[0].stage)
+    assertEquals(2, themes[4].stage)
+    assertEquals(3, themes[8].stage)
+    assertEquals(4, themes[12].stage)
+    assertEquals(5, themes[16].stage)
+    assertEquals(5, themes[19].stage)
+
+    // Verify monotonic luxury progression across levels 1 -> 20
+    for (i in 0 until themes.lastIndex) {
+      val prev = themes[i]
+      val next = themes[i + 1]
+      assertTrue("prestigeRatio must rise", next.prestigeRatio > prev.prestigeRatio)
+      assertTrue("waveCount must not decrease", next.waveCount >= prev.waveCount)
+      assertTrue("wingFeathers must not decrease", next.wingFeathers >= prev.wingFeathers)
+      assertTrue("haloRings must not decrease", next.haloRings >= prev.haloRings)
+      assertTrue("orbitParticles must not decrease", next.orbitParticles >= prev.orbitParticles)
+      assertTrue("burstParticles must not decrease", next.burstParticles >= prev.burstParticles)
+      assertTrue("godRayCount must not decrease", next.godRayCount >= prev.godRayCount)
+      assertTrue("shockwaveRings must not decrease", next.shockwaveRings >= prev.shockwaveRings)
+      assertTrue("crownMode must not decrease", next.crownMode >= prev.crownMode)
+      assertTrue("heartScaleBoost must rise", next.heartScaleBoost > prev.heartScaleBoost)
+    }
+
+    // Lv.1 is soft & clean, Lv.20 unlocks full seraphim wings, triple halos, crown & sunburst rays
+    assertEquals(0, themes.first().wingFeathers)
+    assertEquals(0, themes.first().crownMode)
+    assertEquals(0, themes.first().godRayCount)
+    assertEquals(4, themes.last().wingFeathers)
+    assertEquals(3, themes.last().crownMode)
+    assertEquals(3, themes.last().haloRings)
+    assertTrue(themes.last().godRayCount >= 18)
+
+    // Custom style keeps structural richness while changing palette
+    val lv20Info = SwarUserIdentity.cpLevelInfoFor(SwarUserIdentity.requiredXpForCpLevel(20), now, now)
+    val flameTheme = com.example.ui.components.cpCollisionThemeFor(lv20Info, "flame_hearts")
+    assertEquals(themes.last().wingFeathers, flameTheme.wingFeathers)
+    assertEquals(themes.last().crownMode, flameTheme.crownMode)
+    assertEquals(androidx.compose.ui.graphics.Color(0xFFFF3D5E), flameTheme.colorA)
+  }
 }

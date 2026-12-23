@@ -1105,26 +1105,47 @@ private fun CpSeatCollisionPreviewStage(
   collisionStyle: String,
   modifier: Modifier = Modifier,
 ) {
+  val theme = remember(info.level, info.auraTier, collisionStyle) {
+    cpCollisionThemeFor(info = info, collisionStyle = collisionStyle)
+  }
+  val borderBrush = when (theme.stage) {
+    5 -> Brush.horizontalGradient(listOf(Color(0xFFFFF8D6), theme.colorA, theme.colorB, theme.colorA, Color(0xFFFFF8D6)))
+    4 -> Brush.horizontalGradient(listOf(theme.rimGoldColor, theme.colorA, theme.colorB, theme.rimGoldColor))
+    3 -> Brush.horizontalGradient(listOf(theme.rimGoldColor, theme.colorA, theme.colorB))
+    else -> Brush.horizontalGradient(listOf(theme.colorA.copy(alpha = 0.72f), theme.colorB.copy(alpha = 0.72f)))
+  }
+
   Surface(
-    color = Color(0xFF140926),
-    shape = RoundedCornerShape(14.dp),
-    modifier = modifier.border(1.dp, info.primaryColor.copy(alpha = 0.4f), RoundedCornerShape(14.dp)),
+    color = Color.Transparent,
+    shape = RoundedCornerShape(16.dp),
+    shadowElevation = if (theme.stage >= 4) 6.dp else 0.dp,
+    modifier = modifier
+      .clip(RoundedCornerShape(16.dp))
+      .background(Brush.horizontalGradient(theme.auraBgColors))
+      .border(
+        width = if (theme.stage >= 4) 1.6.dp else 1.1.dp,
+        brush = borderBrush,
+        shape = RoundedCornerShape(16.dp),
+      ),
   ) {
     Box(
       modifier = Modifier
         .fillMaxWidth()
+        .height(if (theme.stage >= 3) 108.dp else 96.dp)
         .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
       AdjacentCpSeatBridgeCanvas(
         info = info,
-        startCenterFractionX = 0.24f,
-        endCenterFractionX = 0.76f,
+        startCenterFractionX = 0.22f,
+        endCenterFractionX = 0.78f,
         customCollisionUrl = customCollisionUrl,
         collisionStyle = collisionStyle,
         modifier = Modifier.matchParentSize(),
       )
       Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+          .fillMaxWidth()
+          .align(Alignment.Center),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
       ) {
@@ -1132,35 +1153,37 @@ private fun CpSeatCollisionPreviewStage(
           UserAvatar(
             url = leftAvatarUrl,
             name = leftName,
-            size = 42.dp,
-            borderColor = info.primaryColor,
-            borderWidth = 2.dp,
+            size = 44.dp,
+            borderColor = theme.colorA,
+            borderWidth = if (theme.stage >= 4) 2.5.dp else 2.dp,
           )
-          Spacer(modifier = Modifier.height(2.dp))
+          Spacer(modifier = Modifier.height(3.dp))
           Text(
             text = leftName,
             style = MaterialTheme.typography.labelSmall,
             color = Color.White,
             fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
         }
-        Spacer(modifier = Modifier.width(48.dp))
+        Spacer(modifier = Modifier.width(64.dp))
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
           UserAvatar(
             url = rightAvatarUrl,
             name = rightName,
-            size = 42.dp,
-            borderColor = info.secondaryColor,
-            borderWidth = 2.dp,
+            size = 44.dp,
+            borderColor = theme.colorB,
+            borderWidth = if (theme.stage >= 4) 2.5.dp else 2.dp,
           )
-          Spacer(modifier = Modifier.height(2.dp))
+          Spacer(modifier = Modifier.height(3.dp))
           Text(
             text = rightName,
             style = MaterialTheme.typography.labelSmall,
             color = Color.White,
             fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
@@ -1171,6 +1194,23 @@ private fun CpSeatCollisionPreviewStage(
         tag = "cp_preview_heart_collision_crest",
         modifier = Modifier.align(Alignment.TopCenter),
       )
+      Surface(
+        color = Color(0xAA120822),
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier
+          .align(Alignment.BottomCenter)
+          .border(0.7.dp, theme.rimGoldColor.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+          .testTag("cp_preview_collision_effect_label"),
+      ) {
+        Text(
+          text = "✨ ${theme.effectLabelHindi}",
+          fontSize = 9.sp,
+          fontWeight = FontWeight.Bold,
+          color = if (theme.stage >= 4) Color(0xFFFFF3B0) else Color(0xFFEBDFFF),
+          modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+          maxLines = 1,
+        )
+      }
     }
   }
 }
