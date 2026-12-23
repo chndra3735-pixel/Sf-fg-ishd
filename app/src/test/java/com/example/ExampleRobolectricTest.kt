@@ -5415,4 +5415,36 @@ class ExampleRobolectricTest {
     composeTestRule.onAllNodesWithText("एलिस ने भेजा", substring = true).onFirst().assertIsDisplayed()
     composeTestRule.onAllNodesWithText("बॉब ने भेजा", substring = true).onFirst().assertIsDisplayed()
   }
+
+  @Test
+  fun `mediaQualityEnhancer upscales low-res assets preserves transparent frame cutouts and heals isolated specks`() {
+    val src = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888)
+    // Transparent outer ring simulating PNG frame cutout
+    for (y in 0 until 64) {
+      for (x in 0 until 64) {
+        if (x in 16..47 && y in 16..47) {
+          src.setPixel(x, y, android.graphics.Color.rgb(180, 140, 60))
+        } else {
+          src.setPixel(x, y, android.graphics.Color.TRANSPARENT)
+        }
+      }
+    }
+    // Inject one isolated stuck bright-white damaged speck inside the gold frame body
+    src.setPixel(32, 32, android.graphics.Color.rgb(255, 255, 255))
+
+    val out = com.example.ui.util.MediaQualityEnhancer.enhanceBitmap(src)
+
+    // 1. Small 64x64 low-res badge/frame is upscaled 2x cleanly to 128x128
+    assertEquals(128, out.width)
+    assertEquals(128, out.height)
+
+    // 2. Transparent cutout corners remain 100% transparent (no dark halo/bleed)
+    assertEquals(0, android.graphics.Color.alpha(out.getPixel(4, 4)))
+    assertEquals(0, android.graphics.Color.alpha(out.getPixel(123, 123)))
+
+    // 3. Isolated white damaged speck at center (scaled ~64,64) is softened back toward gold neighbor tone
+    val repaired = out.getPixel(64, 64)
+    val repairedBlue = android.graphics.Color.blue(repaired)
+    assertTrue("Damaged white speck should be healed toward warm gold (blue=$repairedBlue)", repairedBlue < 180)
+  }
 }

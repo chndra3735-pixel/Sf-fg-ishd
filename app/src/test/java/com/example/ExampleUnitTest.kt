@@ -2244,4 +2244,44 @@ class ExampleUnitTest {
       assertEquals(spec.rimColor, t.metallicRim)
     }
   }
+
+  @Test
+  fun mediaQualityEnhancer_skipsVideosAndNormalizesImageLinksSafely() {
+    val enhancer = com.example.ui.util.MediaQualityEnhancer
+
+    // Videos must strictly be excluded
+    assertTrue(enhancer.isVideoUrl("https://cdn.example.com/entry.mp4"))
+    assertTrue(enhancer.isVideoUrl("https://cdn.example.com/fx.WEBM?alt=media"))
+    assertTrue(enhancer.isVideoUrl("https://cdn.example.com/clip.mov#t=2"))
+    assertTrue(enhancer.isVideoUrl("https://cdn.example.com/stream.m3u8"))
+    assertTrue(enhancer.isVideoUrl("https://www.instagram.com/reel/Cxyz123/"))
+    assertTrue(enhancer.isVideoUrl("https://youtu.be/abc123"))
+
+    // Frames, badges & images must NOT be flagged as video
+    assertFalse(enhancer.isVideoUrl("https://cdn.example.com/svip5_frame.png"))
+    assertFalse(enhancer.isVideoUrl("https://cdn.example.com/animated_badge.gif"))
+    assertFalse(enhancer.isVideoUrl("https://cdn.example.com/crown.webp"))
+
+    // Invisible chars/quotes stripped on pasted links
+    assertEquals(
+      "https://cdn.example.com/badge.gif",
+      enhancer.normalizeMediaLink("  \"\u200Bhttps://cdn.example.com/badge.gif\uFEFF\"  "),
+    )
+
+    // Unsigned low-res googleusercontent thumbnails upgraded cleanly to high-res
+    assertEquals(
+      "https://lh3.googleusercontent.com/d/abc123=s1024",
+      enhancer.normalizeMediaLink("https://lh3.googleusercontent.com/d/abc123=s128"),
+    )
+    assertEquals(
+      "https://lh3.googleusercontent.com/d/abc123=s1024-c",
+      enhancer.normalizeMediaLink("https://lh3.googleusercontent.com/d/abc123=s200-c"),
+    )
+
+    // Signed URLs and video links must stay 100% untouched
+    val signedUrl = "https://xyz.supabase.co/storage/v1/object/sign/frames/f.png?token=secret123"
+    assertEquals(signedUrl, enhancer.normalizeMediaLink(signedUrl))
+    val videoUrl = "https://cdn.example.com/entry_animation.mp4?v=1"
+    assertEquals(videoUrl, enhancer.normalizeMediaLink(videoUrl))
+  }
 }

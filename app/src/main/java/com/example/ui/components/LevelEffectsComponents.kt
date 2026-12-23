@@ -111,7 +111,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import coil.compose.AsyncImage
+import com.example.ui.util.EnhancedMediaImage
 import com.example.data.model.EntryPattiCategory
 import com.example.data.model.LevelTierConfig
 import com.example.data.model.LevelTierSpec
@@ -175,7 +175,7 @@ fun FramedUserAvatar(
     )
 
     if (hasFrame) {
-      AsyncImage(
+      EnhancedMediaImage(
         model = frameUrl,
         contentDescription = "लेवल फ्रेम",
         modifier = Modifier.fillMaxSize(),
@@ -443,7 +443,7 @@ private fun UnlockedTierBadgeChip(
       horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
       if (badgeUrl.isNotBlank()) {
-        AsyncImage(
+        EnhancedMediaImage(
           model = badgeUrl,
           contentDescription = "LV.${tier.badgeLevel} बैज",
           modifier = Modifier
@@ -586,7 +586,7 @@ fun TypingBannerChatBubble(
       .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
   ) {
     if (palette.isCustomExternal && trimmedBanner.isNotBlank()) {
-      AsyncImage(
+      EnhancedMediaImage(
         model = trimmedBanner,
         contentDescription = "गोल्डन टाइपिंग पट्टी बैकग्राउंड",
         contentScale = ContentScale.Crop,
@@ -1061,7 +1061,7 @@ private fun TypingBannerMessageRow(
     verticalArrangement = Arrangement.spacedBy(6.dp),
   ) {
     if (mediaUrl.isNotBlank()) {
-      AsyncImage(
+      EnhancedMediaImage(
         model = mediaUrl,
         contentDescription = "इनबॉक्स फ़ोटो / DP",
         contentScale = ContentScale.Crop,
@@ -1242,7 +1242,7 @@ private fun TypingBannerMessageRow(
       val cleanEmojiUrl = emojiImageUrl.trim()
       if (messageType == "emoji" && cleanEmojiUrl.isNotBlank()) {
         Spacer(modifier = Modifier.width(6.dp))
-        AsyncImage(
+        EnhancedMediaImage(
           model = cleanEmojiUrl,
           contentDescription = "भेजा गया इमोजी",
           modifier = Modifier
@@ -2424,7 +2424,7 @@ fun LevelTierDetailConfiguratorDialog(
                 modifier = Modifier.weight(1f),
               ) {
                 if (previewBadgeModel.isNotBlank()) {
-                  AsyncImage(
+                  EnhancedMediaImage(
                     model = previewBadgeModel,
                     contentDescription = "प्रोफ़ाइल बैज",
                     modifier = Modifier
@@ -3124,7 +3124,7 @@ internal fun LevelEntryVideoPreviewBox(
         }
       }
     } else if (fallbackThumb.isNotBlank()) {
-      AsyncImage(
+      EnhancedMediaImage(
         model = fallbackThumb,
         contentDescription = "एंट्री वीडियो प्रीव्यू",
         modifier = Modifier.fillMaxSize(),

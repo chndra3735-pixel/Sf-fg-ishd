@@ -90,7 +90,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import coil.compose.AsyncImage
+import com.example.ui.util.EnhancedMediaImage
 import com.example.data.model.EntryPattiCategory
 import com.example.data.model.LevelRoadmapMilestone
 import com.example.data.model.LevelTierConfig
@@ -724,7 +724,7 @@ fun LevelTierLargeCard(
 
             // 2. Live Animated Profile Badge ("ब्याज") preview
             if (config.profileBadgeUrl.isNotBlank()) {
-              AsyncImage(
+              EnhancedMediaImage(
                 model = config.profileBadgeUrl,
                 contentDescription = "बैज",
                 modifier = Modifier

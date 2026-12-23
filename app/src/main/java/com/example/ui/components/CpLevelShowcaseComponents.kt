@@ -97,7 +97,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import coil.compose.AsyncImage
+import com.example.ui.util.EnhancedMediaImage
 import com.example.data.model.CpLevelInfo
 import com.example.data.model.CpLevelTierConfig
 import com.example.data.model.CpLevelTierSpec
@@ -938,7 +938,7 @@ private fun LoveHouseFullUnlockedCard(
 
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
           if (config.badgeUrl.isNotBlank()) {
-            AsyncImage(
+            EnhancedMediaImage(
               model = config.badgeUrl,
               contentDescription = "CP बैज",
               modifier = Modifier
@@ -1416,7 +1416,7 @@ private fun CpLevelCardTile(
               borderWidth = 1.2.dp,
             )
             if (config.seatCollisionUrl.isNotBlank()) {
-              AsyncImage(
+              EnhancedMediaImage(
                 model = config.seatCollisionUrl,
                 contentDescription = "सीट टकराव एनीमेशन",
                 modifier = Modifier
@@ -1426,7 +1426,7 @@ private fun CpLevelCardTile(
                 contentScale = ContentScale.Crop,
               )
             } else if (config.badgeUrl.isNotBlank()) {
-              AsyncImage(
+              EnhancedMediaImage(
                 model = config.badgeUrl,
                 contentDescription = "CP बैज",
                 modifier = Modifier
@@ -1876,7 +1876,7 @@ fun CpLevelTierDetailConfiguratorDialog(
           }
           Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
             if (previewBadge.isNotBlank()) {
-              AsyncImage(
+              EnhancedMediaImage(
                 model = previewBadge,
                 contentDescription = "CP बैज",
                 modifier = Modifier.size(50.dp).clip(CircleShape).border(1.5.dp, SwarGold, CircleShape),

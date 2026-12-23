@@ -121,6 +121,7 @@ import com.example.data.repository.LocalMediaCacheManager
 import com.example.data.repository.SupabaseNetworkClient
 import com.example.data.repository.SupabaseStorageRepository
 import com.example.data.repository.SwarRoomRepository
+import com.example.ui.util.EnhancedMediaQualityInterceptor
 import java.io.File
 import com.example.ui.auth.authStateFlow
 import com.example.ui.auth.signOut
@@ -235,6 +236,7 @@ class MainActivity : ComponentActivity() {
             .build()
         }
         .components {
+          add(EnhancedMediaQualityInterceptor())
           if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             add(ImageDecoderDecoder.Factory())
           } else {

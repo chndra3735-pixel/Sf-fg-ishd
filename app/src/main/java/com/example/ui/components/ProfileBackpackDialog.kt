@@ -68,7 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import coil.compose.AsyncImage
+import com.example.ui.util.EnhancedMediaImage
 import com.example.data.model.CpLevelTierConfig
 import com.example.data.model.CpLevelTierSpec
 import com.example.data.model.EntryPattiCategory
@@ -1808,7 +1808,7 @@ private fun BagFrameGridTile(
           borderWidth = 1.5.dp,
         )
         if (frameUrl.isNotBlank()) {
-          AsyncImage(
+          EnhancedMediaImage(
             model = frameUrl,
             contentDescription = "${tier.titleHindi} फ्रेम",
             modifier = Modifier.fillMaxSize(),
@@ -1894,7 +1894,7 @@ private fun BagCpFrameGridTile(
           borderWidth = 1.5.dp,
         )
         if (frameUrl.isNotBlank()) {
-          AsyncImage(
+          EnhancedMediaImage(
             model = frameUrl,
             contentDescription = "क ${cpSpec.titleHindi} फ्रेम",
             modifier = Modifier.fillMaxSize(),
@@ -1979,7 +1979,7 @@ private fun BagRocketFrameGridTile(
           borderWidth = 1.5.dp,
         )
         if (frameUrl.isNotBlank()) {
-          AsyncImage(
+          EnhancedMediaImage(
             model = frameUrl,
             contentDescription = "रॉकेट ${spec.titleHindi} फ्रेम",
             modifier = Modifier.fillMaxSize(),
@@ -2043,7 +2043,7 @@ private fun BagUnlockedBadgeTile(
       horizontalAlignment = Alignment.CenterHorizontally,
       verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-      AsyncImage(
+      EnhancedMediaImage(
         model = badgeUrl,
         contentDescription = "${tier.titleHindi} बैज",
         modifier = Modifier
@@ -2092,7 +2092,7 @@ private fun BagUnlockedCpBadgeTile(
       horizontalAlignment = Alignment.CenterHorizontally,
       verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-      AsyncImage(
+      EnhancedMediaImage(
         model = badgeUrl,
         contentDescription = "क ${cpSpec.titleHindi} बैज",
         modifier = Modifier
@@ -2164,7 +2164,7 @@ private fun BagSvipFrameGridTile(
           borderWidth = 1.5.dp,
         )
         if (frameUrl.isNotBlank()) {
-          AsyncImage(
+          EnhancedMediaImage(
             model = frameUrl,
             contentDescription = "SVIP $svipLevel फ्रेम",
             modifier = Modifier.fillMaxSize(),
@@ -2229,7 +2229,7 @@ private fun BagUnlockedSvipBadgeTile(
       horizontalAlignment = Alignment.CenterHorizontally,
       verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-      AsyncImage(
+      EnhancedMediaImage(
         model = badgeUrl,
         contentDescription = "SVIP $svipLevel ब्याज",
         modifier = Modifier

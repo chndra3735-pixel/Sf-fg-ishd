@@ -109,7 +109,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import coil.compose.AsyncImage
+import com.example.ui.util.EnhancedMediaImage
 import com.example.data.model.EntryPattiCategory
 import com.example.data.model.SvipAccountStatus
 import com.example.data.model.SvipPerkSpec
@@ -204,7 +204,7 @@ fun SvipBadgePill(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
       ) {
         if (badgeUrl.isNotBlank()) {
-          AsyncImage(
+          EnhancedMediaImage(
             model = badgeUrl,
             contentDescription = "SVIP ${theme.level} ब्याज",
             modifier = Modifier
@@ -637,7 +637,7 @@ fun SvipScreenDialog(
                         )
                         .border(1.3.dp, selectedTheme.metallicRim, CircleShape),
                     ) {
-                      AsyncImage(
+                      EnhancedMediaImage(
                         model = selectedBadgeUrl,
                         contentDescription = "SVIP ${selectedSpec.level} ब्याज आइकन",
                         modifier = Modifier
@@ -1183,7 +1183,7 @@ private fun SvipShieldCrest(
             shape = CircleShape,
           ),
       ) {
-        AsyncImage(
+        EnhancedMediaImage(
           model = badgeUrl,
           contentDescription = "SVIP ${tierSpec.level} एनिमेटेड ब्याज",
           contentScale = ContentScale.Fit,
