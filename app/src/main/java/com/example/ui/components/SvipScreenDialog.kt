@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -28,6 +29,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -47,11 +49,13 @@ import androidx.compose.material.icons.automirrored.filled.TrendingDown
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Diamond
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MonetizationOn
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.AlertDialog
@@ -279,6 +283,7 @@ fun SvipScreenDialog(
     mutableIntStateOf(if (status.activeLevel in 1..SvipSystem.MAX_SVIP_LEVEL) status.activeLevel else 1)
   }
   val selectedSpec = remember(selectedLevel) { SvipSystem.tierForLevel(selectedLevel) }
+  val selectedTheme = remember(selectedLevel) { svipLuxuryThemeFor(selectedLevel) }
   val selectedTierConfig = svipConfigs[selectedSpec.level]
   val selectedFrameUrl = selectedTierConfig?.avatarFrameUrl?.trim().orEmpty()
   val selectedBadgeUrl = selectedTierConfig?.badgeUrl?.trim().orEmpty()
@@ -286,6 +291,7 @@ fun SvipScreenDialog(
     SwarUserIdentity.resolvedSvipBadgeUrl(status.activeLevel, svipConfigs)
   }
   var selectedPerkDetail by remember { mutableStateOf<SvipPerkSpec?>(null) }
+  var showRulesDialog by remember { mutableStateOf(false) }
 
   var adminTargetIdInput by remember(numericId) { mutableStateOf(numericId) }
   var adminAmountInrInput by remember { mutableStateOf("5000") }
@@ -293,8 +299,6 @@ fun SvipScreenDialog(
   var showAdminRechargeCard by remember { mutableStateOf(false) }
 
   val scrollState = rememberScrollState()
-  val scope = rememberCoroutineScope()
-  var rulesSectionY by remember { mutableIntStateOf(0) }
   val context = LocalContext.current
 
   val copyIdAction = {
@@ -310,6 +314,12 @@ fun SvipScreenDialog(
     animationSpec = infiniteRepeatable(tween(2200, easing = LinearEasing), RepeatMode.Reverse),
     label = "svipHeroPulse",
   )
+  val stardustPhase by shimmerTransition.animateFloat(
+    initialValue = 0f,
+    targetValue = 1f,
+    animationSpec = infiniteRepeatable(tween(5200, easing = LinearEasing), RepeatMode.Restart),
+    label = "svipStardust",
+  )
 
   Dialog(
     onDismissRequest = onDismiss,
@@ -321,43 +331,59 @@ fun SvipScreenDialog(
         .background(
           Brush.verticalGradient(
             colors = listOf(
-              Color(0xFF0A0F2E),
-              Color(0xFF171147),
+              selectedTheme.deepBgStart,
+              selectedTheme.deepBgMid,
               Color(0xFF0E0B26),
-              Color(0xFF09071A),
+              Color(0xFF080616),
             )
           )
         )
         .drawBehind {
-          // Subtle cosmic vertical rays and stage halo matching SVIP hero backdrop
+          // Tier-matched royal cosmic spotlight & floating champagne diamond stardust
           val cx = size.width / 2f
           drawCircle(
             brush = Brush.radialGradient(
               colors = listOf(
-                selectedSpec.wingGlow.copy(alpha = 0.24f * heroPulse),
-                Color(0xFF3E299E).copy(alpha = 0.14f),
+                selectedTheme.wingGlow.copy(alpha = 0.30f * heroPulse),
+                selectedTheme.metallicRim.copy(alpha = 0.14f * heroPulse),
                 Color.Transparent,
               ),
-              center = Offset(cx, size.height * 0.24f),
-              radius = size.width * 0.65f,
+              center = Offset(cx, size.height * 0.21f),
+              radius = size.width * 0.72f,
             ),
-            radius = size.width * 0.65f,
-            center = Offset(cx, size.height * 0.24f),
+            radius = size.width * 0.72f,
+            center = Offset(cx, size.height * 0.21f),
           )
-          val beamPositions = listOf(0.14f, 0.29f, 0.50f, 0.71f, 0.86f)
+          // Diagonal stage spotlights converging behind the hero badge pedestal
+          val beamPositions = listOf(0.08f, 0.26f, 0.50f, 0.74f, 0.92f)
           beamPositions.forEachIndexed { idx, fraction ->
             val x = size.width * fraction
+            val targetX = cx + (fraction - 0.5f) * size.width * 0.34f
             drawLine(
               brush = Brush.verticalGradient(
                 colors = listOf(
-                  Color.Transparent,
-                  Color.White.copy(alpha = if (idx == 2) 0.08f else 0.04f),
+                  (if (idx == 2) selectedTheme.champagneHighlight else selectedTheme.metallicRim)
+                    .copy(alpha = if (idx == 2) 0.14f * heroPulse else 0.06f),
                   Color.Transparent,
                 )
               ),
               start = Offset(x, 0f),
-              end = Offset(x, size.height * 0.45f),
-              strokeWidth = if (idx == 2) 34f else 18f,
+              end = Offset(targetX, size.height * 0.44f),
+              strokeWidth = if (idx == 2) 48f else 22f,
+            )
+          }
+          // Subtle floating diamond stardust across top hero stage
+          val dustSeeds = listOf(0.10f to 0.08f, 0.20f to 0.20f, 0.31f to 0.12f, 0.69f to 0.10f, 0.80f to 0.22f, 0.90f to 0.13f, 0.16f to 0.28f, 0.84f to 0.29f)
+          dustSeeds.forEachIndexed { i, (fx, fy) ->
+            val drift = kotlin.math.sin((stardustPhase * 2f * kotlin.math.PI + i * 1.1).toDouble()).toFloat()
+            val a = (0.35f + 0.55f * (drift * 0.5f + 0.5f)).coerceIn(0.15f, 0.9f)
+            val px = size.width * fx
+            val py = size.height * fy + drift * 10f
+            val r = if (i % 2 == 0) 3.4f else 2.4f
+            drawCircle(
+              color = if (i % 3 == 0) selectedTheme.champagneHighlight.copy(alpha = a) else selectedTheme.jewelPrimary.copy(alpha = a),
+              radius = r,
+              center = Offset(px, py),
             )
           }
         }
@@ -365,12 +391,8 @@ fun SvipScreenDialog(
         .navigationBarsPadding()
         .testTag("svip_screen_dialog"),
     ) {
-      Column(
-        modifier = Modifier
-          .fillMaxSize()
-          .verticalScroll(scrollState),
-      ) {
-        // Top Navigation Bar
+      Column(modifier = Modifier.fillMaxSize()) {
+        // Pinned Top Navigation Bar (always accessible even when scrolled)
         Row(
           modifier = Modifier
             .fillMaxWidth()
@@ -409,35 +431,48 @@ fun SvipScreenDialog(
             }
           }
           IconButton(
-            onClick = {
-              scope.launch {
-                scrollState.animateScrollTo(rulesSectionY)
-              }
-            },
+            onClick = { showRulesDialog = true },
             modifier = Modifier
               .minimumInteractiveComponentSize()
               .testTag("svip_rules_jump_button"),
           ) {
-            Icon(
-              imageVector = Icons.AutoMirrored.Filled.HelpOutline,
-              contentDescription = "SVIP नियम देखें",
-              tint = Color(0xFFD5CEFF),
-            )
+            Box(
+              contentAlignment = Alignment.Center,
+              modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(Color(0x44FFFFFF))
+                .border(0.9.dp, selectedTheme.metallicRim.copy(alpha = 0.55f), CircleShape),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.MoreVert,
+                contentDescription = "SVIP नियम व जानकारी",
+                tint = selectedTheme.champagneHighlight,
+                modifier = Modifier.size(19.dp),
+              )
+            }
           }
         }
 
-        // Hero Crest Showcase (Compact & Atmospheric matching reference screenshot)
+        Column(
+          modifier = Modifier
+            .weight(1f)
+            .fillMaxWidth()
+            .verticalScroll(scrollState),
+        ) {
+        // Hero Crest & Uploaded Animated Badge Pedestal Showcase
         Column(
           modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = 16.dp, vertical = 2.dp),
           horizontalAlignment = Alignment.CenterHorizontally,
         ) {
           SvipShieldCrest(
             tierSpec = selectedSpec,
             isActiveTier = status.activeLevel >= selectedSpec.level,
+            badgeUrl = selectedBadgeUrl,
             modifier = Modifier
-              .size(116.dp)
+              .size(136.dp)
               .testTag("svip_hero_crest_${selectedSpec.level}"),
           )
 
@@ -446,48 +481,46 @@ fun SvipScreenDialog(
             style = TextStyle(
               brush = Brush.verticalGradient(
                 listOf(
-                  Color(0xFFFFF6CC),
-                  selectedSpec.rimColor,
+                  selectedTheme.champagneHighlight,
+                  selectedTheme.metallicRim,
                   Color(0xFFC27C12),
                 )
               ),
-              fontSize = 28.sp,
+              fontSize = 30.sp,
               fontWeight = FontWeight.Black,
-              letterSpacing = 1.sp,
+              letterSpacing = 1.4.sp,
             ),
             modifier = Modifier.testTag("svip_hero_tier_title"),
           )
 
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
+          Spacer(modifier = Modifier.height(4.dp))
+
+          // Clean compact market-style status pill (all detailed rules moved behind top-right dots icon)
+          Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = selectedTheme.deepBgStart.copy(alpha = 0.72f),
             modifier = Modifier
-              .clip(RoundedCornerShape(999.dp))
-              .clickable {
-                scope.launch { scrollState.animateScrollTo(rulesSectionY) }
-              }
-              .padding(horizontal = 10.dp, vertical = 2.dp),
+              .border(
+                width = 0.9.dp,
+                brush = Brush.horizontalGradient(
+                  listOf(selectedTheme.jewelSecondary, selectedTheme.metallicRim, selectedTheme.jewelPrimary)
+                ),
+                shape = RoundedCornerShape(999.dp),
+              )
+              .clickable { showRulesDialog = true },
           ) {
-            val subtitleText = when {
-              status.activeLevel >= selectedSpec.level -> {
-                "सक्रिय SVIP ${status.activeLevel} • ${status.daysRemaining} दिन शेष • लक्ष्य ${SvipSystem.formatInr(selectedSpec.requiredInrMonthly)}"
-              }
-              else -> {
-                "${SvipSystem.formatInr(selectedSpec.requiredInrMonthly)} रीचार्ज (30 दिन) से SVIP ${selectedSpec.level} में अपग्रेड"
-              }
-            }
             Text(
-              text = subtitleText,
-              style = MaterialTheme.typography.bodySmall,
-              color = Color(0xFFC5BFE6),
-              textAlign = TextAlign.Center,
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Icon(
-              imageVector = Icons.AutoMirrored.Filled.HelpOutline,
-              contentDescription = "नियम पढ़ें",
-              tint = Color(0xFFA9A2D4),
-              modifier = Modifier.size(16.dp),
+              text = when {
+                status.activeLevel >= selectedSpec.level ->
+                  "👑 ${selectedTheme.titleHindi} • ${status.daysRemaining} दिन शेष"
+                else ->
+                  "✨ ${selectedTheme.titleHindi} • ${SvipSystem.formatInr(selectedSpec.requiredInrMonthly)} / 30 दिन"
+              },
+              style = MaterialTheme.typography.labelMedium,
+              color = selectedTheme.champagneHighlight,
+              fontWeight = FontWeight.Bold,
+              maxLines = 1,
+              modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp),
             )
           }
         }
@@ -592,16 +625,28 @@ fun SvipScreenDialog(
                     )
                   }
                   if (selectedBadgeUrl.isNotBlank()) {
-                    AsyncImage(
-                      model = selectedBadgeUrl,
-                      contentDescription = "SVIP ${selectedSpec.level} ब्याज आइकन",
+                    Box(
+                      contentAlignment = Alignment.Center,
                       modifier = Modifier
-                        .size(28.dp)
+                        .size(36.dp)
                         .clip(CircleShape)
-                        .border(1.2.dp, selectedSpec.rimColor, CircleShape)
-                        .testTag("svip_preview_badge_img_${selectedSpec.level}"),
-                      contentScale = ContentScale.Crop,
-                    )
+                        .background(
+                          Brush.radialGradient(
+                            listOf(selectedTheme.wingGlow.copy(alpha = 0.45f * heroPulse), Color.Transparent)
+                          )
+                        )
+                        .border(1.3.dp, selectedTheme.metallicRim, CircleShape),
+                    ) {
+                      AsyncImage(
+                        model = selectedBadgeUrl,
+                        contentDescription = "SVIP ${selectedSpec.level} ब्याज आइकन",
+                        modifier = Modifier
+                          .size(30.dp)
+                          .clip(CircleShape)
+                          .testTag("svip_preview_badge_img_${selectedSpec.level}"),
+                        contentScale = ContentScale.Fit,
+                      )
+                    }
                   }
                   SvipBadgePill(
                     svipLevel = selectedSpec.level,
@@ -703,37 +748,33 @@ fun SvipScreenDialog(
               )
             }
 
-            // 3. Complete SVIP 1..5 Tier Roadmap (Monthly ₹ Targets)
+            // 3. Compact SVIP 1..5 Tier Roadmap (Monthly ₹ Chips)
             SvipTierRoadmapSection(
               selectedLevel = selectedLevel,
               activeLevel = status.activeLevel,
               onSelectTier = { selectedLevel = it },
             )
 
-            // 4. Niyam (Rules: Upgrades, Rakhen, Star Neeche)
-            Box(
-              modifier = Modifier
-                .fillMaxWidth()
-                .onGloballyPositioned { coords ->
-                  rulesSectionY = coords.positionInParent().y.roundToInt()
-                },
-            ) {
-              SvipRulesSection(activeLevel = status.activeLevel)
-            }
-
-            // 5. Verified INR Recharge Ledger (when records exist)
-            if (svipRecharges.isNotEmpty()) {
-              SvipRechargeHistorySection(records = svipRecharges.take(15))
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(14.dp))
           }
 
-          // Top Centered SVIP Trapezoid Notch Tab with Flanking Wing Chevrons (matching screenshot)
+          // Top Centered SVIP Trapezoid Notch Tab with Flanking Wing Chevrons
           SvipTrapezoidHeaderTab(
-            accentColor = selectedSpec.shieldPrimary,
+            accentColor = selectedTheme.metallicRim,
           )
         }
+        }
+      }
+
+      // All Rules, Recharge Guidance & History live cleanly behind the top-right dots icon
+      if (showRulesDialog) {
+        SvipRulesAndInfoDialog(
+          activeLevel = status.activeLevel,
+          selectedSpec = selectedSpec,
+          status = status,
+          svipRecharges = svipRecharges,
+          onDismiss = { showRulesDialog = false },
+        )
       }
     }
   }
@@ -915,50 +956,92 @@ private fun SvipTrapezoidHeaderTab(accentColor: Color) {
 private fun SvipShieldCrest(
   tierSpec: SvipTierSpec,
   isActiveTier: Boolean,
+  badgeUrl: String = "",
   modifier: Modifier = Modifier,
 ) {
-  val anim = rememberInfiniteTransition(label = "crestGlow")
+  val theme = remember(tierSpec.level) { svipLuxuryThemeFor(tierSpec.level) }
+  val anim = rememberInfiniteTransition(label = "crestGlow_${theme.level}")
   val glow by anim.animateFloat(
-    initialValue = 0.6f,
+    initialValue = 0.65f,
     targetValue = 1f,
     animationSpec = infiniteRepeatable(tween(1700, easing = LinearEasing), RepeatMode.Reverse),
     label = "glow",
   )
+  val orbitAngle by anim.animateFloat(
+    initialValue = 0f,
+    targetValue = 360f,
+    animationSpec = infiniteRepeatable(tween(10000, easing = LinearEasing), RepeatMode.Restart),
+    label = "orbitAngle",
+  )
+  val sheen by anim.animateFloat(
+    initialValue = -0.4f,
+    targetValue = 1.4f,
+    animationSpec = infiniteRepeatable(tween(2400, easing = LinearEasing), RepeatMode.Restart),
+    label = "crestSheen",
+  )
+
+  val hasCustomBadge = badgeUrl.isNotBlank()
 
   Box(
     modifier = modifier,
     contentAlignment = Alignment.Center,
   ) {
+    // Back layer: radiant aura, counter-rotating luxury halo rings, sculpted wings & crown
     Canvas(modifier = Modifier.fillMaxSize()) {
       val cx = size.width / 2f
       val cy = size.height / 2f
       val unit = size.minDimension / 100f
 
-      // Radial aura halo behind wings
+      // Multi-layered radial aura halo behind wings & badge pedestal
       drawCircle(
         brush = Brush.radialGradient(
           colors = listOf(
-            tierSpec.wingGlow.copy(alpha = (if (isActiveTier) 0.42f else 0.25f) * glow),
+            theme.wingGlow.copy(alpha = (if (isActiveTier) 0.50f else 0.34f) * glow),
+            theme.metallicRim.copy(alpha = 0.18f * glow),
             Color.Transparent,
           ),
           center = Offset(cx, cy),
-          radius = 48f * unit,
+          radius = 49f * unit,
         ),
-        radius = 48f * unit,
+        radius = 49f * unit,
         center = Offset(cx, cy),
       )
 
-      // Outer feathered white-silver wings (Left & Right)
+      // Outer celestial rotating dashed ring
+      val ringR = 40f * unit
+      drawCircle(
+        color = theme.metallicRim.copy(alpha = 0.42f * glow),
+        radius = ringR,
+        center = Offset(cx, cy),
+        style = Stroke(
+          width = 1.2f * unit,
+          cap = StrokeCap.Round,
+          pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(
+            floatArrayOf(6f * unit, 5f * unit),
+            orbitAngle * 0.45f,
+          ),
+        ),
+      )
+      // Orbiting bright diamond pearls around the crest pedestal
+      val orbNodes = (2 + theme.level).coerceIn(3, 6)
+      for (n in 0 until orbNodes) {
+        val rad = Math.toRadians((orbitAngle + n * (360f / orbNodes)).toDouble())
+        val nx = cx + (kotlin.math.cos(rad) * ringR).toFloat()
+        val ny = cy + (kotlin.math.sin(rad) * ringR).toFloat()
+        drawCircle(color = theme.champagneHighlight.copy(alpha = 0.9f), radius = 1.9f * unit, center = Offset(nx, ny))
+      }
+
+      // Outer feathered white-silver/platinum wings (Left & Right)
       val outerWingBrush = Brush.linearGradient(
-        colors = listOf(Color(0xFFFFFFFF), Color(0xFFCBD5E8), Color(0xFF919EBB)),
+        colors = listOf(Color(0xFFFFFFFF), Color(0xFFDDE5F7), theme.metallicRim),
       )
       val leftWing = Path().apply {
         moveTo(cx - 12f * unit, cy - 10f * unit)
-        lineTo(cx - 44f * unit, cy - 22f * unit)
-        lineTo(cx - 34f * unit, cy - 8f * unit)
-        lineTo(cx - 46f * unit, cy - 2f * unit)
-        lineTo(cx - 34f * unit, cy + 7f * unit)
-        lineTo(cx - 42f * unit, cy + 16f * unit)
+        lineTo(cx - 46f * unit, cy - 23f * unit)
+        lineTo(cx - 35f * unit, cy - 8f * unit)
+        lineTo(cx - 48f * unit, cy - 2f * unit)
+        lineTo(cx - 35f * unit, cy + 7f * unit)
+        lineTo(cx - 43f * unit, cy + 16f * unit)
         lineTo(cx - 24f * unit, cy + 20f * unit)
         lineTo(cx - 10f * unit, cy + 24f * unit)
         close()
@@ -967,11 +1050,11 @@ private fun SvipShieldCrest(
 
       val rightWing = Path().apply {
         moveTo(cx + 12f * unit, cy - 10f * unit)
-        lineTo(cx + 44f * unit, cy - 22f * unit)
-        lineTo(cx + 34f * unit, cy - 8f * unit)
-        lineTo(cx + 46f * unit, cy - 2f * unit)
-        lineTo(cx + 34f * unit, cy + 7f * unit)
-        lineTo(cx + 42f * unit, cy + 16f * unit)
+        lineTo(cx + 46f * unit, cy - 23f * unit)
+        lineTo(cx + 35f * unit, cy - 8f * unit)
+        lineTo(cx + 48f * unit, cy - 2f * unit)
+        lineTo(cx + 35f * unit, cy + 7f * unit)
+        lineTo(cx + 43f * unit, cy + 16f * unit)
         lineTo(cx + 24f * unit, cy + 20f * unit)
         lineTo(cx + 10f * unit, cy + 24f * unit)
         close()
@@ -980,12 +1063,12 @@ private fun SvipShieldCrest(
 
       // Inner Golden Wing Accents
       val goldWingBrush = Brush.verticalGradient(
-        colors = listOf(Color(0xFFFFF1A8), Color(0xFFD68D00)),
+        colors = listOf(theme.champagneHighlight, theme.metallicRim, Color(0xFFC88000)),
       )
       val leftInnerWing = Path().apply {
         moveTo(cx - 15f * unit, cy - 12f * unit)
-        lineTo(cx - 32f * unit, cy - 19f * unit)
-        lineTo(cx - 25f * unit, cy + 12f * unit)
+        lineTo(cx - 34f * unit, cy - 19f * unit)
+        lineTo(cx - 26f * unit, cy + 12f * unit)
         lineTo(cx - 14f * unit, cy + 18f * unit)
         close()
       }
@@ -993,8 +1076,8 @@ private fun SvipShieldCrest(
 
       val rightInnerWing = Path().apply {
         moveTo(cx + 15f * unit, cy - 12f * unit)
-        lineTo(cx + 32f * unit, cy - 19f * unit)
-        lineTo(cx + 25f * unit, cy + 12f * unit)
+        lineTo(cx + 34f * unit, cy - 19f * unit)
+        lineTo(cx + 26f * unit, cy + 12f * unit)
         lineTo(cx + 14f * unit, cy + 18f * unit)
         close()
       }
@@ -1002,86 +1085,140 @@ private fun SvipShieldCrest(
 
       // Royal Metallic Top Crown
       val crownPath = Path().apply {
-        moveTo(cx - 17f * unit, cy - 21f * unit)
-        lineTo(cx - 21f * unit, cy - 35f * unit)
-        lineTo(cx - 9f * unit, cy - 27f * unit)
-        lineTo(cx, cy - 40f * unit)
-        lineTo(cx + 9f * unit, cy - 27f * unit)
-        lineTo(cx + 21f * unit, cy - 35f * unit)
-        lineTo(cx + 17f * unit, cy - 21f * unit)
+        moveTo(cx - 18f * unit, cy - 24f * unit)
+        lineTo(cx - 23f * unit, cy - 38f * unit)
+        lineTo(cx - 10f * unit, cy - 29f * unit)
+        lineTo(cx, cy - 44f * unit)
+        lineTo(cx + 10f * unit, cy - 29f * unit)
+        lineTo(cx + 23f * unit, cy - 38f * unit)
+        lineTo(cx + 18f * unit, cy - 24f * unit)
         close()
       }
       drawPath(
         path = crownPath,
-        brush = Brush.verticalGradient(listOf(Color(0xFFFFFFFF), tierSpec.rimColor, Color(0xFFB5BFE0))),
+        brush = Brush.verticalGradient(listOf(Color(0xFFFFFFFF), theme.metallicRim, theme.jewelPrimary)),
       )
+      drawCircle(color = theme.champagneHighlight, radius = 2.1f * unit, center = Offset(cx, cy - 44f * unit))
 
-      // Shield Metallic Bezel + Colored Core
-      val outerShield = Path().apply {
-        moveTo(cx - 21f * unit, cy - 21f * unit)
-        lineTo(cx + 21f * unit, cy - 21f * unit)
-        lineTo(cx + 21f * unit, cy + 7f * unit)
-        lineTo(cx, cy + 31f * unit)
-        lineTo(cx - 21f * unit, cy + 7f * unit)
-        close()
+      if (!hasCustomBadge) {
+        // Default Sculpted Beveled Heraldic Shield + Faceted Diamond Core
+        val outerShield = Path().apply {
+          moveTo(cx - 22f * unit, cy - 21f * unit)
+          lineTo(cx + 22f * unit, cy - 21f * unit)
+          lineTo(cx + 22f * unit, cy + 7f * unit)
+          lineTo(cx, cy + 32f * unit)
+          lineTo(cx - 22f * unit, cy + 7f * unit)
+          close()
+        }
+        drawPath(
+          path = outerShield,
+          brush = Brush.verticalGradient(listOf(Color(0xFFF6F8FF), Color(0xFFA0ACC9), theme.metallicRim)),
+        )
+
+        val innerShield = Path().apply {
+          moveTo(cx - 17.5f * unit, cy - 16.5f * unit)
+          lineTo(cx + 17.5f * unit, cy - 16.5f * unit)
+          lineTo(cx + 17.5f * unit, cy + 4.5f * unit)
+          lineTo(cx, cy + 25.5f * unit)
+          lineTo(cx - 17.5f * unit, cy + 4.5f * unit)
+          close()
+        }
+        drawPath(
+          path = innerShield,
+          brush = Brush.verticalGradient(listOf(theme.jewelPrimary, theme.deepBgMid, theme.jewelSecondary)),
+        )
+        drawPath(
+          path = innerShield,
+          color = Color.White.copy(alpha = 0.78f),
+          style = Stroke(width = 1.6f * unit, join = StrokeJoin.Round),
+        )
+
+        // Center Faceted Gem Diamond with Animated Specular Sheen
+        val diamond = Path().apply {
+          moveTo(cx, cy - 12.5f * unit)
+          lineTo(cx + 11f * unit, cy - 1f * unit)
+          lineTo(cx, cy + 10.5f * unit)
+          lineTo(cx - 11f * unit, cy - 1f * unit)
+          close()
+        }
+        drawPath(
+          path = diamond,
+          brush = Brush.linearGradient(
+            colors = listOf(Color.White, theme.jewelPrimary, theme.metallicRim),
+            start = Offset(cx - 12f * unit + sheen * 24f * unit, cy - 12f * unit),
+            end = Offset(cx + 12f * unit, cy + 12f * unit),
+          ),
+        )
+        drawPath(
+          path = diamond,
+          color = Color.White.copy(alpha = 0.92f),
+          style = Stroke(width = 1.5f * unit),
+        )
       }
-      drawPath(
-        path = outerShield,
-        brush = Brush.verticalGradient(listOf(Color(0xFFF4F7FF), Color(0xFF9DA9C7), tierSpec.rimColor)),
-      )
-
-      val innerShield = Path().apply {
-        moveTo(cx - 16.5f * unit, cy - 16.5f * unit)
-        lineTo(cx + 16.5f * unit, cy - 16.5f * unit)
-        lineTo(cx + 16.5f * unit, cy + 4.5f * unit)
-        lineTo(cx, cy + 25f * unit)
-        lineTo(cx - 16.5f * unit, cy + 4.5f * unit)
-        close()
-      }
-      drawPath(
-        path = innerShield,
-        brush = Brush.verticalGradient(listOf(tierSpec.shieldPrimary, tierSpec.shieldSecondary)),
-      )
-      drawPath(
-        path = innerShield,
-        color = Color.White.copy(alpha = 0.72f),
-        style = Stroke(width = 1.6f * unit, join = StrokeJoin.Round),
-      )
-
-      // Center Gem Diamond
-      val diamond = Path().apply {
-        moveTo(cx, cy - 12f * unit)
-        lineTo(cx + 10.5f * unit, cy - 1f * unit)
-        lineTo(cx, cy + 10f * unit)
-        lineTo(cx - 10.5f * unit, cy - 1f * unit)
-        close()
-      }
-      drawPath(
-        path = diamond,
-        brush = Brush.linearGradient(listOf(Color.White, tierSpec.shieldPrimary, tierSpec.rimColor)),
-      )
-      drawPath(
-        path = diamond,
-        color = Color.White.copy(alpha = 0.9f),
-        style = Stroke(width = 1.5f * unit),
-      )
-
-      // Silver Ribbon Banner across bottom of shield
-      drawRoundRect(
-        brush = Brush.horizontalGradient(listOf(Color(0xFFBCC7E0), Color.White, Color(0xFFB4C0DC))),
-        topLeft = Offset(cx - 22f * unit, cy + 11f * unit),
-        size = Size(44f * unit, 11f * unit),
-        cornerRadius = CornerRadius(4f * unit, 4f * unit),
-      )
     }
 
-    Text(
-      text = "SVIP${tierSpec.level}",
-      fontSize = 11.sp,
-      fontWeight = FontWeight.Black,
-      color = Color(0xFF1A2142),
-      modifier = Modifier.offset(y = 28.dp),
-    )
+    // Center uploaded animated SVIP badge ("ब्याज") lifted directly into the hero pedestal!
+    if (hasCustomBadge) {
+      Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+          .size(76.dp)
+          .clip(CircleShape)
+          .background(
+            Brush.radialGradient(
+              colors = listOf(theme.deepBgMid.copy(alpha = 0.95f), theme.deepBgStart.copy(alpha = 0.95f))
+            )
+          )
+          .border(
+            width = 2.4.dp,
+            brush = Brush.sweepGradient(
+              listOf(
+                theme.champagneHighlight,
+                theme.metallicRim,
+                theme.jewelPrimary,
+                theme.jewelSecondary,
+                theme.champagneHighlight,
+              )
+            ),
+            shape = CircleShape,
+          ),
+      ) {
+        AsyncImage(
+          model = badgeUrl,
+          contentDescription = "SVIP ${tierSpec.level} एनिमेटेड ब्याज",
+          contentScale = ContentScale.Fit,
+          modifier = Modifier
+            .size(66.dp)
+            .clip(CircleShape)
+            .testTag("svip_hero_badge_image_${tierSpec.level}"),
+        )
+      }
+    }
+
+    // Metallic Ribbon Banner pinned cleanly at bottom of crest
+    Surface(
+      shape = RoundedCornerShape(999.dp),
+      color = Color.Transparent,
+      shadowElevation = 3.dp,
+      modifier = Modifier
+        .offset(y = 35.dp)
+        .clip(RoundedCornerShape(999.dp))
+        .background(
+          Brush.horizontalGradient(
+            listOf(Color(0xFFB4C0DC), theme.champagneHighlight, theme.metallicRim, Color(0xFFB4C0DC))
+          )
+        )
+        .border(0.9.dp, Color.White.copy(alpha = 0.9f), RoundedCornerShape(999.dp)),
+    ) {
+      Text(
+        text = "SVIP${tierSpec.level}",
+        fontSize = 10.sp,
+        fontWeight = FontWeight.Black,
+        letterSpacing = 0.8.sp,
+        color = Color(0xFF19123B),
+        modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
+      )
+    }
   }
 }
 
@@ -1308,15 +1445,15 @@ private fun SvipProgressAndStatusCard(
         )
       }
 
-      // Rakhen (Keep Current Tier) Banner for active SVIP users
+      // Compact Rakhen Status Pill (full explanation moved into top-right dots popup)
       if (status.activeLevel > 0) {
         Surface(
-          shape = RoundedCornerShape(12.dp),
+          shape = RoundedCornerShape(10.dp),
           color = if (status.isKeepTargetMet) Color(0xFF133827) else Color(0xFF2B2154),
           modifier = Modifier.fillMaxWidth(),
         ) {
           Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
@@ -1324,16 +1461,18 @@ private fun SvipProgressAndStatusCard(
               imageVector = Icons.Filled.Shield,
               contentDescription = null,
               tint = if (status.isKeepTargetMet) Color(0xFF69F0AE) else selectedSpec.rimColor,
-              modifier = Modifier.size(16.dp),
+              modifier = Modifier.size(15.dp),
             )
             Text(
               text = if (status.isKeepTargetMet) {
-                "बनाए रखें (Rakhen) लक्ष्य पूरा ✓ — चक्र समाप्त होने पर SVIP ${status.activeLevel} अगले 30 दिन जारी रहेगा।"
+                "SVIP ${status.activeLevel} जारी रहेगा ✓"
               } else {
-                "SVIP ${status.activeLevel} बनाए रखने (Rakhen) के लिए चक्र समाप्ति से पहले ${SvipSystem.formatInr(status.keepRemainingInr)} और रीचार्ज ज़रूरी (नहीं तो स्तर 1 नीचे आएगा)।"
+                "बनाए रखने हेतु ${SvipSystem.formatInr(status.keepRemainingInr)} शेष"
               },
               style = MaterialTheme.typography.labelSmall,
+              fontWeight = FontWeight.Bold,
               color = if (status.isKeepTargetMet) Color(0xFFA5F3C7) else Color(0xFFE0D9FF),
+              maxLines = 1,
             )
           }
         }
@@ -1434,13 +1573,7 @@ private fun SvipProgressAndStatusCard(
         }
       }
 
-      if (!isAdminUser) {
-        Text(
-          text = "असली पैसे (₹) का रीचार्ज वेरिफाई होते ही आपका SVIP स्तर और 30-दिन की वैधता तुरंत अपडेट हो जाएगी। अपनी 10-अंकों की ID ऊपर से कॉपी करें।",
-          style = MaterialTheme.typography.labelSmall,
-          color = Color(0xFFADA6D6),
-        )
-      }
+      // Detailed recharge guidance is now neatly tucked inside the top-right dots info dialog
     }
   }
 }
@@ -2179,6 +2312,151 @@ private fun SvipTierRoadmapSection(
               color = SwarCyan,
             )
           }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun SvipRulesAndInfoDialog(
+  activeLevel: Int,
+  selectedSpec: SvipTierSpec,
+  status: SvipAccountStatus,
+  svipRecharges: List<SvipRechargeRecord>,
+  onDismiss: () -> Unit,
+) {
+  val theme = remember(selectedSpec.level) { svipLuxuryThemeFor(selectedSpec.level) }
+  BackHandler(onBack = onDismiss)
+  Box(
+    contentAlignment = Alignment.Center,
+    modifier = Modifier
+      .fillMaxSize()
+      .padding(0.dp),
+  ) {
+    Box(
+      modifier = Modifier
+        .matchParentSize()
+        .background(Color(0xBD060312))
+        .clickable(onClick = onDismiss),
+    )
+    Surface(
+      shape = RoundedCornerShape(24.dp),
+      color = Color(0xFF141030),
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 16.dp, vertical = 24.dp)
+        .widthIn(max = 520.dp)
+        .heightIn(max = 680.dp)
+        .border(
+          width = 1.4.dp,
+          brush = Brush.horizontalGradient(listOf(theme.jewelSecondary, theme.metallicRim, theme.jewelPrimary)),
+          shape = RoundedCornerShape(24.dp),
+        )
+        .testTag("svip_rules_dialog"),
+    ) {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.weight(1f),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.WorkspacePremium,
+              contentDescription = null,
+              tint = theme.metallicRim,
+              modifier = Modifier.size(22.dp),
+            )
+            Text(
+              text = "SVIP नियम व पूरी जानकारी",
+              style = MaterialTheme.typography.titleMedium,
+              color = theme.champagneHighlight,
+              fontWeight = FontWeight.ExtraBold,
+            )
+          }
+          IconButton(
+            onClick = onDismiss,
+            modifier = Modifier
+              .minimumInteractiveComponentSize()
+              .testTag("svip_rules_dialog_close"),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.Close,
+              contentDescription = "बंद करें",
+              tint = Color.White,
+            )
+          }
+        }
+
+        Column(
+          modifier = Modifier
+            .weight(1f, fill = false)
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState()),
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          // Official INR recharge guidance moved from main SVIP screen
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = Color(0xFF201A46),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text(
+              text = "असली पैसे (₹) का रीचार्ज वेरिफाई होते ही आपका SVIP स्तर और 30-दिन की वैधता तुरंत अपडेट हो जाएगी। अपनी 10-अंकों की ID SVIP पेज से कॉपी करें।",
+              style = MaterialTheme.typography.bodySmall,
+              color = Color(0xFFD9D3F5),
+              modifier = Modifier.padding(12.dp),
+            )
+          }
+
+          if (status.activeLevel > 0) {
+            Surface(
+              shape = RoundedCornerShape(12.dp),
+              color = if (status.isKeepTargetMet) Color(0xFF133827) else Color(0xFF2B2154),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Text(
+                text = if (status.isKeepTargetMet) {
+                  "बनाए रखें (Rakhen) लक्ष्य पूरा ✓ — चक्र समाप्त होने पर SVIP ${status.activeLevel} अगले 30 दिन जारी रहेगा।"
+                } else {
+                  "SVIP ${status.activeLevel} बनाए रखने (Rakhen) के लिए चक्र समाप्ति से पहले ${SvipSystem.formatInr(status.keepRemainingInr)} और रीचार्ज ज़रूरी (नहीं तो स्तर 1 नीचे आएगा)।"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (status.isKeepTargetMet) Color(0xFFA5F3C7) else Color(0xFFE0D9FF),
+                modifier = Modifier.padding(12.dp),
+              )
+            }
+          }
+
+          SvipRulesSection(activeLevel = activeLevel)
+
+          if (svipRecharges.isNotEmpty()) {
+            SvipRechargeHistorySection(records = svipRecharges.take(15))
+          }
+        }
+
+        Button(
+          onClick = onDismiss,
+          colors = ButtonDefaults.buttonColors(
+            containerColor = theme.metallicRim,
+            contentColor = Color(0xFF1E1300),
+          ),
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize(),
+        ) {
+          Text("समझ गया", fontWeight = FontWeight.ExtraBold)
         }
       }
     }

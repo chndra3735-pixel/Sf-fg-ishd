@@ -4101,7 +4101,14 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
     assertTrue(claimedReward)
 
-    // Niyam (Rules: Upgrades, Rakhen, Star Neeche) are displayed clearly
+    // Niyam (Rules: Upgrades, Rakhen, Star Neeche) are hidden from main screen and shown ONLY behind the top-right dots icon
+    composeTestRule.onNodeWithTag("svip_rule_upgrades").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("svip_rule_rakhen").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("svip_rule_star_neeche").assertDoesNotExist()
+
+    composeTestRule.onNodeWithTag("svip_rules_jump_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("svip_rules_dialog").assertIsDisplayed()
     composeTestRule.onNodeWithTag("svip_rule_upgrades").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("svip_rule_rakhen").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("svip_rule_star_neeche").performScrollTo().assertIsDisplayed()
@@ -4935,6 +4942,8 @@ class ExampleRobolectricTest {
     }
 
     composeTestRule.waitForIdle()
+    // Uploaded animated badge ("ब्याज") is lifted right into the top hero crest pedestal
+    composeTestRule.onNodeWithTag("svip_hero_badge_image_1").assertIsDisplayed()
     // Top mini showcase with DP Frame, Badge, Typing Box & Entry Patti exists right at top
     composeTestRule.onNodeWithTag("svip_top_mini_showcase").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("svip_preview_dp_frame_1").assertIsDisplayed()
