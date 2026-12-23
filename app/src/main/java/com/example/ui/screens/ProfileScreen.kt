@@ -764,22 +764,6 @@ fun ProfileScreen(
           onClick = { showSvipDialog = true },
           modifier = Modifier.testTag("profile_svip_row"),
         )
-        MenuHairlineDivider()
-
-        ProfileMenuRow(
-          title = "शिष्टजन",
-          icon = Icons.Filled.WorkspacePremium,
-          iconTint = Color.White,
-          iconBgColor = Color(0xFFFFB300),
-          showNewBadge = true,
-          onClick = {
-            activeFeatureInfo = ProfileInfoPayload(
-              title = "शिष्टजन (रॉयल मेंबरशिप)",
-              highlight = "उपाधि: ${levelInfo.title}",
-              description = "रॉयल वॉइस स्टेज पर विशेष सम्मान, चमकदार गिफ्ट अनाउंसमेंट रिबन और प्राथमिकता सीट पहचान।",
-            )
-          },
-        )
       }
     }
 

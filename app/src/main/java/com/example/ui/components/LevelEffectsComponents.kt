@@ -957,26 +957,25 @@ private fun resolveGoldenTypingPalette(
     )
   }
 
-  // Priority 1: SVIP 1..5 built-in luxury crests (boosted if user also has sovereign level)
+  // Priority 1: SVIP 1..5 built-in luxury crests (harmonized with SvipLuxuryTheme velvet-jewel palettes)
   if (svipFromUrl != null || (cpFromUrl == null && levelFromUrl == null && effectiveSvip > 0)) {
-    val tier = SvipSystem.tierForLevel(effectiveSvip.coerceIn(1, SvipSystem.MAX_SVIP_LEVEL))
-    val grade = tier.level.coerceIn(1, 5)
-    val prestige = (0.28f + (grade - 1) * 0.18f).coerceIn(0.28f, 1f)
-    val jewelDark = lerp(Color(0xFF0A1022), tier.shieldSecondary, 0.42f)
-    val goldFloor = lerp(Color(0xFF281B05), Color(0xFF473004), prestige)
-    val rimGold = lerp(Color(0xFFFFD873), Color(0xFFFFF3B8), prestige)
-    val accentRim = lerp(tier.shieldPrimary, Color(0xFFFFB300), 0.35f + 0.45f * prestige)
+    val svipTheme = svipLuxuryThemeFor(effectiveSvip)
+    val grade = svipTheme.level.coerceIn(1, 5)
+    val prestige = (0.34f + (grade - 1) * 0.165f).coerceIn(0.34f, 1f)
+    val goldFloor = lerp(Color(0xFF281A04), Color(0xFF523605), prestige)
+    val rimGold = lerp(svipTheme.metallicRim, svipTheme.champagneHighlight, 0.25f + 0.35f * prestige)
+    val accentRim = lerp(svipTheme.jewelPrimary, Color(0xFFFFC107), 0.28f + 0.36f * prestige)
     return GoldenTypingPalette(
-      topBg = jewelDark,
-      midBg = lerp(jewelDark, goldFloor, 0.45f),
-      bottomBg = goldFloor,
+      topBg = svipTheme.deepBgStart,
+      midBg = svipTheme.deepBgMid,
+      bottomBg = lerp(svipTheme.deepBgEnd, goldFloor, 0.62f),
       rimPrimary = rimGold,
       rimSecondary = accentRim,
-      gemColor = tier.shieldPrimary,
-      underGlowCore = lerp(Color(0xFFFFEB99), Color(0xFFFFFAE0), prestige),
-      underGlowEdge = accentRim,
-      badgeBg = lerp(Color(0xDD14182E), tier.shieldSecondary, 0.35f),
-      titleColor = lerp(Color(0xFFFFDF78), Color(0xFFFFF0A6), prestige),
+      gemColor = svipTheme.jewelPrimary,
+      underGlowCore = svipTheme.champagneHighlight,
+      underGlowEdge = svipTheme.wingGlow,
+      badgeBg = svipTheme.deepBgStart.copy(alpha = 0.90f),
+      titleColor = lerp(svipTheme.metallicRim, svipTheme.champagneHighlight, 0.35f + 0.35f * prestige),
       rankGrade = grade,
       prestige = prestige,
       isCustomExternal = false,
@@ -1299,6 +1298,8 @@ fun RoyalGoldenEntryBanner(
     SwarUserIdentity.tierForLevel(if (effectiveCategory == EntryPattiCategory.LEVEL) safeLevel else safeBaseLvl)
   }
   val svipSpec = remember(safeLevel) { SvipSystem.tierForLevel(safeLevel.coerceIn(1, SvipSystem.MAX_SVIP_LEVEL)) }
+  val svipTheme = remember(safeLevel) { svipLuxuryThemeFor(safeLevel.coerceIn(1, SvipSystem.MAX_SVIP_LEVEL)) }
+  val svipPathScratch = remember { Path() }
   val cpSpec = remember(safeLevel) { SwarUserIdentity.cpTierForLevel(safeLevel.coerceIn(1, SwarUserIdentity.MAX_CP_LEVEL)) }
 
   val prestigeProgress = when (effectiveCategory) {
@@ -1395,30 +1396,31 @@ fun RoyalGoldenEntryBanner(
   ) {
     when (effectiveCategory) {
       EntryPattiCategory.SVIP -> {
-        val (c1, c2, c3) = when (safeLevel) {
-          1 -> Triple(Color(0xF5071632), Color(0xF511376E), Color(0xF5061024))
-          2 -> Triple(Color(0xF5042419), Color(0xF50A4C34), Color(0xF5031710))
-          3 -> Triple(Color(0xF51A0736), Color(0xF53B146B), Color(0xF5130528))
-          4 -> Triple(Color(0xF52E0511), Color(0xF55E0D23), Color(0xF521030B))
-          else -> Triple(Color(0xF7120C03), Color(0xF74B3003), Color(0xF7120A1E))
-        }
         val rim = Brush.horizontalGradient(
           listOf(
-            svipSpec.shieldSecondary,
-            svipSpec.rimColor,
+            svipTheme.jewelSecondary,
+            svipTheme.metallicRim,
             Color.White.copy(alpha = glowPulse),
-            svipSpec.shieldPrimary,
-            svipSpec.rimColor,
-            svipSpec.shieldSecondary,
+            svipTheme.jewelPrimary,
+            svipTheme.metallicRim,
+            svipTheme.jewelSecondary,
           )
         )
-        val wings = listOf(Color(0xFFFFFFFF), svipSpec.rimColor, svipSpec.shieldPrimary, svipSpec.shieldSecondary)
-        val floor = listOf(svipSpec.shieldPrimary, Color(0xFFFFF8D6), Color.White, svipSpec.rimColor, svipSpec.shieldPrimary)
+        val wings = listOf(Color(0xFFFFFFFF), svipTheme.metallicRim, svipTheme.jewelPrimary, svipTheme.jewelSecondary)
+        val floor = listOf(svipTheme.jewelPrimary, svipTheme.champagneHighlight, Color.White, svipTheme.metallicRim, svipTheme.jewelPrimary)
         FiveTuple(
-          Brush.horizontalGradient(listOf(c1, c2, Color(0xF2332204), c2, c3)),
+          Brush.horizontalGradient(
+            listOf(
+              svipTheme.deepBgStart.copy(alpha = 0.96f),
+              svipTheme.deepBgMid.copy(alpha = 0.96f),
+              Color(0xF53B2705),
+              svipTheme.deepBgMid.copy(alpha = 0.96f),
+              svipTheme.deepBgEnd.copy(alpha = 0.96f),
+            )
+          ),
           rim,
           wings,
-          svipSpec.shieldPrimary,
+          svipTheme.jewelPrimary,
           floor,
         )
       }
@@ -1481,7 +1483,7 @@ fun RoyalGoldenEntryBanner(
     EntryPattiCategory.LEVEL -> levelTier.titleHindi
   }
   val subtitleHindiText = when (effectiveCategory) {
-    EntryPattiCategory.SVIP -> "👑 सर्वोच्च SVIP $safeLevel शाही आगमन — स्वागत हो! 👑"
+    EntryPattiCategory.SVIP -> "👑 ${svipTheme.titleHindi} • SVIP $safeLevel शाही आगमन 👑"
     EntryPattiCategory.CP -> if (partnerName.isNotBlank()) {
       "💞 $partnerName संग दिव्य कपल एंट्री 💞"
     } else {
@@ -1673,41 +1675,15 @@ fun RoyalGoldenEntryBanner(
           )
         )
 
-        // SVIP Twin Diagonal Spotlight Aurora Beams
+        // SVIP Imperial Chariot Overlay: spotlights, beveled filigree frame, cabochons, 1..5 tier pips & chevrons
         if (effectiveCategory == EntryPattiCategory.SVIP) {
-          val beam1X = size.width * ((sparklePhase * 1.4f) % 1.2f - 0.1f)
-          val beam2X = size.width * (1.1f - ((sparklePhase * 1.1f) % 1.2f))
-          drawLine(
-            brush = Brush.verticalGradient(listOf(svipSpec.rimColor.copy(alpha = 0.28f), Color.Transparent)),
-            start = Offset(beam1X, 0f),
-            end = Offset(beam1X + size.height * 0.6f, size.height),
-            strokeWidth = 14.dp.toPx(),
+          drawRoyalSvipEntryChariotOverlay(
+            theme = svipTheme,
+            sparklePhase = sparklePhase,
+            glowPulse = glowPulse,
+            compact = compact,
+            path = svipPathScratch,
           )
-          drawLine(
-            brush = Brush.verticalGradient(listOf(svipSpec.shieldPrimary.copy(alpha = 0.22f), Color.Transparent)),
-            start = Offset(beam2X, 0f),
-            end = Offset(beam2X - size.height * 0.5f, size.height),
-            strokeWidth = 10.dp.toPx(),
-          )
-          // 4 Faceted Corner Diamond Cabochons
-          val gemOffset = if (compact) 6.dp.toPx() else 9.dp.toPx()
-          val gemR = if (compact) 2.2.dp.toPx() else 3.4.dp.toPx()
-          listOf(
-            Offset(gemOffset, gemOffset),
-            Offset(size.width - gemOffset, gemOffset),
-            Offset(gemOffset, size.height - gemOffset - 4.dp.toPx()),
-            Offset(size.width - gemOffset, size.height - gemOffset - 4.dp.toPx()),
-          ).forEach { c ->
-            val d = Path().apply {
-              moveTo(c.x, c.y - gemR)
-              lineTo(c.x + gemR, c.y)
-              lineTo(c.x, c.y + gemR)
-              lineTo(c.x - gemR, c.y)
-              close()
-            }
-            drawPath(d, svipSpec.shieldPrimary.copy(alpha = 0.9f * glowPulse))
-            drawPath(d, Color.White.copy(alpha = 0.85f), style = Stroke(0.8.dp.toPx()))
-          }
         }
 
         // Engraved top double metallic accent + Emperor corner filigree brackets
@@ -1996,20 +1972,32 @@ fun RoyalGoldenEntryBanner(
               modifier = Modifier.padding(horizontal = if (compact) 7.dp else 10.dp, vertical = if (compact) 3.dp else 6.dp),
               horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-              Icon(
-                imageVector = when (effectiveCategory) {
-                  EntryPattiCategory.SVIP -> Icons.Filled.Shield
-                  EntryPattiCategory.CP -> Icons.Filled.Favorite
-                  EntryPattiCategory.LEVEL -> Icons.Filled.AutoAwesome
-                },
-                contentDescription = null,
-                tint = when (effectiveCategory) {
-                  EntryPattiCategory.SVIP -> svipSpec.rimColor
-                  EntryPattiCategory.CP -> Color(0xFFFFA6D1)
-                  EntryPattiCategory.LEVEL -> Color(0xFFFFF6C7)
-                },
-                modifier = Modifier.size(if (compact) 13.dp else 18.dp),
-              )
+              if (effectiveCategory == EntryPattiCategory.SVIP) {
+                Canvas(modifier = Modifier.size(width = if (compact) 22.dp else 32.dp, height = if (compact) 16.dp else 23.dp)) {
+                  drawRoyalSvipEmblem(
+                    theme = svipTheme,
+                    cx = size.width * 0.5f,
+                    cy = size.height * 0.54f,
+                    radius = size.minDimension * 0.44f,
+                    glowPulse = glowPulse,
+                    showWings = true,
+                    path = svipPathScratch,
+                  )
+                }
+              } else {
+                Icon(
+                  imageVector = when (effectiveCategory) {
+                    EntryPattiCategory.CP -> Icons.Filled.Favorite
+                    else -> Icons.Filled.AutoAwesome
+                  },
+                  contentDescription = null,
+                  tint = when (effectiveCategory) {
+                    EntryPattiCategory.CP -> Color(0xFFFFA6D1)
+                    else -> Color(0xFFFFF6C7)
+                  },
+                  modifier = Modifier.size(if (compact) 13.dp else 18.dp),
+                )
+              }
               Text(
                 text = medallionLabelText,
                 style = TextStyle(

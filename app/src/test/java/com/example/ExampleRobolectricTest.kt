@@ -4064,8 +4064,9 @@ class ExampleRobolectricTest {
     }
     composeTestRule.waitForIdle()
 
-    // Active SVIP badge visible on Profile header & SVIP menu row opens dialog
+    // Active SVIP badge visible on Profile header, nothing below SVIP ('शिष्टजन' removed), & SVIP menu row opens dialog
     composeTestRule.onAllNodesWithTag("svip_badge_pill_1").onFirst().assertIsDisplayed()
+    composeTestRule.onNodeWithText("शिष्टजन").assertDoesNotExist()
     composeTestRule.onNodeWithTag("profile_svip_row").performScrollTo().performClick()
     composeTestRule.waitForIdle()
 

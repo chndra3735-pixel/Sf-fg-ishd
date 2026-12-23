@@ -2223,4 +2223,25 @@ class ExampleUnitTest {
     assertEquals(themes.last().crownMode, flameTheme.crownMode)
     assertEquals(androidx.compose.ui.graphics.Color(0xFFFF3D5E), flameTheme.colorA)
   }
+
+  @Test
+  fun svipLuxuryThemeFor_matchesTierColorsAndScalesPrestigeFrom1To5() {
+    val themes = (1..com.example.data.model.SvipSystem.MAX_SVIP_LEVEL).map { lvl ->
+      com.example.ui.components.svipLuxuryThemeFor(lvl)
+    }
+    assertEquals(listOf(1, 2, 3, 4, 5), themes.map { it.level })
+    assertEquals(listOf(1, 2, 3, 4, 5), themes.map { it.crestStarCount })
+
+    for (i in 0 until themes.lastIndex) {
+      assertTrue("SVIP prestige must rise", themes[i + 1].prestigeRatio > themes[i].prestigeRatio)
+      assertNotEquals("Each SVIP level should have distinct background", themes[i].deepBgMid, themes[i + 1].deepBgMid)
+    }
+
+    themes.forEach { t ->
+      val spec = com.example.data.model.SvipSystem.tierForLevel(t.level)
+      assertEquals(spec.shieldPrimary, t.jewelPrimary)
+      assertEquals(spec.shieldSecondary, t.jewelSecondary)
+      assertEquals(spec.rimColor, t.metallicRim)
+    }
+  }
 }

@@ -130,47 +130,124 @@ fun SvipBadgePill(
   badgeUrl: String = "",
 ) {
   if (svipLevel <= 0) return
-  val spec = remember(svipLevel) { SvipSystem.tierForLevel(svipLevel) }
+  val theme = remember(svipLevel) { svipLuxuryThemeFor(svipLevel) }
+  val pathScratch = remember { Path() }
+  val transition = rememberInfiniteTransition(label = "svipBadgeSheen_${theme.level}")
+  val sheen by transition.animateFloat(
+    initialValue = -0.35f,
+    targetValue = 1.35f,
+    animationSpec = infiniteRepeatable(
+      tween(durationMillis = (2600 - theme.level * 180).coerceIn(1700, 2600), easing = LinearEasing),
+      RepeatMode.Restart,
+    ),
+    label = "svipPillSheen",
+  )
+  val pulse by transition.animateFloat(
+    initialValue = 0.72f,
+    targetValue = 1f,
+    animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing), RepeatMode.Reverse),
+    label = "svipPillPulse",
+  )
+
+  val borderBrush = Brush.horizontalGradient(
+    colors = listOf(
+      theme.jewelSecondary,
+      theme.metallicRim,
+      Color.White.copy(alpha = (0.78f + 0.22f * theme.prestigeRatio) * pulse),
+      theme.jewelPrimary,
+      theme.metallicRim,
+      theme.jewelSecondary,
+    )
+  )
+
   Surface(
     shape = RoundedCornerShape(999.dp),
-    color = Color(0xFF19123B),
+    color = Color.Transparent,
+    shadowElevation = if (theme.level >= 4) 4.dp else 2.dp,
     modifier = modifier
+      .clip(RoundedCornerShape(999.dp))
+      .background(
+        Brush.horizontalGradient(
+          colors = listOf(theme.deepBgStart, theme.deepBgMid, theme.deepBgEnd)
+        )
+      )
       .border(
-        width = 1.dp,
-        brush = Brush.horizontalGradient(listOf(spec.rimColor, spec.shieldPrimary, spec.rimColor)),
+        width = if (theme.level >= 4) 1.35.dp else 1.1.dp,
+        brush = borderBrush,
         shape = RoundedCornerShape(999.dp),
       )
-      .testTag("svip_badge_pill_$svipLevel"),
+      .testTag("svip_badge_pill_${theme.level}"),
   ) {
-    Row(
-      modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(3.dp),
-    ) {
-      if (badgeUrl.isNotBlank()) {
-        AsyncImage(
-          model = badgeUrl,
-          contentDescription = "SVIP $svipLevel ब्याज",
-          modifier = Modifier
-            .size(14.dp)
-            .clip(CircleShape),
-          contentScale = ContentScale.Crop,
-        )
-      } else {
-        Icon(
-          imageVector = Icons.Filled.Shield,
-          contentDescription = "SVIP $svipLevel बैज",
-          tint = spec.shieldPrimary,
-          modifier = Modifier.size(11.dp),
+    Box(contentAlignment = Alignment.Center) {
+      Canvas(modifier = Modifier.matchParentSize()) {
+        val bandW = size.width * 0.38f
+        val sx = (size.width + bandW) * sheen - bandW
+        drawRect(
+          brush = Brush.linearGradient(
+            colors = listOf(
+              Color.Transparent,
+              theme.champagneHighlight.copy(alpha = (0.18f + 0.22f * theme.prestigeRatio) * pulse),
+              Color.Transparent,
+            ),
+            start = Offset(sx, 0f),
+            end = Offset(sx + bandW, size.height),
+          )
         )
       }
-      Text(
-        text = "SVIP $svipLevel",
-        style = MaterialTheme.typography.labelSmall,
-        fontSize = 10.sp,
-        fontWeight = FontWeight.ExtraBold,
-        color = spec.rimColor,
-      )
+      Row(
+        modifier = Modifier.padding(horizontal = if (theme.level >= 4) 9.dp else 8.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        if (badgeUrl.isNotBlank()) {
+          AsyncImage(
+            model = badgeUrl,
+            contentDescription = "SVIP ${theme.level} ब्याज",
+            modifier = Modifier
+              .size(16.dp)
+              .clip(CircleShape)
+              .border(0.8.dp, theme.metallicRim, CircleShape),
+            contentScale = ContentScale.Crop,
+          )
+        } else {
+          Canvas(modifier = Modifier.size(width = 18.dp, height = 14.dp)) {
+            drawRoyalSvipEmblem(
+              theme = theme,
+              cx = size.width * 0.5f,
+              cy = size.height * 0.54f,
+              radius = size.minDimension * 0.44f,
+              glowPulse = pulse,
+              showWings = true,
+              path = pathScratch,
+            )
+          }
+        }
+        Text(
+          text = "SVIP ${theme.level}",
+          style = TextStyle(
+            brush = Brush.horizontalGradient(
+              colors = listOf(
+                theme.champagneHighlight,
+                theme.metallicRim,
+                if (theme.level >= 5) Color(0xFFFFD54F) else theme.jewelPrimary,
+                theme.champagneHighlight,
+              )
+            ),
+            fontSize = 10.sp,
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = 0.5.sp,
+          ),
+          maxLines = 1,
+        )
+        if (theme.level >= 3) {
+          Box(
+            modifier = Modifier
+              .size(4.dp)
+              .clip(CircleShape)
+              .background(if (theme.level == 5) theme.champagneHighlight else theme.metallicRim),
+          )
+        }
+      }
     }
   }
 }
