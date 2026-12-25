@@ -257,6 +257,10 @@ fun AdminUserAuditDialog(
   rechargeReceipts: List<RechargeScreenshotReceipt> = emptyList(),
   onUpdateReceiptStatus: (receiptId: String, status: String) -> Unit = { _, _ -> },
   onDeleteReceipt: (RechargeScreenshotReceipt) -> Unit = {},
+  rechargeAgents: List<com.example.data.model.RechargeAgentRecord> = emptyList(),
+  isUpdatingRechargeAgent: Boolean = false,
+  onGrantRechargeAgentById: (String) -> Unit = {},
+  onRevokeRechargeAgent: (String) -> Unit = {},
 ) {
   var searchQuery by remember { mutableStateOf("") }
   var selectedDateKey by remember { mutableStateOf<String?>(null) }
@@ -568,6 +572,14 @@ fun AdminUserAuditDialog(
                       rechargePacksTarget = clean to (matchedLocalUser?.displayName.orEmpty())
                     }
                   },
+                )
+              }
+              item(key = "admin_recharge_agents_card_top") {
+                AdminRechargeAgentsCard(
+                  agents = rechargeAgents,
+                  isUpdating = isUpdatingRechargeAgent,
+                  onGrantAgentById = onGrantRechargeAgentById,
+                  onRevokeAgent = onRevokeRechargeAgent,
                 )
               }
               item(key = "admin_fresh_start_reset_card") {
@@ -1369,7 +1381,7 @@ private fun AdminRechargeReceiptsCard(
 }
 
 @Composable
-private fun AdminCoinTopUpCard(
+internal fun AdminCoinTopUpCard(
   coinIdInput: String,
   onCoinIdChange: (String) -> Unit,
   coinAmountInput: String,
@@ -1385,6 +1397,7 @@ private fun AdminCoinTopUpCard(
   isRecordingSvipRecharge: Boolean = false,
   onRecordSvipRecharge: (amountInrText: String) -> Unit = {},
   onOpenRechargePacks: () -> Unit = {},
+  showLevelControl: Boolean = true,
 ) {
   val cleanId = coinIdInput.filter { it.isDigit() }
   val isValidId = cleanId.length == 10
@@ -1605,6 +1618,7 @@ private fun AdminCoinTopUpCard(
         }
       }
 
+      if (showLevelControl) {
       HorizontalDivider(color = Color(0xFFE8ECF4))
 
       // Level Up / Down Section (10-digit ID)
@@ -1713,6 +1727,7 @@ private fun AdminCoinTopUpCard(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
           )
         }
+      }
       }
 
       HorizontalDivider(color = Color(0xFFE8ECF4))

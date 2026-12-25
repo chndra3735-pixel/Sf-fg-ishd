@@ -157,6 +157,89 @@ class VoiceAudioEngine(private val appContext: Context) {
       }
     }
 
+  private val tuningPrefs by lazy {
+    appContext.getSharedPreferences(MIC_TUNING_PREFS_NAME, Context.MODE_PRIVATE)
+  }
+
+  private val _micAudioTuning = MutableStateFlow(loadMicAudioTuningFromPrefs())
+  val micAudioTuning: StateFlow<MicAudioTuning> = _micAudioTuning.asStateFlow()
+
+  fun updateMicAudioTuning(tuning: MicAudioTuning) {
+    val sanitized = tuning.sanitized()
+    _micAudioTuning.value = sanitized
+    saveMicAudioTuningToPrefs(sanitized)
+    if (!isReleased && isAgoraConfigured) {
+      agoraScope.launch {
+        val engine = rtcEngine ?: return@launch
+        applyMicAudioTuningToEngine(engine, sanitized)
+        val policy = resolveAudioPublishPolicy(
+          isSeated = currentIsBroadcaster,
+          isMuted = currentBroadcasterMuted,
+          musicMixingActive = isMusicMixingActive,
+          micBoostPercent = sanitized.micBoostPercent,
+        )
+        runCatching { engine.adjustRecordingSignalVolume(policy.recordingSignalVolume) }
+      }
+    }
+  }
+
+  fun resetMicAudioTuning() {
+    updateMicAudioTuning(MicAudioTuning())
+  }
+
+  private fun applyMicAudioTuningToEngine(engine: RtcEngine, tuning: MicAudioTuning) {
+    val safe = tuning.sanitized()
+    val bass = safe.bassDb
+    val mid = safe.midDb
+    val treble = safe.trebleDb
+    runCatching {
+      engine.setLocalVoiceEqualization(Constants.AUDIO_EQUALIZATION_BAND_FREQUENCY.fromInt(0), bass)
+      engine.setLocalVoiceEqualization(Constants.AUDIO_EQUALIZATION_BAND_FREQUENCY.fromInt(1), bass)
+      engine.setLocalVoiceEqualization(Constants.AUDIO_EQUALIZATION_BAND_FREQUENCY.fromInt(2), bass)
+      engine.setLocalVoiceEqualization(Constants.AUDIO_EQUALIZATION_BAND_FREQUENCY.fromInt(3), (bass * 0.7f).toInt())
+      engine.setLocalVoiceEqualization(Constants.AUDIO_EQUALIZATION_BAND_FREQUENCY.fromInt(4), mid)
+      engine.setLocalVoiceEqualization(Constants.AUDIO_EQUALIZATION_BAND_FREQUENCY.fromInt(5), mid)
+      engine.setLocalVoiceEqualization(Constants.AUDIO_EQUALIZATION_BAND_FREQUENCY.fromInt(6), mid)
+      engine.setLocalVoiceEqualization(Constants.AUDIO_EQUALIZATION_BAND_FREQUENCY.fromInt(7), (treble * 0.8f).toInt())
+      engine.setLocalVoiceEqualization(Constants.AUDIO_EQUALIZATION_BAND_FREQUENCY.fromInt(8), treble)
+      engine.setLocalVoiceEqualization(Constants.AUDIO_EQUALIZATION_BAND_FREQUENCY.fromInt(9), treble)
+    }.onFailure { err ->
+      Log.w(TAG, "Agora EQ apply skipped: ${err.message}")
+    }
+    runCatching {
+      val preset = if (safe.echoEnabled) Constants.ROOM_ACOUSTICS_KTV else Constants.AUDIO_EFFECT_OFF
+      engine.setAudioEffectPreset(preset)
+    }.onFailure { err ->
+      Log.w(TAG, "Agora echo/reverb preset skipped: ${err.message}")
+    }
+  }
+
+  private fun loadMicAudioTuningFromPrefs(): MicAudioTuning {
+    return runCatching {
+      MicAudioTuning(
+        micBoostPercent = tuningPrefs.getInt(KEY_MIC_BOOST, 100),
+        bassDb = tuningPrefs.getInt(KEY_MIC_BASS, 0),
+        midDb = tuningPrefs.getInt(KEY_MIC_MID, 0),
+        trebleDb = tuningPrefs.getInt(KEY_MIC_TREBLE, 0),
+        echoEnabled = tuningPrefs.getBoolean(KEY_MIC_ECHO, false),
+        voicePriorityMax = tuningPrefs.getBoolean(KEY_MIC_PRIORITY_MAX, false),
+      ).sanitized()
+    }.getOrDefault(MicAudioTuning())
+  }
+
+  private fun saveMicAudioTuningToPrefs(tuning: MicAudioTuning) {
+    runCatching {
+      tuningPrefs.edit()
+        .putInt(KEY_MIC_BOOST, tuning.micBoostPercent)
+        .putInt(KEY_MIC_BASS, tuning.bassDb)
+        .putInt(KEY_MIC_MID, tuning.midDb)
+        .putInt(KEY_MIC_TREBLE, tuning.trebleDb)
+        .putBoolean(KEY_MIC_ECHO, tuning.echoEnabled)
+        .putBoolean(KEY_MIC_PRIORITY_MAX, tuning.voicePriorityMax)
+        .apply()
+    }
+  }
+
   private val rtcEventHandler = object : IRtcEngineEventHandler() {
     override fun onJoinChannelSuccess(channel: String?, uid: Int, elapsed: Int) {
       Log.d(TAG, "Agora joined channel=$channel uid=$uid")
@@ -398,11 +481,14 @@ class VoiceAudioEngine(private val appContext: Context) {
       } else {
         "Agora चैनल से जुड़ रहा है..."
       }
+      val tuning = _micAudioTuning.value.sanitized()
       val policy = resolveAudioPublishPolicy(
         isSeated = isBroadcaster,
         isMuted = isMuted,
         musicMixingActive = isMusicMixingActive,
+        micBoostPercent = tuning.micBoostPercent,
       )
+      applyMicAudioTuningToEngine(engine, tuning)
       engine.adjustRecordingSignalVolume(policy.recordingSignalVolume)
       engine.enableLocalAudio(policy.enableLocalAudio)
       engine.muteLocalAudioStream(policy.muteLocalAudioStream)
@@ -461,10 +547,12 @@ class VoiceAudioEngine(private val appContext: Context) {
   }
 
   private fun applyRoleAndMediaOptions(engine: RtcEngine, isSeated: Boolean, isMuted: Boolean) {
+    val tuning = _micAudioTuning.value.sanitized()
     val policy = resolveAudioPublishPolicy(
       isSeated = isSeated,
       isMuted = isMuted,
       musicMixingActive = isMusicMixingActive,
+      micBoostPercent = tuning.micBoostPercent,
     )
     val options = buildMediaOptions(
       isBroadcaster = isSeated,
@@ -475,6 +563,7 @@ class VoiceAudioEngine(private val appContext: Context) {
       if (policy.clientRoleBroadcaster) Constants.CLIENT_ROLE_BROADCASTER else Constants.CLIENT_ROLE_AUDIENCE
     )
     engine.updateChannelMediaOptions(options)
+    applyMicAudioTuningToEngine(engine, tuning)
     engine.adjustRecordingSignalVolume(policy.recordingSignalVolume)
     engine.enableLocalAudio(policy.enableLocalAudio)
     engine.muteLocalAudioStream(policy.muteLocalAudioStream)
@@ -1160,8 +1249,64 @@ class VoiceAudioEngine(private val appContext: Context) {
     val usesAiVoiceAgent: Boolean = false,
   )
 
+  data class MicAudioTuning(
+    val micBoostPercent: Int = 100,
+    val bassDb: Int = 0,
+    val midDb: Int = 0,
+    val trebleDb: Int = 0,
+    val echoEnabled: Boolean = false,
+    val voicePriorityMax: Boolean = false,
+  ) {
+    fun sanitized(): MicAudioTuning = copy(
+      micBoostPercent = micBoostPercent.coerceIn(MIN_MIC_BOOST_PERCENT, MAX_MIC_BOOST_PERCENT),
+      bassDb = bassDb.coerceIn(MIN_EQ_DB, MAX_EQ_DB),
+      midDb = midDb.coerceIn(MIN_EQ_DB, MAX_EQ_DB),
+      trebleDb = trebleDb.coerceIn(MIN_EQ_DB, MAX_EQ_DB),
+    )
+
+    companion object {
+      const val MIN_MIC_BOOST_PERCENT = 50
+      const val MAX_MIC_BOOST_PERCENT = 400
+      const val MIN_EQ_DB = -15
+      const val MAX_EQ_DB = 15
+
+      val NORMAL = MicAudioTuning()
+      val DEEP_BASS = MicAudioTuning(
+        micBoostPercent = 180,
+        bassDb = 10,
+        midDb = 1,
+        trebleDb = 2,
+        echoEnabled = false,
+        voicePriorityMax = false,
+      )
+      val CRYSTAL = MicAudioTuning(
+        micBoostPercent = 210,
+        bassDb = 2,
+        midDb = 5,
+        trebleDb = 10,
+        echoEnabled = false,
+        voicePriorityMax = false,
+      )
+      val PRO_BOOST = MicAudioTuning(
+        micBoostPercent = 350,
+        bassDb = 6,
+        midDb = 4,
+        trebleDb = 7,
+        echoEnabled = false,
+        voicePriorityMax = true,
+      )
+    }
+  }
+
   internal companion object {
     const val TAG = "VoiceAudioEngine"
+    const val MIC_TUNING_PREFS_NAME = "swarroom_mic_tuning"
+    const val KEY_MIC_BOOST = "mic_boost_percent"
+    const val KEY_MIC_BASS = "mic_bass_db"
+    const val KEY_MIC_MID = "mic_mid_db"
+    const val KEY_MIC_TREBLE = "mic_treble_db"
+    const val KEY_MIC_ECHO = "mic_echo_enabled"
+    const val KEY_MIC_PRIORITY_MAX = "mic_priority_max"
     const val VOICE_CHAT_MIN_BITRATE_KBPS = 16
     const val VOICE_CHAT_MAX_BITRATE_KBPS = 24
     const val VOICE_CHAT_TARGET_BITRATE_BPS = 20_000
@@ -1265,6 +1410,7 @@ class VoiceAudioEngine(private val appContext: Context) {
       isSeated: Boolean,
       isMuted: Boolean,
       musicMixingActive: Boolean,
+      micBoostPercent: Int = 100,
     ): AudioPublishPolicy {
       if (!isSeated) {
         return AudioPublishPolicy(
@@ -1278,12 +1424,16 @@ class VoiceAudioEngine(private val appContext: Context) {
       }
       val micUnmuted = !isMuted
       val shouldPublishAudio = micUnmuted || musicMixingActive
+      val safeBoost = micBoostPercent.coerceIn(
+        MicAudioTuning.MIN_MIC_BOOST_PERCENT,
+        MicAudioTuning.MAX_MIC_BOOST_PERCENT,
+      )
       return AudioPublishPolicy(
         clientRoleBroadcaster = true,
         publishMicrophoneTrack = shouldPublishAudio,
         enableLocalAudio = shouldPublishAudio,
         muteLocalAudioStream = !shouldPublishAudio,
-        recordingSignalVolume = if (micUnmuted) 100 else 0,
+        recordingSignalVolume = if (micUnmuted) safeBoost else 0,
         isMicCapturing = micUnmuted,
       )
     }

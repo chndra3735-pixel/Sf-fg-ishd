@@ -687,3 +687,17 @@ object SwarCatalogDefaults {
   }
 }
 
+@androidx.annotation.Keep
+@IgnoreExtraProperties
+data class RechargeAgentRecord(
+  val agentUid: String = "",
+  val numericId: String = "",
+  val displayName: String = "",
+  val avatarUrl: String = "",
+  val grantedByUid: String = "",
+  val role: String = "recharge_agent",
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+

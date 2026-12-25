@@ -33,6 +33,7 @@ import com.example.data.model.GiftCatalogItem
 import com.example.data.model.GiftEvent
 import com.example.data.model.LevelTierConfig
 import com.example.data.model.MomentPost
+import com.example.data.model.RechargeAgentRecord
 import com.example.data.model.RechargeScreenshotReceipt
 import com.example.data.model.RocketLaunchEvent
 import com.example.data.model.RocketTierConfig
@@ -229,6 +230,18 @@ class SwarRoomViewModel(
 
   private val _isRecordingSvipRecharge = MutableStateFlow(false)
   val isRecordingSvipRecharge: StateFlow<Boolean> = _isRecordingSvipRecharge.asStateFlow()
+
+  private val _protectedAdminUids = MutableStateFlow<Set<String>>(emptySet())
+  val protectedAdminUids: StateFlow<Set<String>> = _protectedAdminUids.asStateFlow()
+
+  private val _isRechargeAgent = MutableStateFlow(false)
+  val isRechargeAgent: StateFlow<Boolean> = _isRechargeAgent.asStateFlow()
+
+  private val _rechargeAgents = MutableStateFlow<List<RechargeAgentRecord>>(emptyList())
+  val rechargeAgents: StateFlow<List<RechargeAgentRecord>> = _rechargeAgents.asStateFlow()
+
+  private val _isUpdatingRechargeAgent = MutableStateFlow(false)
+  val isUpdatingRechargeAgent: StateFlow<Boolean> = _isUpdatingRechargeAgent.asStateFlow()
 
   private val _isClaimingSvipReward = MutableStateFlow(false)
   val isClaimingSvipReward: StateFlow<Boolean> = _isClaimingSvipReward.asStateFlow()
@@ -629,8 +642,19 @@ class SwarRoomViewModel(
   val isMicCapturing: StateFlow<Boolean> = audioEngine.isCapturing
   internal val activeAudioRoute: StateFlow<VoiceAudioEngine.AudioOutputRoute> = audioEngine.activeAudioRoute
 
+  val micAudioTuning: StateFlow<VoiceAudioEngine.MicAudioTuning> = audioEngine.micAudioTuning
+
   fun refreshAudioRouting() {
     audioEngine.refreshAudioRouting()
+  }
+
+  fun updateMicAudioTuning(tuning: VoiceAudioEngine.MicAudioTuning) {
+    audioEngine.updateMicAudioTuning(tuning)
+  }
+
+  fun resetMicAudioTuning() {
+    audioEngine.resetMicAudioTuning()
+    _events.tryEmit("माइक आवाज़ सेटिंग डिफ़ॉल्ट पर रीसेट हो गई।")
   }
 
   private val musicTreePrefs by lazy {
@@ -848,8 +872,26 @@ class SwarRoomViewModel(
 
     if (isAdminUser) {
       viewModelScope.launch {
+        runCatching { repository.registerCurrentAdminUid() }
         runCatching { repository.purgeExpiredActivityLogs() }
       }
+      viewModelScope.launch {
+        repository.observeRechargeAgentsAsAdmin()
+          .catch { emit(emptyList()) }
+          .collect { _rechargeAgents.value = it }
+      }
+    }
+    viewModelScope.launch {
+      repository.observeProtectedAdminUids()
+        .catch { emit(emptySet()) }
+        .collect { uids ->
+          _protectedAdminUids.value = if (isAdminUser) uids + currentUserId else uids
+        }
+    }
+    viewModelScope.launch {
+      repository.observeIsRechargeAgent()
+        .catch { emit(false) }
+        .collect { _isRechargeAgent.value = it }
     }
 
     // Observe claimed level rewards & auto-award newly unlocked level coins once per tier
@@ -1180,7 +1222,7 @@ class SwarRoomViewModel(
       activeRoomKickLogs.collect { logs ->
         val room = activeRoom.value ?: return@collect
         val activeId = _activeRoomId.value ?: return@collect
-        if (room.id != activeId || room.ownerId == currentUserId) return@collect
+        if (room.id != activeId || room.ownerId == currentUserId || isAdminUser) return@collect
         val kickLog = logs.firstOrNull { log ->
           log.id.isNotBlank() &&
             log.roomId == activeId &&
@@ -1610,11 +1652,13 @@ class SwarRoomViewModel(
           _events.tryEmit(msg)
           return@launch
         }
-        val isKicked = repository.isUserKickedFromRoom(room.id, currentUserId)
-        if (isKicked) {
-          leaveActiveRoom(skipListenerDecrement = true)
-          _events.tryEmit("आपको इस रूम से किक आउट किया गया है — जब तक रूम मालिक आपको किक आउट से नहीं निकालते, आप प्रवेश नहीं कर सकते।")
-          return@launch
+        if (!isAdminUser) {
+          val isKicked = repository.isUserKickedFromRoom(room.id, currentUserId)
+          if (isKicked) {
+            leaveActiveRoom(skipListenerDecrement = true)
+            _events.tryEmit("आपको इस रूम से किक आउट किया गया है — जब तक रूम मालिक आपको किक आउट से नहीं निकालते, आप प्रवेश नहीं कर सकते।")
+            return@launch
+          }
         }
       }
       if (_activeRoomId.value != roomId || activeRoomVisitToken != visitToken) return@launch
@@ -2121,7 +2165,12 @@ class SwarRoomViewModel(
       toggleMic(hasAudioPermission, onNeedAudioPermission)
       return
     }
-    if (!isModerator(room) || seat.occupantUid == room.ownerId) return
+    if (!isModerator(room) || seat.occupantUid == room.ownerId || seat.occupantUid in _protectedAdminUids.value) {
+      if (seat.occupantUid in _protectedAdminUids.value) {
+        _events.tryEmit("सुपर एडमिन को म्यूट नहीं किया जा सकता।")
+      }
+      return
+    }
     val nextMuted = !seat.isMuted
     viewModelScope.launch {
       repository.updateSeatAudioState(
@@ -2151,9 +2200,18 @@ class SwarRoomViewModel(
   ) {
     val room = activeRoom.value ?: return
     recordRoomUserActivity()
-    if (!isModerator(room) || targetUid.isBlank() || targetUid == currentUserId) return
-    if (targetUid == room.ownerId) {
-      _events.tryEmit("रूम होस्ट को किक आउट नहीं किया जा सकता।")
+    if (!isRoomKickTargetAllowed(
+        isActorModerator = isModerator(room),
+        actorUid = currentUserId,
+        roomOwnerId = room.ownerId,
+        targetUid = targetUid,
+        protectedAdminUids = _protectedAdminUids.value,
+      )
+    ) {
+      when {
+        targetUid == room.ownerId -> _events.tryEmit("रूम ओनर को किक आउट नहीं किया जा सकता।")
+        targetUid in _protectedAdminUids.value -> _events.tryEmit("सुपर एडमिन को किसी भी रूम से किक आउट नहीं किया जा सकता।")
+      }
       return
     }
     val actorProfile = currentProfileOrDefault()
@@ -2161,6 +2219,10 @@ class SwarRoomViewModel(
     val seatHint = activeRoomSeats.value.firstOrNull { it.occupantUid == targetUid }?.seatIndex?.toInt()
     val safeTargetName = targetName.ifBlank { "सदस्य" }
     viewModelScope.launch {
+      if (repository.isAdminUid(targetUid)) {
+        _events.tryEmit("सुपर एडमिन को किसी भी रूम से किक आउट नहीं किया जा सकता।")
+        return@launch
+      }
       repository.vacateUserSeatsInRoom(room.id, seatHint, targetUid = targetUid)
       runCatching { repository.removeRoomPresence(room.id, targetUid) }
       runCatching { repository.deleteUserJoinMessagesInRoom(room.id, targetUid) }
@@ -3037,9 +3099,60 @@ class SwarRoomViewModel(
     }
   }
 
-  fun lookupAdminCoinTargetPreview(numericId: String) {
+  private fun canPerformRechargeAction(): Boolean = isAdminUser || _isRechargeAgent.value
+
+  fun grantRechargeAgentByNumericId(numericId: String) {
     if (!isAdminUser) {
-      _events.tryEmit("केवल एडमिन ही यूज़र वॉलेट देख सकते हैं।")
+      _events.tryEmit("केवल सुपर एडमिन ही रिचार्ज एजेंट जोड़ सकते हैं।")
+      return
+    }
+    val cleanId = numericId.filter { it.isDigit() }
+    if (cleanId.length != 10) {
+      _events.tryEmit("कृपया सही 10 अंकों की यूज़र ID दर्ज करें।")
+      return
+    }
+    if (_isUpdatingRechargeAgent.value) return
+    viewModelScope.launch {
+      _isUpdatingRechargeAgent.value = true
+      try {
+        repository.grantRechargeAgentByNumericId(cleanId)
+          .onSuccess { record ->
+            _events.tryEmit("${record.displayName} (ID: ${record.numericId}) को केवल रिचार्ज करने का एक्सेस दिया गया!")
+          }
+          .onFailure { err ->
+            _events.tryEmit(err.message ?: "रिचार्ज एजेंट जोड़ने में त्रुटि हुई।")
+          }
+      } finally {
+        _isUpdatingRechargeAgent.value = false
+      }
+    }
+  }
+
+  fun revokeRechargeAgent(agentUid: String) {
+    if (!isAdminUser) {
+      _events.tryEmit("केवल सुपर एडमिन ही रिचार्ज एजेंट हटा सकते हैं।")
+      return
+    }
+    if (_isUpdatingRechargeAgent.value) return
+    viewModelScope.launch {
+      _isUpdatingRechargeAgent.value = true
+      try {
+        repository.revokeRechargeAgent(agentUid)
+          .onSuccess {
+            _events.tryEmit("रिचार्ज एजेंट एक्सेस हटा दिया गया।")
+          }
+          .onFailure { err ->
+            _events.tryEmit(err.message ?: "एजेंट हटाने में त्रुटि हुई।")
+          }
+      } finally {
+        _isUpdatingRechargeAgent.value = false
+      }
+    }
+  }
+
+  fun lookupAdminCoinTargetPreview(numericId: String) {
+    if (!canPerformRechargeAction()) {
+      _events.tryEmit("केवल एडमिन या रिचार्ज एजेंट ही यूज़र वॉलेट देख सकते हैं।")
       return
     }
     val cleanId = numericId.filter { it.isDigit() }
@@ -3062,8 +3175,8 @@ class SwarRoomViewModel(
     numericId: String,
     rawAmount: String,
   ) {
-    if (!isAdminUser) {
-      _events.tryEmit("केवल एडमिन ही कोइंस जोड़ सकते हैं।")
+    if (!canPerformRechargeAction()) {
+      _events.tryEmit("केवल एडमिन या रिचार्ज एजेंट ही कोइंस जोड़ सकते हैं।")
       return
     }
     val cleanId = numericId.filter { it.isDigit() }
@@ -3144,8 +3257,8 @@ class SwarRoomViewModel(
     rawBonusCoins: String = "0",
     note: String = "",
   ) {
-    if (!isAdminUser) {
-      _events.tryEmit("केवल एडमिन ही असली ₹ रीचार्ज (SVIP) क्रेडिट कर सकते हैं।")
+    if (!canPerformRechargeAction()) {
+      _events.tryEmit("केवल एडमिन या रिचार्ज एजेंट ही असली ₹ रीचार्ज (SVIP) क्रेडिट कर सकते हैं।")
       return
     }
     val cleanId = numericId.filter { it.isDigit() }
@@ -4839,8 +4952,8 @@ class SwarRoomViewModel(
     numericId: String,
     pack: com.example.data.model.WalletRechargePack,
   ) {
-    if (!isAdminUser) {
-      _events.tryEmit("केवल एडमिन ही यूज़र्स को रिचार्ज पैक क्रेडिट कर सकते हैं।")
+    if (!canPerformRechargeAction()) {
+      _events.tryEmit("केवल एडमिन या रिचार्ज एजेंट ही यूज़र्स को रिचार्ज पैक क्रेडिट कर सकते हैं।")
       return
     }
     val cleanId = numericId.filter { it.isDigit() }
@@ -5171,6 +5284,19 @@ class SwarRoomViewModel(
       } else {
         createdMs >= joinedAtLocalMs - 300_000L
       }
+    }
+    fun isRoomKickTargetAllowed(
+      isActorModerator: Boolean,
+      actorUid: String,
+      roomOwnerId: String,
+      targetUid: String,
+      protectedAdminUids: Set<String>,
+    ): Boolean {
+      if (!isActorModerator) return false
+      if (targetUid.isBlank() || targetUid == actorUid) return false
+      if (targetUid == roomOwnerId) return false
+      if (targetUid in protectedAdminUids) return false
+      return true
     }
   }
 }

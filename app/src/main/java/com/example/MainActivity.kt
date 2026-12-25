@@ -360,10 +360,8 @@ fun SwarRoomAppRoot(
   val user = currentUser
   if (user == null) {
     Box(modifier = Modifier.fillMaxSize()) {
-      GuestPreviewSwarRoomApp(
-        isSupabaseConfigured = remember(context) {
-          SupabaseStorageRepository(context.applicationContext).isConfigured()
-        },
+      com.example.ui.auth.AuthScreen(
+        onAuthSuccess = {},
       )
       if (pendingSharedReceipt != null) {
         Surface(
@@ -618,6 +616,11 @@ private fun AuthenticatedSwarRoomApp(
   val lastUploadedReceipt by viewModel.lastUploadedReceipt.collectAsStateWithLifecycle()
   val myReceivedGifts by viewModel.myReceivedGifts.collectAsStateWithLifecycle()
   val userReceivedGiftsMap by viewModel.userReceivedGiftsMap.collectAsStateWithLifecycle()
+  val protectedAdminUids by viewModel.protectedAdminUids.collectAsStateWithLifecycle()
+  val isRechargeAgent by viewModel.isRechargeAgent.collectAsStateWithLifecycle()
+  val rechargeAgents by viewModel.rechargeAgents.collectAsStateWithLifecycle()
+  val isUpdatingRechargeAgent by viewModel.isUpdatingRechargeAgent.collectAsStateWithLifecycle()
+  val micAudioTuning by viewModel.micAudioTuning.collectAsStateWithLifecycle()
   var showShareSheetUploadDialog by remember { mutableStateOf(false) }
 
   var currentTab by remember { mutableStateOf(MainTab.ROOMS) }
@@ -1071,6 +1074,10 @@ private fun AuthenticatedSwarRoomApp(
         },
         myReceivedGifts = myReceivedGifts,
         userReceivedGiftsMap = userReceivedGiftsMap,
+        protectedAdminUids = protectedAdminUids,
+        micAudioTuning = micAudioTuning,
+        onUpdateMicAudioTuning = { tuning -> viewModel.updateMicAudioTuning(tuning) },
+        onResetMicAudioTuning = { viewModel.resetMicAudioTuning() },
       )
       }
       SnackbarHost(
@@ -1374,6 +1381,11 @@ private fun AuthenticatedSwarRoomApp(
             viewModel.deleteRechargeReceiptAsAdmin(receipt)
           },
           receivedGifts = myReceivedGifts,
+          isRechargeAgent = isRechargeAgent,
+          rechargeAgents = rechargeAgents,
+          isUpdatingRechargeAgent = isUpdatingRechargeAgent,
+          onGrantRechargeAgentById = { id -> viewModel.grantRechargeAgentByNumericId(id) },
+          onRevokeRechargeAgent = { uid -> viewModel.revokeRechargeAgent(uid) },
         )
       }
 

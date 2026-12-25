@@ -5548,4 +5548,110 @@ class ExampleRobolectricTest {
       composeTestRule.mainClock.autoAdvance = true
     }
   }
+
+  @Test
+  fun `recharge agent only dialog shows recharge controls and hides admin level or audit controls`() {
+    var lookedUpId = ""
+    composeTestRule.setContent {
+      SwarRoomTheme {
+        com.example.ui.components.RechargeAgentOnlyDialog(
+          isGrantingCoins = false,
+          isRecordingSvipRecharge = false,
+          lastCoinGrantSummary = null,
+          onLookupCoinTargetById = { lookedUpId = it },
+          onGrantCoinsById = { _, _ -> },
+          onRecordSvipRechargeById = { _, _, _ -> },
+          onAdminRechargeWalletPack = { _, _ -> },
+          onDismiss = {},
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("recharge_agent_only_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("admin_coin_topup_card").assertExists()
+    composeTestRule.onNodeWithTag("audit_coin_grant_button").assertExists()
+    // Level editing, reset, and audit list must NOT be exposed to recharge-only agents
+    composeTestRule.onNodeWithTag("audit_level_input").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("audit_level_set_button").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("audit_fresh_start_header_button").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("audit_users_lazy_list").assertDoesNotExist()
+
+    composeTestRule.onNodeWithTag("audit_coin_id_input").performTextInput("1234567890")
+    composeTestRule.onNodeWithTag("audit_coin_lookup_button").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals("1234567890", lookedUpId)
+  }
+
+  @Test
+  fun `admin recharge agents card grants and revokes by 10 digit id`() {
+    var grantedId = ""
+    var revokedUid = ""
+    val sampleAgents = listOf(
+      com.example.data.model.RechargeAgentRecord(
+        agentUid = "agent_u1",
+        numericId = "9876543210",
+        displayName = "Rahul Agent",
+      ),
+    )
+    composeTestRule.setContent {
+      SwarRoomTheme {
+        com.example.ui.components.AdminRechargeAgentsCard(
+          agents = sampleAgents,
+          isUpdating = false,
+          onGrantAgentById = { grantedId = it },
+          onRevokeAgent = { revokedUid = it },
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("admin_recharge_agents_card").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("admin_recharge_agent_id_input").performTextInput("1122334455")
+    composeTestRule.onNodeWithTag("admin_grant_recharge_agent_button").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals("1122334455", grantedId)
+
+    composeTestRule.onNodeWithTag("admin_revoke_agent_9876543210").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals("agent_u1", revokedUid)
+  }
+
+  @Test
+  fun `mic audio tuning sheet renders bass treble boost echo and pro preset`() {
+    var updatedTuning = com.example.audio.VoiceAudioEngine.MicAudioTuning()
+    var resetCalled = false
+    composeTestRule.setContent {
+      SwarRoomTheme {
+        com.example.ui.components.MicAudioTuningContent(
+          tuning = updatedTuning,
+          onUpdateTuning = { updatedTuning = it },
+          onResetTuning = { resetCalled = true },
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("mic_tuning_sheet_content").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("mic_slider_boost").assertExists()
+    composeTestRule.onNodeWithTag("mic_slider_bass").assertExists()
+    composeTestRule.onNodeWithTag("mic_slider_mid").assertExists()
+    composeTestRule.onNodeWithTag("mic_slider_treble").assertExists()
+    composeTestRule.onNodeWithTag("mic_tuning_pro_boost_switch").performClick()
+    composeTestRule.waitForIdle()
+    assertTrue(updatedTuning.voicePriorityMax)
+    assertEquals(350, updatedTuning.micBoostPercent)
+
+    composeTestRule.onNodeWithTag("mic_tuning_reset_button").performClick()
+    composeTestRule.waitForIdle()
+    assertTrue(resetCalled)
+  }
+
+  @Test
+  fun `auth screen renders google sign in button on landing page`() {
+    composeTestRule.setContent {
+      SwarRoomTheme {
+        com.example.ui.auth.AuthScreen(onAuthSuccess = {})
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("google_sign_in_button").performScrollTo().assertIsDisplayed()
+  }
 }

@@ -2321,4 +2321,94 @@ class ExampleUnitTest {
     assertEquals("ID: 482910", SwarUserIdentity.publicRoomIdLabel("482910", "room_abc123456"))
     assertEquals("ID: 123456", SwarUserIdentity.publicRoomIdLabel("", "room_abc123456"))
   }
+
+  @Test
+  fun micAudioTuning_clampsBounds_andAppliesProBoostToPublishPolicy() {
+    val clamped = com.example.audio.VoiceAudioEngine.MicAudioTuning(
+      micBoostPercent = 999,
+      bassDb = 40,
+      midDb = -30,
+      trebleDb = 25,
+    ).sanitized()
+    assertEquals(400, clamped.micBoostPercent)
+    assertEquals(15, clamped.bassDb)
+    assertEquals(-15, clamped.midDb)
+    assertEquals(15, clamped.trebleDb)
+
+    val pro = com.example.audio.VoiceAudioEngine.MicAudioTuning.PRO_BOOST
+    assertTrue(pro.voicePriorityMax)
+    assertEquals(350, pro.micBoostPercent)
+    assertTrue(pro.bassDb > 0 && pro.trebleDb > 0)
+
+    val policy = com.example.audio.VoiceAudioEngine.resolveAudioPublishPolicy(
+      isSeated = true,
+      isMuted = false,
+      musicMixingActive = false,
+      micBoostPercent = pro.micBoostPercent,
+    )
+    assertEquals(350, policy.recordingSignalVolume)
+
+    val mutedPolicy = com.example.audio.VoiceAudioEngine.resolveAudioPublishPolicy(
+      isSeated = true,
+      isMuted = true,
+      musicMixingActive = true,
+      micBoostPercent = pro.micBoostPercent,
+    )
+    assertEquals(0, mutedPolicy.recordingSignalVolume)
+  }
+
+  @Test
+  fun isRoomKickTargetAllowed_protectsSuperAdminAndRoomOwnerFromManagers() {
+    val admins = setOf("admin_uid_1")
+    // Manager cannot kick room owner
+    assertFalse(
+      SwarRoomViewModel.isRoomKickTargetAllowed(
+        isActorModerator = true,
+        actorUid = "manager_1",
+        roomOwnerId = "owner_1",
+        targetUid = "owner_1",
+        protectedAdminUids = admins,
+      ),
+    )
+    // Owner cannot kick super admin
+    assertFalse(
+      SwarRoomViewModel.isRoomKickTargetAllowed(
+        isActorModerator = true,
+        actorUid = "owner_1",
+        roomOwnerId = "owner_1",
+        targetUid = "admin_uid_1",
+        protectedAdminUids = admins,
+      ),
+    )
+    // Manager cannot kick super admin
+    assertFalse(
+      SwarRoomViewModel.isRoomKickTargetAllowed(
+        isActorModerator = true,
+        actorUid = "manager_1",
+        roomOwnerId = "owner_1",
+        targetUid = "admin_uid_1",
+        protectedAdminUids = admins,
+      ),
+    )
+    // Manager CAN kick regular member
+    assertTrue(
+      SwarRoomViewModel.isRoomKickTargetAllowed(
+        isActorModerator = true,
+        actorUid = "manager_1",
+        roomOwnerId = "owner_1",
+        targetUid = "member_9",
+        protectedAdminUids = admins,
+      ),
+    )
+    // Regular user cannot kick anyone
+    assertFalse(
+      SwarRoomViewModel.isRoomKickTargetAllowed(
+        isActorModerator = false,
+        actorUid = "member_1",
+        roomOwnerId = "owner_1",
+        targetUid = "member_9",
+        protectedAdminUids = admins,
+      ),
+    )
+  }
 }

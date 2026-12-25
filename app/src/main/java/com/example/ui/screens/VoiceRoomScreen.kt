@@ -83,6 +83,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonRemove
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.AlertDialog
@@ -430,6 +431,10 @@ fun VoiceRoomScreen(
   onUploadPaymentScreenshot: ((Uri, WalletRechargePack?) -> Unit)? = null,
   myReceivedGifts: List<GiftEvent> = emptyList(),
   userReceivedGiftsMap: Map<String, List<GiftEvent>> = emptyMap(),
+  protectedAdminUids: Set<String> = emptySet(),
+  micAudioTuning: com.example.audio.VoiceAudioEngine.MicAudioTuning = com.example.audio.VoiceAudioEngine.MicAudioTuning(),
+  onUpdateMicAudioTuning: (com.example.audio.VoiceAudioEngine.MicAudioTuning) -> Unit = {},
+  onResetMicAudioTuning: () -> Unit = {},
 ) {
   val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
   val coroutineScope = rememberCoroutineScope()
@@ -515,6 +520,7 @@ fun VoiceRoomScreen(
   var showEmojiPanel by remember { mutableStateOf(false) }
   var showGiftPanel by remember { mutableStateOf(false) }
   var showSettingsDialog by remember { mutableStateOf(false) }
+  var showMicTuningSheet by remember { mutableStateOf(false) }
   var showBlockedUsersDialog by remember { mutableStateOf(false) }
   var showRocketDetailsDialog by remember { mutableStateOf(false) }
   var selectedSeatForSheet by remember { mutableStateOf<RoomSeat?>(null) }
@@ -756,6 +762,10 @@ fun VoiceRoomScreen(
             showSettingsDialog = true
           }
         },
+        onOpenMicAudioTuning = {
+          coroutineScope.launch { drawerState.close() }
+          showMicTuningSheet = true
+        },
         onLeaveRoom = {
           coroutineScope.launch { drawerState.close() }
           onLeaveRoom()
@@ -989,6 +999,20 @@ fun VoiceRoomScreen(
           Spacer(modifier = Modifier.width(6.dp))
         }
 
+        IconButton(
+          onClick = { showMicTuningSheet = true },
+          modifier = Modifier.testTag("room_mic_tuning_button"),
+        ) {
+          Icon(
+            Icons.Filled.Tune,
+            contentDescription = "माइक आवाज़ सेटिंग (Bass • Treble • Boost)",
+            tint = if (micAudioTuning.voicePriorityMax || micAudioTuning.micBoostPercent > 100 || micAudioTuning.bassDb != 0 || micAudioTuning.trebleDb != 0 || micAudioTuning.echoEnabled) {
+              SwarGold
+            } else {
+              Color.White
+            },
+          )
+        }
         if (isModerator) {
           IconButton(
             onClick = { showSettingsDialog = true },
@@ -2325,8 +2349,11 @@ fun VoiceRoomScreen(
             }
           }
         } else {
-          // Other User Bottom Controls: Host & Managers can Kick Out / Mute / Lock Seat (never Owner)
-          val canModerateTarget = isModerator && profileTarget.uid != room.ownerId && profileTarget.uid != currentUserId
+          // Other User Bottom Controls: Host & Managers can Kick Out / Mute / Lock Seat (never Owner or Super Admin)
+          val canModerateTarget = isModerator &&
+            profileTarget.uid != room.ownerId &&
+            profileTarget.uid != currentUserId &&
+            profileTarget.uid !in protectedAdminUids
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2577,7 +2604,20 @@ fun VoiceRoomScreen(
       onPlayScannedMusicTrack = onPlayScannedMusicTrack,
       onPlayNextMusic = onPlayNextMusic,
       onPlayPreviousMusic = onPlayPreviousMusic,
+      onOpenMicAudioTuning = {
+        showSettingsDialog = false
+        showMicTuningSheet = true
+      },
       onDismiss = { showSettingsDialog = false },
+    )
+  }
+
+  if (showMicTuningSheet) {
+    com.example.ui.components.MicAudioTuningSheet(
+      tuning = micAudioTuning,
+      onUpdateTuning = onUpdateMicAudioTuning,
+      onResetTuning = onResetMicAudioTuning,
+      onDismiss = { showMicTuningSheet = false },
     )
   }
 
@@ -2771,6 +2811,7 @@ private fun RoomParticipantsDrawerSheet(
   blockedUsersCount: Int = 0,
   onOpenBlockedUsers: () -> Unit = {},
   onOpenSettings: () -> Unit,
+  onOpenMicAudioTuning: () -> Unit = {},
   onLeaveRoom: () -> Unit,
   onClose: () -> Unit,
 ) {
@@ -3098,6 +3139,19 @@ private fun RoomParticipantsDrawerSheet(
           Spacer(modifier = Modifier.width(6.dp))
           Text("ब्लॉक लिस्ट ($blockedUsersCount) • अनब्लॉक करें", color = Color.White)
         }
+      }
+
+      OutlinedButton(
+        onClick = onOpenMicAudioTuning,
+        border = androidx.compose.foundation.BorderStroke(1.dp, SwarCyan.copy(alpha = 0.7f)),
+        modifier = Modifier
+          .fillMaxWidth()
+          .minimumInteractiveComponentSize()
+          .testTag("drawer_mic_tuning_button"),
+      ) {
+        Icon(Icons.Filled.Tune, contentDescription = null, tint = SwarCyan, modifier = Modifier.size(18.dp))
+        Spacer(modifier = Modifier.width(6.dp))
+        Text("माइक आवाज़ सेटिंग (Bass • Treble • Boost)", color = SwarCyan, fontWeight = FontWeight.Bold)
       }
 
       Row(

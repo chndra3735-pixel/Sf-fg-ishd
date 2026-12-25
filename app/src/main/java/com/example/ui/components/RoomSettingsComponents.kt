@@ -120,6 +120,7 @@ fun RoomSettingsSheet(
   onDismiss: () -> Unit,
   isManager: Boolean = false,
   onRemoveKickLog: (RoomKickLog) -> Unit = {},
+  onOpenMicAudioTuning: (() -> Unit)? = null,
 ) {
   val context = LocalContext.current
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -572,6 +573,30 @@ fun RoomSettingsSheet(
             onCheckedChange = { onToggleMonitorLoopback() },
             modifier = Modifier.testTag("room_settings_echo_switch"),
           )
+        }
+        if (onOpenMicAudioTuning != null) {
+          OutlinedButton(
+            onClick = onOpenMicAudioTuning,
+            border = BorderStroke(1.dp, SwarCyan.copy(alpha = 0.65f)),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+              .fillMaxWidth()
+              .minimumInteractiveComponentSize()
+              .testTag("room_settings_mic_tuning_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.Tune,
+              contentDescription = null,
+              tint = SwarCyan,
+              modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+              text = "माइक आवाज़ सेटिंग (Bass • Treble • Boost)",
+              color = SwarCyan,
+              fontWeight = FontWeight.Bold,
+            )
+          }
         }
       }
 

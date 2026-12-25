@@ -24,6 +24,17 @@ service cloud.firestore {
       );
     }
 
+    function isProtectedAdminUid(uid) {
+      return uid is string &&
+             isValidId(uid) &&
+             exists(/databases/$(database)/documents/admins/$(uid));
+    }
+
+    function isRechargeAgent() {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/recharge_agents/$(request.auth.uid));
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -163,6 +174,12 @@ service cloud.firestore {
 
     function isValidAdminUserUpdate(prev, next) {
       return next.diff(prev).affectedKeys().hasOnly(['coins', 'hp', 'svipLevel', 'svipCycleRechargeInr', 'svipCycleStartMs', 'svipCycleEndMs', 'svipTotalRechargeInr', 'updatedAt']) &&
+             (!('coins' in next.diff(prev).affectedKeys()) || next.coins >= prev.coins) &&
+             (!('svipTotalRechargeInr' in next.diff(prev).affectedKeys()) || next.svipTotalRechargeInr >= prev.get('svipTotalRechargeInr', 0));
+    }
+
+    function isValidRechargeAgentUserUpdate(prev, next) {
+      return next.diff(prev).affectedKeys().hasOnly(['coins', 'svipLevel', 'svipCycleRechargeInr', 'svipCycleStartMs', 'svipCycleEndMs', 'svipTotalRechargeInr', 'updatedAt']) &&
              (!('coins' in next.diff(prev).affectedKeys()) || next.coins >= prev.coins) &&
              (!('svipTotalRechargeInr' in next.diff(prev).affectedKeys()) || next.svipTotalRechargeInr >= prev.get('svipTotalRechargeInr', 0));
     }
@@ -478,7 +495,8 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt && (
                          (request.auth.uid == userId && isValidSelfUserUpdate(existing(), incoming())) ||
                          isValidCrossUserDiamondGiftUpdate(userId, existing(), incoming()) ||
-                         (isAdmin() && isValidAdminUserUpdate(existing(), incoming()))
+                         (isAdmin() && isValidAdminUserUpdate(existing(), incoming())) ||
+                         (isRechargeAgent() && isValidRechargeAgentUserUpdate(existing(), incoming()))
                        ) &&
                        isValidUserProfile(incoming());
 
@@ -549,9 +567,11 @@ service cloud.firestore {
                          incoming().isRoomPublic == existing().isRoomPublic &&
                          incoming().seatIndex == existing().seatIndex && (
                            (existing().roomOwnerId == request.auth.uid &&
+                            (existing().occupantUid == '' || existing().occupantUid == request.auth.uid || !isProtectedAdminUid(existing().occupantUid)) &&
                             incoming().diff(existing()).affectedKeys().hasOnly(['occupantUid', 'occupantName', 'occupantAvatarUrl', 'isLocked', 'isMuted', 'isSpeaking', 'updatedAt'])) ||
                            (isRoomManager(roomId) &&
                             existing().occupantUid != existing().roomOwnerId &&
+                            !isProtectedAdminUid(existing().occupantUid) &&
                             (incoming().occupantUid == existing().occupantUid || incoming().occupantUid == '') &&
                             incoming().diff(existing()).affectedKeys().hasOnly(['occupantUid', 'occupantName', 'occupantAvatarUrl', 'isLocked', 'isMuted', 'isSpeaking', 'updatedAt'])) ||
                            (existing().isRoomPublic == true &&
@@ -637,9 +657,10 @@ service cloud.firestore {
                          isValidId(presenceUserId) &&
                          (isAdmin() ||
                           request.auth.uid == presenceUserId ||
-                          existing().roomOwnerId == request.auth.uid ||
-                          get(/databases/$(database)/documents/rooms/$(roomId)).data.ownerId == request.auth.uid ||
-                          (isRoomManager(roomId) && presenceUserId != existing().roomOwnerId));
+                          (!isProtectedAdminUid(presenceUserId) &&
+                           (existing().roomOwnerId == request.auth.uid ||
+                            get(/databases/$(database)/documents/rooms/$(roomId)).data.ownerId == request.auth.uid ||
+                            (isRoomManager(roomId) && presenceUserId != existing().roomOwnerId))));
       }
 
       // 2d. Immutable Room Kick Audit Logs (Owner/Manager writes; room members & managers observe kicks)
@@ -656,6 +677,7 @@ service cloud.firestore {
                          incoming().actorUid == request.auth.uid &&
                          exists(/databases/$(database)/documents/rooms/$(roomId)) &&
                          incoming().targetUid != roomDocData(roomId).ownerId &&
+                         !isProtectedAdminUid(incoming().targetUid) &&
                          incoming().keys().hasAll(['roomId', 'roomOwnerId', 'isRoomPublic', 'actorUid', 'actorNumericId', 'actorName', 'actorAvatarUrl', 'actorRole', 'targetUid', 'targetNumericId', 'targetName', 'targetAvatarUrl', 'reason', 'kickedAtMs', 'createdAt']) &&
                          incoming().keys().hasOnly(['roomId', 'roomOwnerId', 'isRoomPublic', 'actorUid', 'actorNumericId', 'actorName', 'actorAvatarUrl', 'actorRole', 'targetUid', 'targetNumericId', 'targetName', 'targetAvatarUrl', 'reason', 'kickedAtMs', 'createdAt']) &&
                          isValidRoomKickLog(incoming()) &&
@@ -1309,11 +1331,11 @@ service cloud.firestore {
 
     match /svip_recharges/{rechargeId} {
       allow get: if isSignedIn() && isValidId(rechargeId) &&
-                    (isAdmin() || resource == null || resource.data.userId == request.auth.uid);
+                    (isAdmin() || resource == null || resource.data.userId == request.auth.uid || resource.data.actorUid == request.auth.uid);
       allow list: if isSignedIn() &&
-                     (isAdmin() || resource.data.userId == request.auth.uid);
+                     (isAdmin() || resource.data.userId == request.auth.uid || resource.data.actorUid == request.auth.uid);
 
-      allow create: if isAdmin() &&
+      allow create: if (isAdmin() || isRechargeAgent()) &&
                        isValidId(rechargeId) &&
                        incoming().actorUid == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'numericId', 'displayName', 'amountInr', 'bonusCoinsGranted', 'previousSvipLevel', 'newSvipLevel', 'cycleStartMs', 'cycleEndMs', 'actorUid', 'note', 'createdAt']) &&
@@ -1367,6 +1389,48 @@ service cloud.firestore {
                        isValidRechargeReceipt(incoming());
 
       allow delete: if isAdmin() && isValidId(receiptId);
+    }
+
+    // 22. Super Admin UID Registry (for cross-room kick-out immunity & RBAC lookup)
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && isValidId(adminUid);
+      allow list: if isSignedIn();
+      allow create, update: if isSignedIn() &&
+                               isValidId(adminUid) &&
+                               request.auth.uid == adminUid &&
+                               hasVerifiedAuthEmail() &&
+                               request.auth.token.email.lower() == 'chndra3735@gmail.com' &&
+                               incoming().keys().hasAll(['uid', 'role', 'updatedAt']) &&
+                               incoming().keys().hasOnly(['uid', 'role', 'updatedAt']) &&
+                               incoming().uid == request.auth.uid &&
+                               incoming().role == 'super_admin' &&
+                               isValidTimestamp(incoming().updatedAt);
+      allow delete: if false;
+    }
+
+    // 23. Delegated Recharge-Only Agents (granted exclusively by Super Admin)
+    function isValidRechargeAgent(data) {
+      return data.agentUid is string && data.agentUid.size() >= 1 && data.agentUid.size() <= 128 &&
+             data.numericId is string && data.numericId.matches('^[0-9]{10}$') &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40 &&
+             data.avatarUrl is string && data.avatarUrl.size() <= 600 &&
+             data.grantedByUid is string && data.grantedByUid.size() >= 1 && data.grantedByUid.size() <= 128 &&
+             data.role == 'recharge_agent' &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /recharge_agents/{agentUid} {
+      allow get: if isSignedIn() && isValidId(agentUid) && (isAdmin() || request.auth.uid == agentUid);
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() &&
+                               isValidId(agentUid) &&
+                               incoming().agentUid == agentUid &&
+                               incoming().grantedByUid == request.auth.uid &&
+                               incoming().keys().hasAll(['agentUid', 'numericId', 'displayName', 'avatarUrl', 'grantedByUid', 'role', 'createdAt', 'updatedAt']) &&
+                               incoming().keys().hasOnly(['agentUid', 'numericId', 'displayName', 'avatarUrl', 'grantedByUid', 'role', 'createdAt', 'updatedAt']) &&
+                               isValidRechargeAgent(incoming());
+      allow delete: if isAdmin() && isValidId(agentUid);
     }
   }
 }

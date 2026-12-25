@@ -19,7 +19,9 @@ import com.example.data.model.LevelRewardClaim
 import com.example.data.model.LevelTierConfig
 import com.example.data.model.MomentPost
 import com.example.data.model.NumericIdLookup
+import com.example.data.model.RechargeAgentRecord
 import com.example.data.model.RechargeScreenshotReceipt
+import com.google.firebase.firestore.SetOptions
 import com.example.data.model.RocketLaunchEvent
 import com.example.data.model.RocketTierConfig
 import com.example.data.model.RoomKickLog
@@ -1145,6 +1147,13 @@ class SwarRoomRepository(
     reason: String = "रूम से बाहर किया गया",
   ): Result<Unit> = runCatching {
     val uid = requireUserId()
+    val cleanTarget = targetUid.trim()
+    require(cleanTarget.isNotBlank() && cleanTarget != room.ownerId) {
+      "रूम ओनर को किक आउट नहीं किया जा सकता।"
+    }
+    if (isAdminUid(cleanTarget)) {
+      throw IllegalStateException("सुपर एडमिन को किसी भी रूम से किक आउट नहीं किया जा सकता।")
+    }
     val safeRole = if (actorRole == "manager") "manager" else "owner"
     val logId = "kick_${UUID.randomUUID().toString().replace("-", "").take(16)}"
     val docRef = db.collection("rooms").document(room.id).collection("kick_logs").document(logId)
@@ -4657,6 +4666,146 @@ class SwarRoomRepository(
     val exceptionToLog = firestoreError ?: (error as? Exception)
     if (exceptionToLog != null && auth.currentUser?.uid == expectedUid) {
       handleFirestoreError(exceptionToLog, operationType, path)
+    }
+  }
+
+  // --- Super Admin Registry (Kick Immunity) & Delegated Recharge-Only Agents ---
+
+  suspend fun registerCurrentAdminUid(): Result<Unit> = runCatching {
+    val uid = requireUserId()
+    val docRef = db.collection("admins").document(uid)
+    try {
+      docRef.set(
+        mapOf(
+          "uid" to uid,
+          "role" to "super_admin",
+          "updatedAt" to FieldValue.serverTimestamp(),
+        ),
+        SetOptions.merge(),
+      ).await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, docRef.path)
+      throw e
+    }
+  }
+
+  fun observeProtectedAdminUids(): Flow<Set<String>> = flow {
+    val uid = requireUserId()
+    emitAll(
+      db.collection("admins").snapshots()
+        .map { snapshot ->
+          snapshot.documents.mapNotNull { it.id.takeIf(String::isNotBlank) }.toSet()
+        }
+        .catch { error ->
+          handleFlowError(error, OperationType.LIST, "admins", uid)
+          emit(emptySet())
+        },
+    )
+  }
+
+  suspend fun isAdminUid(targetUid: String): Boolean {
+    val cleanUid = targetUid.trim()
+    if (cleanUid.isBlank()) return false
+    val docRef = db.collection("admins").document(cleanUid)
+    return try {
+      docRef.get().await().exists()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.GET, docRef.path)
+      false
+    }
+  }
+
+  fun observeIsRechargeAgent(): Flow<Boolean> = flow {
+    val uid = requireUserId()
+    emitAll(
+      db.collection("recharge_agents").document(uid).snapshots()
+        .map { it.exists() }
+        .catch { error ->
+          handleFlowError(error, OperationType.GET, "recharge_agents/$uid", uid)
+          emit(false)
+        },
+    )
+  }
+
+  fun observeRechargeAgentsAsAdmin(): Flow<List<RechargeAgentRecord>> = flow {
+    val uid = requireUserId()
+    emitAll(
+      db.collection("recharge_agents").snapshots()
+        .map { snapshot ->
+          snapshot.toObjects(RechargeAgentRecord::class.java, ServerTimestampBehavior.ESTIMATE)
+            .sortedByDescending { it.updatedAt?.toDate()?.time ?: 0L }
+        }
+        .catch { error ->
+          handleFlowError(error, OperationType.LIST, "recharge_agents", uid)
+          emit(emptyList())
+        },
+    )
+  }
+
+  suspend fun grantRechargeAgentByNumericId(numericId: String): Result<RechargeAgentRecord> = runCatching {
+    val adminUid = requireUserId()
+    val cleanId = numericId.filter { it.isDigit() }
+    require(cleanId.length == 10) { "कृपया सही 10 अंकों की यूज़र ID दर्ज करें।" }
+    val target = resolveUserForAdminCoinAction(cleanId)
+    require(target.userId != adminUid) { "आप पहले से सुपर एडमिन हैं।" }
+    val userSnap = try {
+      db.collection("users").document(target.userId).get().await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.GET, "users/${target.userId}")
+      throw e
+    }
+    val displayName = SwarUserIdentity.sanitizePublicDisplayName(
+      userSnap.getString("displayName")?.ifBlank { target.displayName } ?: target.displayName,
+      fallback = "Swar User",
+    ).take(40)
+    val avatarUrl = (userSnap.getString("avatarUrl")?.ifBlank { target.avatarUrl } ?: target.avatarUrl).take(600)
+    val docRef = db.collection("recharge_agents").document(target.userId)
+    val payload = mapOf(
+      "agentUid" to target.userId,
+      "numericId" to cleanId,
+      "displayName" to displayName,
+      "avatarUrl" to avatarUrl,
+      "grantedByUid" to adminUid,
+      "role" to "recharge_agent",
+      "createdAt" to FieldValue.serverTimestamp(),
+      "updatedAt" to FieldValue.serverTimestamp(),
+    )
+    try {
+      docRef.set(payload).await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, docRef.path)
+      throw e
+    }
+    RechargeAgentRecord(
+      agentUid = target.userId,
+      numericId = cleanId,
+      displayName = displayName,
+      avatarUrl = avatarUrl,
+      grantedByUid = adminUid,
+      role = "recharge_agent",
+    )
+  }
+
+  suspend fun revokeRechargeAgent(agentUid: String): Result<Unit> = runCatching {
+    requireUserId()
+    val cleanUid = agentUid.trim()
+    require(cleanUid.isNotBlank()) { "अमान्य एजेंट आईडी।" }
+    val docRef = db.collection("recharge_agents").document(cleanUid)
+    try {
+      docRef.delete().await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.DELETE, docRef.path)
+      throw e
     }
   }
 }

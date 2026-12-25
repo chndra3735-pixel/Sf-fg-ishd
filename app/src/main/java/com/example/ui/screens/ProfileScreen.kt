@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Backpack
 import androidx.compose.material.icons.filled.Block
@@ -270,6 +271,11 @@ fun ProfileScreen(
   onUpdateRechargeReceiptStatus: (receiptId: String, status: String) -> Unit = { _, _ -> },
   onDeleteRechargeReceipt: (RechargeScreenshotReceipt) -> Unit = {},
   receivedGifts: List<GiftEvent> = emptyList(),
+  isRechargeAgent: Boolean = false,
+  rechargeAgents: List<com.example.data.model.RechargeAgentRecord> = emptyList(),
+  isUpdatingRechargeAgent: Boolean = false,
+  onGrantRechargeAgentById: (String) -> Unit = {},
+  onRevokeRechargeAgent: (String) -> Unit = {},
 ) {
   var showEditDialog by remember { mutableStateOf(false) }
   var showWalletDialog by remember { mutableStateOf(false) }
@@ -285,6 +291,7 @@ fun ProfileScreen(
   var showBlockedUsersDialog by remember { mutableStateOf(false) }
   var showUpdateCenterDialog by remember { mutableStateOf(false) }
   var showAdminAuditDialog by remember { mutableStateOf(false) }
+  var showRechargeAgentDialog by remember { mutableStateOf(false) }
   var showMedalDialog by remember { mutableStateOf(false) }
   var selectedLanguage by remember { mutableStateOf("हिंदी (डिफ़ॉल्ट)") }
   var activeFeatureInfo by remember { mutableStateOf<ProfileInfoPayload?>(null) }
@@ -824,6 +831,18 @@ fun ProfileScreen(
             },
             modifier = Modifier.testTag("profile_admin_audit_row"),
           )
+        } else if (isRechargeAgent) {
+          MenuHairlineDivider()
+          ProfileMenuRow(
+            title = "रिचार्ज एजेंट पैनल (सिर्फ रिचार्ज)",
+            icon = Icons.Filled.AccountBalanceWallet,
+            iconTint = Color.White,
+            iconBgColor = Color(0xFF0077B6),
+            showNewBadge = true,
+            trailingText = "ID रिचार्ज",
+            onClick = { showRechargeAgentDialog = true },
+            modifier = Modifier.testTag("profile_recharge_agent_row"),
+          )
         }
       }
     }
@@ -1055,6 +1074,29 @@ fun ProfileScreen(
       rechargeReceipts = adminRechargeReceipts,
       onUpdateReceiptStatus = onUpdateRechargeReceiptStatus,
       onDeleteReceipt = onDeleteRechargeReceipt,
+      rechargeAgents = rechargeAgents,
+      isUpdatingRechargeAgent = isUpdatingRechargeAgent,
+      onGrantRechargeAgentById = onGrantRechargeAgentById,
+      onRevokeRechargeAgent = onRevokeRechargeAgent,
+    )
+  }
+
+  if (showRechargeAgentDialog && !isAdminUser && isRechargeAgent) {
+    com.example.ui.components.RechargeAgentOnlyDialog(
+      isGrantingCoins = isGrantingAdminCoins,
+      isRecordingSvipRecharge = isRecordingSvipRecharge,
+      lastCoinGrantSummary = lastAdminCoinGrant,
+      onLookupCoinTargetById = onLookupAdminCoinTarget,
+      onGrantCoinsById = onGrantAdminCoinsById,
+      onRecordSvipRechargeById = onRecordSvipRechargeById,
+      onAdminRechargeWalletPack = { id, pack ->
+        if (onAdminRechargeWalletPackById != null) {
+          onAdminRechargeWalletPackById(id, pack)
+        } else {
+          onGrantAdminCoinsById(id, pack.coins.toString())
+        }
+      },
+      onDismiss = { showRechargeAgentDialog = false },
     )
   }
 
