@@ -24,7 +24,6 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AddHome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Lock
@@ -61,9 +60,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.model.SwarUserIdentity
 import com.example.data.model.VoiceRoom
 import com.example.ui.components.LiveEqualizerBars
-import com.example.ui.components.UserAvatar
 import com.example.ui.theme.SwarCoral
 import com.example.ui.theme.SwarCyan
 import com.example.ui.theme.SwarCyanDark
@@ -167,41 +166,13 @@ fun LobbyScreen(
             )
           }
         }
-
-        Spacer(modifier = Modifier.width(8.dp))
-
-        Surface(
-          onClick = onCreateRoomClick,
-          shape = RoundedCornerShape(16.dp),
-          color = Color.Transparent,
-          shadowElevation = 3.dp,
-          modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .testTag("create_room_button"),
-        ) {
-          Box(
-            modifier = Modifier
-              .background(
-                Brush.linearGradient(listOf(Color(0xFF00AEFF), SwarViolet)),
-                shape = RoundedCornerShape(16.dp),
-              )
-              .padding(horizontal = 12.dp, vertical = 10.dp),
-            contentAlignment = Alignment.Center,
-          ) {
-            Icon(
-              imageVector = Icons.Filled.AddHome,
-              contentDescription = "नया रूम बनाएं",
-              tint = Color.White,
-            )
-          }
-        }
       }
 
       if (isSearchOpen) {
         OutlinedTextField(
           value = searchQuery,
           onValueChange = { searchQuery = it },
-          placeholder = { Text("रूम का नाम, ID या होस्ट खोजें...", color = Color(0xFF7B859A)) },
+          placeholder = { Text("रूम का नाम या ID खोजें...", color = Color(0xFF7B859A)) },
           singleLine = true,
           shape = RoundedCornerShape(22.dp),
           colors = OutlinedTextFieldDefaults.colors(
@@ -250,7 +221,6 @@ fun LobbyScreen(
               val q = searchQuery.trim()
               val matchesQuery = q.isEmpty() ||
                 room.title.contains(q, ignoreCase = true) ||
-                room.ownerName.contains(q, ignoreCase = true) ||
                 room.roomCode.contains(q, ignoreCase = true)
               matchesTab && matchesQuery
             }
@@ -454,27 +424,38 @@ private fun LobbyRoomCard(
 
       Spacer(modifier = Modifier.height(6.dp))
 
-      // Clean white footer row
+      // Clean white footer row — shows Room ID instead of owner/Gmail account name
       Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.padding(horizontal = 10.dp),
       ) {
-        UserAvatar(
-          url = room.ownerAvatarUrl,
-          name = room.ownerName,
-          size = 22.dp,
-          borderColor = SwarCyanDark,
-          borderWidth = 1.dp,
-        )
+        Box(
+          modifier = Modifier
+            .size(22.dp)
+            .clip(CircleShape)
+            .background(
+              Brush.linearGradient(listOf(SwarCyanDark, SwarViolet)),
+            ),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = Icons.Filled.GraphicEq,
+            contentDescription = null,
+            tint = Color.White,
+            modifier = Modifier.size(13.dp),
+          )
+        }
         Spacer(modifier = Modifier.width(6.dp))
         Text(
-          text = room.ownerName,
+          text = SwarUserIdentity.publicRoomIdLabel(room.roomCode, room.id),
           style = MaterialTheme.typography.bodySmall,
-          fontWeight = FontWeight.Medium,
+          fontWeight = FontWeight.SemiBold,
           color = Color(0xFF1B2133),
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
-          modifier = Modifier.weight(1f),
+          modifier = Modifier
+            .weight(1f)
+            .testTag("room_id_label_${room.id}"),
         )
         Surface(
           color = Color(0xFFFFF5DC),

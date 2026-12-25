@@ -48,12 +48,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.filled.AddHome
 import androidx.compose.material.icons.filled.CloudOff
-import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.AlertDialog
@@ -127,7 +126,6 @@ import com.example.ui.auth.authStateFlow
 import com.example.ui.auth.signOut
 import com.example.ui.components.AccountBlockedScreen
 import com.example.ui.components.AppUpdateAvailableDialog
-import com.example.ui.components.CreateMomentDialog
 import com.example.ui.components.CreateRoomDialog
 import com.example.ui.components.FirstTimeOnboardingScreen
 import com.example.ui.components.IncomingCpNotificationDialog
@@ -135,7 +133,6 @@ import com.example.ui.components.MinimizedRoomFloatingBar
 import com.example.ui.screens.GuestPreviewSwarRoomApp
 import com.example.ui.screens.LobbyScreen
 import com.example.ui.screens.MessagesScreen
-import com.example.ui.screens.MomentsScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.VoiceRoomScreen
 import com.example.ui.theme.SwarCoral
@@ -155,7 +152,6 @@ import com.google.firebase.firestore.FirebaseFirestore
 
 private enum class MainTab(val route: String) {
   ROOMS("rooms"),
-  MOMENTS("moments"),
   MESSAGES("messages"),
   PROFILE("profile"),
 }
@@ -535,7 +531,7 @@ private fun AuthenticatedSwarRoomApp(
           supabaseStorage = SupabaseStorageRepository(app),
           audioEngine = VoiceAudioEngine(app),
           currentUserId = user.uid,
-          initialDisplayName = user.displayName.orEmpty(),
+          initialDisplayName = SwarUserIdentity.sanitizePublicDisplayName(user.displayName.orEmpty(), ""),
           initialAvatarUrl = user.photoUrl?.toString().orEmpty(),
           currentUserEmail = user.email.orEmpty(),
           isEmailVerified = user.isEmailVerified,
@@ -626,7 +622,6 @@ private fun AuthenticatedSwarRoomApp(
 
   var currentTab by remember { mutableStateOf(MainTab.ROOMS) }
   var showCreateRoomDialog by remember { mutableStateOf(false) }
-  var showCreateMomentDialog by remember { mutableStateOf(false) }
   var pendingPinRoom by remember { mutableStateOf<com.example.data.model.VoiceRoom?>(null) }
   var dismissedCpRequestIds by remember { mutableStateOf(emptySet<String>()) }
   val snackbarHostState = remember { SnackbarHostState() }
@@ -741,8 +736,11 @@ private fun AuthenticatedSwarRoomApp(
           FirstTimeOnboardingScreen(
             userId = user.uid,
             userEmail = user.email.orEmpty(),
-            displayName = loadedUserProfile?.displayName?.ifBlank { user.displayName.orEmpty() }
-              ?: user.displayName.orEmpty(),
+            displayName = SwarUserIdentity.sanitizePublicDisplayName(
+              loadedUserProfile?.displayName?.ifBlank { user.displayName.orEmpty() }
+                ?: user.displayName.orEmpty(),
+              fallback = "",
+            ),
             avatarUrl = loadedUserProfile?.avatarUrl?.ifBlank { user.photoUrl?.toString().orEmpty() }
               ?: user.photoUrl?.toString().orEmpty(),
             isSubmitting = isSubmittingOnboarding,
@@ -952,7 +950,10 @@ private fun AuthenticatedSwarRoomApp(
         onShowToast = { msg ->
           scope.launch { snackbarHostState.showSnackbar(msg) }
         },
-        currentUserName = userProfile?.displayName?.ifBlank { user.displayName.orEmpty() } ?: user.displayName.orEmpty(),
+        currentUserName = SwarUserIdentity.sanitizePublicDisplayName(
+          userProfile?.displayName?.ifBlank { user.displayName.orEmpty() } ?: user.displayName.orEmpty(),
+          fallback = "Swar User",
+        ),
         currentUserAvatar = userProfile?.avatarUrl?.ifBlank { user.photoUrl?.toString().orEmpty() } ?: user.photoUrl?.toString().orEmpty(),
         currentUserEmail = user.email.orEmpty(),
         onToggleSeatMute = { seat, hasPerm, requestPerm ->
@@ -1089,6 +1090,15 @@ private fun AuthenticatedSwarRoomApp(
     unselectedTextColor = Color(0xFF647087),
   )
 
+  val myOwnedRoom = (roomsState as? UiState.Success)?.data?.firstOrNull { it.ownerId == user.uid }
+  val openOrCreateRoom: () -> Unit = {
+    if (myOwnedRoom != null) {
+      viewModel.enterRoom(myOwnedRoom.id)
+    } else {
+      showCreateRoomDialog = true
+    }
+  }
+
   Scaffold(
     containerColor = Color.White,
     contentWindowInsets = WindowInsets.safeDrawing,
@@ -1114,17 +1124,36 @@ private fun AuthenticatedSwarRoomApp(
             modifier = Modifier.testTag("nav_tab_rooms"),
           )
           NavigationBarItem(
-            selected = currentTab == MainTab.MOMENTS,
-            onClick = { currentTab = MainTab.MOMENTS },
+            selected = false,
+            onClick = openOrCreateRoom,
             colors = navItemColors,
             icon = {
-              Icon(
-                imageVector = if (currentTab == MainTab.MOMENTS) Icons.Filled.Explore else Icons.Outlined.Explore,
-                contentDescription = null,
+              Box(
+                modifier = Modifier
+                  .size(width = 40.dp, height = 30.dp)
+                  .clip(RoundedCornerShape(10.dp))
+                  .background(
+                    Brush.linearGradient(listOf(Color(0xFF00AEFF), SwarViolet)),
+                  ),
+                contentAlignment = Alignment.Center,
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.AddHome,
+                  contentDescription = stringResource(id = R.string.create_room_title),
+                  tint = Color.White,
+                  modifier = Modifier.size(19.dp),
+                )
+              }
+            },
+            label = {
+              Text(
+                text = stringResource(id = R.string.nav_create_room),
+                maxLines = 1,
+                color = Color(0xFF1D4ED8),
+                fontWeight = FontWeight.SemiBold,
               )
             },
-            label = { Text(stringResource(id = R.string.nav_moments)) },
-            modifier = Modifier.testTag("nav_tab_moments"),
+            modifier = Modifier.testTag("create_room_button"),
           )
           NavigationBarItem(
             selected = currentTab == MainTab.MESSAGES,
@@ -1161,7 +1190,6 @@ private fun AuthenticatedSwarRoomApp(
         .fillMaxSize()
         .padding(innerPadding),
     ) {
-      val myOwnedRoom = (roomsState as? UiState.Success)?.data?.firstOrNull { it.ownerId == user.uid }
       when (currentTab) {
         MainTab.ROOMS -> LobbyScreen(
           roomsState = roomsState,
@@ -1173,21 +1201,7 @@ private fun AuthenticatedSwarRoomApp(
               viewModel.enterRoom(room.id)
             }
           },
-          onCreateRoomClick = {
-            if (myOwnedRoom != null) {
-              viewModel.enterRoom(myOwnedRoom.id)
-            } else {
-              showCreateRoomDialog = true
-            }
-          },
-        )
-        MainTab.MOMENTS -> MomentsScreen(
-          momentsState = momentsState,
-          currentUserId = user.uid,
-          isSupabaseConfigured = viewModel.isSupabaseConfigured,
-          onAddMomentClick = { showCreateMomentDialog = true },
-          onLikeMoment = { viewModel.likeMoment(it) },
-          onDeleteMoment = { viewModel.deleteMoment(it) },
+          onCreateRoomClick = openOrCreateRoom,
         )
         MainTab.MESSAGES -> MessagesScreen(
           conversationsState = conversationsState,
@@ -1400,17 +1414,6 @@ private fun AuthenticatedSwarRoomApp(
           coverImageUri = coverUri,
           onRoomCreated = { showCreateRoomDialog = false },
         )
-      },
-    )
-  }
-
-  if (showCreateMomentDialog) {
-    CreateMomentDialog(
-      isUploading = isUploadingMedia,
-      onDismiss = { showCreateMomentDialog = false },
-      onSubmit = { uri, isVideo, caption ->
-        viewModel.uploadMomentPost(uri, isVideo, caption)
-        showCreateMomentDialog = false
       },
     )
   }

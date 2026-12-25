@@ -6,6 +6,7 @@
     <string name="tab_popular">लोकप्रिय</string>
     <string name="tab_recent">हाल ही का</string>
     <string name="nav_rooms">रूम</string>
+    <string name="nav_create_room">रूम बनाएं</string>
     <string name="nav_moments">मोमेंट्स</string>
     <string name="nav_messages">संदेश</string>
     <string name="nav_profile">प्रोफ़ाइल</string>

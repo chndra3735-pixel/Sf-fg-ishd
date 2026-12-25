@@ -2309,4 +2309,16 @@ class ExampleUnitTest {
     assertEquals(500_000L, status.claimableRewardCoins)
     assertEquals("500K", status.claimableRewardLabel)
   }
+
+  @Test
+  fun sanitizePublicDisplayName_andPublicRoomIdLabel_hideEmails() {
+    assertEquals("Swar User", SwarUserIdentity.sanitizePublicDisplayName("chndra3735@gmail.com"))
+    assertEquals("Host", SwarUserIdentity.sanitizePublicDisplayName("user@yahoo.com", fallback = "Host"))
+    assertEquals("Swar User", SwarUserIdentity.sanitizePublicDisplayName("john.gmail.com"))
+    assertEquals("Swar User", SwarUserIdentity.sanitizePublicDisplayName("   "))
+    assertEquals("राहुल", SwarUserIdentity.sanitizePublicDisplayName("राहुल"))
+
+    assertEquals("ID: 482910", SwarUserIdentity.publicRoomIdLabel("482910", "room_abc123456"))
+    assertEquals("ID: 123456", SwarUserIdentity.publicRoomIdLabel("", "room_abc123456"))
+  }
 }

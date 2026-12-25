@@ -220,7 +220,10 @@ class SwarRoomRepository(
       if (currUser == null) {
         val mergedCoins = prevUser.coins.coerceIn(0L, 999_999_999_999L)
         val mergedHp = prevUser.hp.coerceIn(0L, 999_999_999_999L)
-        val safeName = prevUser.displayName.ifBlank { fallbackDisplayName }.trim().take(40).ifBlank { "Swar User" }
+        val safeName = SwarUserIdentity.sanitizePublicDisplayName(
+          prevUser.displayName.ifBlank { fallbackDisplayName },
+          fallback = "Swar User",
+        ).take(40)
         val safeHandle = prevUser.handle.ifBlank { "user_${currentUid.take(6)}" }.take(30)
         val userPayload = mutableMapOf<String, Any>(
           "userId" to currentUid,
@@ -579,7 +582,7 @@ class SwarRoomRepository(
       val profile = existing.toObject(UserProfile::class.java, ServerTimestampBehavior.ESTIMATE)
       if (profile != null) return@runCatching profile
     }
-    val safeName = displayName.trim().take(40).ifBlank { "Swar User" }
+    val safeName = SwarUserIdentity.sanitizePublicDisplayName(displayName, fallback = "Swar User").take(40)
     val safeHandle = safeName.lowercase().replace(Regex("[^a-z0-9_]"), "_").take(20).ifBlank { "user_${uid.take(6)}" }
     val payload = mapOf(
       "userId" to uid,
@@ -617,7 +620,7 @@ class SwarRoomRepository(
     val uid = requireUserId()
     val docRef = db.collection("users").document(uid)
     val updates = mutableMapOf<String, Any>(
-      "displayName" to displayName.trim().take(40).ifBlank { "Swar User" },
+      "displayName" to SwarUserIdentity.sanitizePublicDisplayName(displayName, fallback = "Swar User").take(40),
       "handle" to handle.trim().take(30).ifBlank { "swar_${uid.take(6)}" },
       "bio" to bio.trim().take(160),
       "gender" to if (gender in listOf("male", "female", "other")) gender else "other",
@@ -756,7 +759,7 @@ class SwarRoomRepository(
     val batch = db.batch()
     val roomPayload = mapOf(
       "ownerId" to uid,
-      "ownerName" to hostProfile.displayName.take(40).ifBlank { "Host" },
+      "ownerName" to SwarUserIdentity.sanitizePublicDisplayName(hostProfile.displayName, fallback = "Host").take(40),
       "ownerAvatarUrl" to hostProfile.avatarUrl.take(600),
       "title" to title.trim().take(60).ifBlank { "लाइव वॉइस रूम" },
       "roomCode" to roomCode,
@@ -789,7 +792,11 @@ class SwarRoomRepository(
         "isRoomPublic" to true,
         "seatIndex" to index.toLong(),
         "occupantUid" to if (isHostSeat) uid else "",
-        "occupantName" to if (isHostSeat) hostProfile.displayName.take(40) else "",
+        "occupantName" to if (isHostSeat) {
+          SwarUserIdentity.sanitizePublicDisplayName(hostProfile.displayName, fallback = "Host").take(40)
+        } else {
+          ""
+        },
         "occupantAvatarUrl" to if (isHostSeat) hostProfile.avatarUrl.take(600) else "",
         "isLocked" to false,
         "isMuted" to false,
@@ -805,9 +812,9 @@ class SwarRoomRepository(
         roomId = roomId,
         roomOwnerId = uid,
         isRoomPublic = true,
-        senderName = hostProfile.displayName.ifBlank { "Host" },
+        senderName = SwarUserIdentity.sanitizePublicDisplayName(hostProfile.displayName, fallback = "Host"),
         senderAvatarUrl = hostProfile.avatarUrl,
-        text = "${hostProfile.displayName} का कमरे में स्वागत है",
+        text = "${SwarUserIdentity.sanitizePublicDisplayName(hostProfile.displayName, fallback = "Host")} का कमरे में स्वागत है",
         messageType = "join",
         badgeTag = clubTag.ifBlank { "HOST" },
       )
@@ -1592,7 +1599,7 @@ class SwarRoomRepository(
     avatarUrl: String,
   ): Result<Unit> = runCatching {
     val uid = requireUserId()
-    val safeName = displayName.trim().take(40).ifBlank { "Swar User" }
+    val safeName = SwarUserIdentity.sanitizePublicDisplayName(displayName, fallback = "Swar User").take(40)
     val safeAvatar = avatarUrl.take(600)
     val roomRef = db.collection("rooms").document(roomId)
     try {

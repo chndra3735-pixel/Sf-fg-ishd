@@ -1637,6 +1637,30 @@ object SwarUserIdentity {
     )
   }
 
+  private val emailLikePattern = Regex(
+    """(?i)([a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,})|(gmail\.com|googlemail\.com|yahoo\.com|outlook\.com|hotmail\.com)""",
+  )
+
+  /**
+   * Ensures raw email or Gmail addresses never leak into public UI labels, room cards, or profiles.
+   */
+  fun sanitizePublicDisplayName(raw: String, fallback: String = "Swar User"): String {
+    val trimmed = raw.trim()
+    if (trimmed.isBlank()) return fallback
+    if (trimmed.contains("@") || emailLikePattern.containsMatchIn(trimmed)) return fallback
+    return trimmed
+  }
+
+  /**
+   * Builds a clean non-PII room identifier label for Lobby room cards.
+   */
+  fun publicRoomIdLabel(roomCode: String, roomId: String): String {
+    val cleanCode = roomCode.trim()
+    if (cleanCode.isNotBlank()) return "ID: $cleanCode"
+    val digits = roomId.filter { it.isDigit() }.takeLast(6)
+    return if (digits.isNotBlank()) "ID: $digits" else "ID: ${roomId.take(6).ifBlank { "—" }}"
+  }
+
   private data class QuadAura(
     val tier: Int,
     val label: String,

@@ -2833,7 +2833,7 @@ private fun RoomParticipantsDrawerSheet(
             overflow = TextOverflow.Ellipsis,
           )
           Text(
-            text = "होस्ट: ${room.ownerName} • ID: ${room.roomCode}",
+            text = "होस्ट: ${SwarUserIdentity.sanitizePublicDisplayName(room.ownerName, "रूम होस्ट")} • ID: ${room.roomCode}",
             style = MaterialTheme.typography.bodySmall,
             color = Color(0xFFD0C9EC),
             maxLines = 1,

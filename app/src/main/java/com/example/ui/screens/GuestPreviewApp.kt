@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,10 +18,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.automirrored.outlined.Chat
-import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.AddHome
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.activity.ComponentActivity
@@ -51,6 +51,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -71,11 +73,11 @@ import com.example.data.model.VoiceRoom
 import com.example.data.model.WalletRechargeCatalog
 import com.example.ui.auth.attemptAutoSignIn
 import com.example.ui.auth.onGoogleSignInClicked
-import com.example.ui.components.CreateMomentDialog
 import com.example.ui.components.CreateRoomDialog
 import com.example.ui.components.MinimizedRoomFloatingBar
 import com.example.ui.theme.SwarCyan
 import com.example.ui.theme.SwarDeepNight
+import com.example.ui.theme.SwarViolet
 import com.example.ui.viewmodel.UiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -84,7 +86,6 @@ import kotlinx.coroutines.withContext
 
 private enum class BrowseTab {
   ROOMS,
-  MOMENTS,
   MESSAGES,
   PROFILE,
 }
@@ -108,7 +109,6 @@ fun GuestPreviewSwarRoomApp(
   var isSigningIn by remember { mutableStateOf(false) }
   var currentTab by remember { mutableStateOf(BrowseTab.ROOMS) }
   var showCreateRoomDialog by remember { mutableStateOf(false) }
-  var showCreateMomentDialog by remember { mutableStateOf(false) }
 
   // Local UI-inspection state (zero Firestore queries while unauthenticated)
   var createdPreviewRoom by remember { mutableStateOf<VoiceRoom?>(null) }
@@ -605,17 +605,42 @@ fun GuestPreviewSwarRoomApp(
             modifier = Modifier.testTag("nav_tab_rooms"),
           )
           NavigationBarItem(
-            selected = currentTab == BrowseTab.MOMENTS,
-            onClick = { currentTab = BrowseTab.MOMENTS },
+            selected = false,
+            onClick = {
+              if (createdPreviewRoom != null) {
+                enterExistingCreatedPreviewRoom()
+              } else {
+                showCreateRoomDialog = true
+              }
+            },
             colors = navItemColors,
             icon = {
-              Icon(
-                imageVector = if (currentTab == BrowseTab.MOMENTS) Icons.Filled.Explore else Icons.Outlined.Explore,
-                contentDescription = null,
+              Box(
+                modifier = Modifier
+                  .size(width = 40.dp, height = 30.dp)
+                  .clip(RoundedCornerShape(10.dp))
+                  .background(
+                    Brush.linearGradient(listOf(Color(0xFF00AEFF), SwarViolet)),
+                  ),
+                contentAlignment = Alignment.Center,
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.AddHome,
+                  contentDescription = stringResource(id = R.string.create_room_title),
+                  tint = Color.White,
+                  modifier = Modifier.size(19.dp),
+                )
+              }
+            },
+            label = {
+              Text(
+                text = stringResource(id = R.string.nav_create_room),
+                maxLines = 1,
+                color = Color(0xFF1D4ED8),
+                fontWeight = FontWeight.SemiBold,
               )
             },
-            label = { Text(stringResource(id = R.string.nav_moments)) },
-            modifier = Modifier.testTag("nav_tab_moments"),
+            modifier = Modifier.testTag("create_room_button"),
           )
           NavigationBarItem(
             selected = currentTab == BrowseTab.MESSAGES,
@@ -671,14 +696,6 @@ fun GuestPreviewSwarRoomApp(
             }
           },
           onOpenStagePreview = { openStagePreview() },
-        )
-        BrowseTab.MOMENTS -> MomentsScreen(
-          momentsState = UiState.Success(emptyList()),
-          currentUserId = PREVIEW_GUEST_UID,
-          isSupabaseConfigured = isSupabaseConfigured,
-          onAddMomentClick = { showCreateMomentDialog = true },
-          onLikeMoment = {},
-          onDeleteMoment = {},
         )
         BrowseTab.MESSAGES -> MessagesScreen(
           conversationsState = UiState.Success(emptyList()),
@@ -786,19 +803,6 @@ fun GuestPreviewSwarRoomApp(
         )
         scope.launch {
           snackbarHostState.showSnackbar("प्रीव्यू रूम खुला — ऑनलाइन पब्लिश करने के लिए साइन इन करें।")
-        }
-      },
-    )
-  }
-
-  if (showCreateMomentDialog) {
-    CreateMomentDialog(
-      isUploading = false,
-      onDismiss = { showCreateMomentDialog = false },
-      onSubmit = { _, _, _ ->
-        showCreateMomentDialog = false
-        scope.launch {
-          snackbarHostState.showSnackbar("मोमेंट अपलोड करने के लिए ऊपर 'साइन इन' बटन से Google साइन इन करें।")
         }
       },
     )

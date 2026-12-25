@@ -5494,4 +5494,58 @@ class ExampleRobolectricTest {
     assertTrue("Horizontal padding must be centered (left=$leftPad right=$rightPad)", kotlin.math.abs(leftPad - rightPad) <= 3)
     assertTrue("Vertical padding must be centered (top=$topPad bot=$botPad)", kotlin.math.abs(topPad - botPad) <= 3)
   }
+
+  @Test
+  fun `lobby card hides owner gmail name and removes top-right create room button`() {
+    val room = com.example.data.model.VoiceRoom(
+      id = "room_privacy_1",
+      ownerId = "owner_1",
+      ownerName = "CHNDRA PRAKASH",
+      title = "UP5 Live",
+      roomCode = "556677",
+      seatCount = 22L,
+      listenerCount = 0L,
+    )
+    composeTestRule.setContent {
+      SwarRoomTheme {
+        com.example.ui.screens.LobbyScreen(
+          roomsState = com.example.ui.viewmodel.UiState.Success(listOf(room)),
+          currentUserId = "viewer_1",
+          onRoomClick = {},
+          onCreateRoomClick = {},
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("create_room_button").assertDoesNotExist()
+    composeTestRule.onNodeWithText("CHNDRA PRAKASH", substring = true).assertDoesNotExist()
+    composeTestRule.onNodeWithTag("room_id_label_room_privacy_1", useUnmergedTree = true).assertIsDisplayed()
+    composeTestRule.onNodeWithText("ID: 556677", useUnmergedTree = true).assertIsDisplayed()
+  }
+
+  @Test
+  fun `bottom navigation removes moments tab and hosts create room button`() {
+    composeTestRule.mainClock.autoAdvance = false
+    try {
+      composeTestRule.setContent {
+        SwarRoomTheme {
+          com.example.ui.screens.GuestPreviewSwarRoomApp(isSupabaseConfigured = false)
+        }
+      }
+      composeTestRule.mainClock.advanceTimeByFrame()
+      composeTestRule.onNodeWithTag("nav_tab_moments").assertDoesNotExist()
+      composeTestRule.onNodeWithText("मोमेंट्स").assertDoesNotExist()
+
+      val roomsNode = composeTestRule.onNodeWithTag("nav_tab_rooms").assertIsDisplayed().fetchSemanticsNode()
+      val createNode = composeTestRule.onNodeWithTag("create_room_button").assertIsDisplayed().fetchSemanticsNode()
+      val messagesNode = composeTestRule.onNodeWithTag("nav_tab_messages").assertIsDisplayed().fetchSemanticsNode()
+      val profileNode = composeTestRule.onNodeWithTag("nav_tab_profile").assertIsDisplayed().fetchSemanticsNode()
+
+      assertTrue("Create Room button must be clickable", createNode.config.contains(androidx.compose.ui.semantics.SemanticsActions.OnClick))
+      assertTrue("Create Room button must sit between Rooms and Messages", roomsNode.boundsInRoot.center.x < createNode.boundsInRoot.center.x && createNode.boundsInRoot.center.x < messagesNode.boundsInRoot.center.x)
+      assertTrue("Messages tab must sit before Profile tab", messagesNode.boundsInRoot.center.x < profileNode.boundsInRoot.center.x)
+    } finally {
+      composeTestRule.mainClock.autoAdvance = true
+    }
+  }
 }
