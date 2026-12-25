@@ -5652,6 +5652,14 @@ class ExampleRobolectricTest {
       }
     }
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("google_sign_in_button").performScrollTo().assertIsDisplayed()
+    val nameNode = composeTestRule.onNodeWithTag("auth_app_name").assertIsDisplayed().fetchSemanticsNode()
+    val logoNode = composeTestRule.onNodeWithTag("auth_logo").assertIsDisplayed().fetchSemanticsNode()
+    val welcomeNode = composeTestRule.onNodeWithTag("auth_welcome_text").assertIsDisplayed().fetchSemanticsNode()
+    val signInNode = composeTestRule.onNodeWithTag("google_sign_in_button").performScrollTo().assertIsDisplayed().fetchSemanticsNode()
+
+    assertTrue("App name must sit above logo", nameNode.boundsInRoot.center.y < logoNode.boundsInRoot.center.y)
+    assertTrue("Logo must sit above welcome text", logoNode.boundsInRoot.center.y < welcomeNode.boundsInRoot.center.y)
+    assertTrue("Welcome text must sit above login button", welcomeNode.boundsInRoot.center.y < signInNode.boundsInRoot.center.y)
+    composeTestRule.onNodeWithText("Supabase क्लाउड स्टोरेज").assertDoesNotExist()
   }
 }

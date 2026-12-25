@@ -2,6 +2,7 @@
     <string name="app_name">SwarRoom</string>
     <string name="app_tagline">लाइव वॉइस चैट रूम और रीयल-टाइम टेक्स्ट मैसेजिंग</string>
     <string name="sign_in_google">Google से साइन इन करें</string>
+    <string name="welcome_title">आपका स्वागत है</string>
     <string name="tab_following">फॉलोइंग</string>
     <string name="tab_popular">लोकप्रिय</string>
     <string name="tab_recent">हाल ही का</string>
