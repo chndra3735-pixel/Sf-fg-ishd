@@ -1040,6 +1040,22 @@ fun VoiceRoomScreen(
         )
       }
 
+      // Official Royal Recharge & Support Banner (shown in admin-owned rooms for all visitors)
+      val showOfficialSupportBanner = room.ownerId in protectedAdminUids ||
+        (isAdminUser && room.ownerId == currentUserId)
+      if (showOfficialSupportBanner) {
+        com.example.ui.components.OfficialRoomSupportBanner(
+          onContactClick = if (room.ownerId != currentUserId && room.ownerId.isNotBlank()) {
+            {
+              val ownerName = SwarUserIdentity.sanitizePublicDisplayName(room.ownerName, fallback = "Support")
+              onStartDirectChat(room.ownerId, ownerName, room.ownerAvatarUrl)
+            }
+          } else {
+            null
+          },
+        )
+      }
+
       // Top 2 Host / Co-Host Seats Centered Side-by-Side (with Adjacent CP Animation Bridge if paired)
       val hostPairCp = if (topSeats.size >= 2) {
         SwarUserIdentity.areAcceptedCpPartners(

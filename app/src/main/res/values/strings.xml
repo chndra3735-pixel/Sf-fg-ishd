@@ -3,6 +3,8 @@
     <string name="app_tagline">लाइव वॉइस चैट रूम और रीयल-टाइम टेक्स्ट मैसेजिंग</string>
     <string name="sign_in_google">Google से साइन इन करें</string>
     <string name="welcome_title">आपका स्वागत है</string>
+    <string name="official_support_banner_title">रिचार्ज करने के लिए संपर्क करें</string>
+    <string name="official_support_banner_subtitle">और यदि और कोई समस्या है तो भी संपर्क करें</string>
     <string name="tab_following">फॉलोइंग</string>
     <string name="tab_popular">लोकप्रिय</string>
     <string name="tab_recent">हाल ही का</string>

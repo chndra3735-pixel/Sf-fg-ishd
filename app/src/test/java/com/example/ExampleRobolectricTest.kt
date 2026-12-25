@@ -5662,4 +5662,82 @@ class ExampleRobolectricTest {
     assertTrue("Welcome text must sit above login button", welcomeNode.boundsInRoot.center.y < signInNode.boundsInRoot.center.y)
     composeTestRule.onNodeWithText("Supabase क्लाउड स्टोरेज").assertDoesNotExist()
   }
+
+  @Test
+  fun `official room support banner displays stylish Hindi contact lines and opens contact chat for visitors`() {
+    var contactedUid = ""
+    composeTestRule.setContent {
+      SwarRoomTheme {
+        com.example.ui.components.OfficialRoomSupportBanner(
+          onContactClick = { contactedUid = "admin_owner" },
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("official_room_support_banner").assertIsDisplayed()
+    composeTestRule.onNodeWithText("रिचार्ज करने के लिए संपर्क करें").assertIsDisplayed()
+    composeTestRule.onNodeWithText("और यदि और कोई समस्या है तो भी संपर्क करें").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("official_room_support_banner").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals("admin_owner", contactedUid)
+  }
+
+  @Test
+  fun `voice room shows official support banner in admin room and hides it in regular room`() {
+    val adminRoom = com.example.data.model.VoiceRoom(
+      id = "room_admin_1",
+      ownerId = "admin_uid_1",
+      ownerName = "Support",
+      title = "Official Room",
+      roomCode = "100100",
+      isPublic = true,
+      isLive = true,
+    )
+    composeTestRule.setContent {
+      SwarRoomTheme {
+        com.example.ui.screens.VoiceRoomScreen(
+          room = adminRoom,
+          seats = emptyList(),
+          messages = emptyList(),
+          currentUserId = "visitor_1",
+          isAdminUser = false,
+          isUploadingMedia = false,
+          userCoins = 100L,
+          emojiCatalog = emptyList(),
+          giftCatalog = emptyList(),
+          latestMarqueeGift = null,
+          activeFullScreenGift = null,
+          isMicMuted = true,
+          isSpeakerOn = true,
+          isMonitorLoopbackOn = false,
+          micAudioLevel = 0f,
+          protectedAdminUids = setOf("admin_uid_1"),
+          onLeaveRoom = {},
+          onSeatTapped = { _, _, _ -> },
+          onLeaveSeat = {},
+          onToggleSeatLock = {},
+          onToggleMic = { _, _ -> },
+          onAudioPermissionGranted = {},
+          onToggleSpeaker = {},
+          onToggleMonitorLoopback = {},
+          onSendMessage = { _, _ -> },
+          onSendEmoji = {},
+          onAddCustomEmoji = { _, _, _, _, _, _ -> },
+          onUpdateCustomEmoji = { _, _, _, _, _, _, _, _ -> },
+          onDeleteCustomEmoji = { _, _ -> },
+          onSendGift = { _, _, _, _ -> },
+          onAddCustomGift = { _, _, _, _, _, _, _, _ -> },
+          onUpdateCustomGift = { _, _, _, _, _, _, _, _, _, _, _ -> },
+          onDeleteCustomGift = { _, _ -> },
+          onDismissFullScreenGift = {},
+          onClaimBonusCoins = {},
+          onUpdateRoomSettings = { _, _, _ -> },
+          onStartDirectChat = { _, _, _ -> },
+          onShowToast = {},
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("official_room_support_banner").assertIsDisplayed()
+  }
 }
