@@ -2535,4 +2535,55 @@ class ExampleUnitTest {
       assertTrue(picked in com.example.ui.components.LuckyFruit.entries)
     }
   }
+
+  @Test
+  fun luckyJackpotEngine_rotatesLiveRoundsWithVariedFruitsAndSyncedSnapshots() {
+    val epochMs = 1_704_067_200_000L
+    val roundMs = com.example.ui.components.LuckyJackpotEngine.TOTAL_ROUND_DURATION_MS
+
+    // BETTING -> SPINNING -> RESULT -> Next Round transitions match exact schedule
+    val betting = com.example.ui.components.LuckyJackpotEngine.liveSnapshotForTime(epochMs + 1_000L)
+    assertEquals(com.example.ui.components.LuckyGamePhase.BETTING, betting.phase)
+    assertEquals(8, betting.secondsLeftInBetting)
+
+    val spinning = com.example.ui.components.LuckyJackpotEngine.liveSnapshotForTime(epochMs + 10_200L)
+    assertEquals(com.example.ui.components.LuckyGamePhase.SPINNING, spinning.phase)
+    assertEquals(betting.roundId, spinning.roundId)
+    assertTrue(spinning.spinHighlightIndex in 0 until com.example.ui.components.LuckyJackpotEngine.ringFruits.size)
+
+    val result = com.example.ui.components.LuckyJackpotEngine.liveSnapshotForTime(epochMs + 12_500L)
+    assertEquals(com.example.ui.components.LuckyGamePhase.RESULT, result.phase)
+    assertEquals(betting.roundId, result.roundId)
+    assertEquals(result.outcome.landedRingIndex, result.spinHighlightIndex)
+
+    val nextRound = com.example.ui.components.LuckyJackpotEngine.liveSnapshotForTime(epochMs + roundMs + 500L)
+    assertEquals(betting.roundId + 1L, nextRound.roundId)
+    assertEquals(betting.dailyRoundNumber + 1, nextRound.dailyRoundNumber)
+    assertEquals(com.example.ui.components.LuckyGamePhase.BETTING, nextRound.phase)
+    assertTrue(nextRound.poolAmount > betting.poolAmount)
+
+    // Deterministic sync across clients for the same roundId
+    assertEquals(betting.outcome, spinning.outcome)
+    assertEquals(spinning.outcome, result.outcome)
+
+    // Across 60 consecutive rounds, multiple distinct fruits win naturally ("कभी यह कभी वह")
+    val distinctWinners = (100L until 160L)
+      .map { com.example.ui.components.LuckyJackpotEngine.outcomeForRound(it).winningFruit }
+      .toSet()
+    assertTrue("Expected at least 5 distinct winning fruits, got $distinctWinners", distinctWinners.size >= 5)
+
+    // Recent history pulls real past round outcomes & attaches player's won coins
+    val history = com.example.ui.components.LuckyJackpotEngine.recentHistoryRecords(
+      beforeRoundId = 120L,
+      count = 8,
+      playerWinsByRoundId = mapOf(119L to 15_000L),
+    )
+    assertEquals(8, history.size)
+    assertEquals(119L, history.first().roundId)
+    assertEquals(15_000L, history.first().wonCoins)
+    assertEquals(
+      com.example.ui.components.LuckyJackpotEngine.outcomeForRound(119L).winningFruit,
+      history.first().fruit,
+    )
+  }
 }

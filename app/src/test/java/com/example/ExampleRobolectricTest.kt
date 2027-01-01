@@ -5910,6 +5910,7 @@ class ExampleRobolectricTest {
       seatCount = 8L,
       listenerCount = 3L,
     )
+    val bettingEpochMs = 1_704_067_200_000L + 1_000L
     val coinsState = androidx.compose.runtime.mutableStateOf(20_000L)
     val coinDeltas = mutableListOf<Long>()
 
@@ -5931,6 +5932,7 @@ class ExampleRobolectricTest {
           isSpeakerOn = true,
           isMonitorLoopbackOn = false,
           micAudioLevel = 0f,
+          rocketClockNowMs = bettingEpochMs,
           onApplyGameCoinDelta = { delta ->
             coinDeltas += delta
             coinsState.value = (coinsState.value + delta).coerceAtLeast(0L)
@@ -5984,6 +5986,7 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("lucky_jackpot_pool_banner").assertIsDisplayed()
     composeTestRule.onNodeWithTag("lucky_countdown_box").assertIsDisplayed()
     composeTestRule.onNodeWithTag("lucky_fruit_tile_mango").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("lucky_round_label").assertTextContains("लाइव • दांव लगाएं", substring = true)
 
     // Switch chip pages >> then back <<
     composeTestRule.onNodeWithTag("lucky_chip_next_page").performClick()
@@ -6006,5 +6009,54 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("lucky_jackpot_game_sheet").assertDoesNotExist()
     assertEquals(20_000L, coinsState.value)
     assertEquals(listOf(-1_000L, 1_000L), coinDeltas)
+  }
+
+  @Test
+  fun `lucky jackpot sheet automatically advances rounds and pays winning fruit reward`() {
+    val startEpochMs = 1_704_067_200_000L + 1_000L
+    val expectedSnap = com.example.ui.components.LuckyJackpotEngine.liveSnapshotForTime(startEpochMs)
+    val winningFruit = expectedSnap.outcome.winningFruit
+    val expectedPayout = 1_000L * winningFruit.multiplier.toLong() * expectedSnap.outcome.bonusMultiplier.toLong()
+
+    val coinsState = androidx.compose.runtime.mutableStateOf(20_000L)
+    val nowMsState = androidx.compose.runtime.mutableStateOf(startEpochMs)
+
+    composeTestRule.setContent {
+      SwarRoomTheme {
+        com.example.ui.components.LuckyJackpotGameSheet(
+          userCoins = coinsState.value,
+          syncedNowMs = nowMsState.value,
+          onApplyCoinDelta = { delta ->
+            coinsState.value = (coinsState.value + delta).coerceAtLeast(0L)
+          },
+          onDismiss = {},
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    // Place a 1K bet on the winning fruit for this round
+    composeTestRule.onNodeWithTag("lucky_fruit_tile_${winningFruit.id}").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(19_000L, coinsState.value)
+
+    // Jump clock into SPINNING phase -> label updates automatically
+    nowMsState.value = startEpochMs + 9_500L
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("lucky_round_label").assertTextContains("स्पिन हो रहा है", substring = true)
+
+    // Jump clock into RESULT phase -> payout credited automatically once
+    nowMsState.value = startEpochMs + 11_800L
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("lucky_round_label").assertTextContains("परिणाम अपडेट", substring = true)
+    assertEquals(19_000L + expectedPayout, coinsState.value)
+
+    // Jump clock into next round -> round number increments automatically and returns to betting
+    nowMsState.value = startEpochMs + com.example.ui.components.LuckyJackpotEngine.TOTAL_ROUND_DURATION_MS + 500L
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("lucky_round_label")
+      .assertTextContains("आज का दौर ${expectedSnap.dailyRoundNumber + 1}", substring = true)
+    composeTestRule.onNodeWithTag("lucky_round_label")
+      .assertTextContains("लाइव • दांव लगाएं", substring = true)
   }
 }

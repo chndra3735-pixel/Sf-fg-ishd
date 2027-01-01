@@ -1433,6 +1433,7 @@ fun VoiceRoomScreen(
         ) {
           LuckyJackpotCompactWidget(
             onClick = { showLuckyGameSheet = true },
+            syncedNowMs = rocketClockNowMs,
           )
           RoomRocketCompactWidget(
             rocketState = effectiveRoomRocketState,
@@ -1878,6 +1879,7 @@ fun VoiceRoomScreen(
       onApplyCoinDelta = onApplyGameCoinDelta,
       onShowToast = onShowToast,
       onDismiss = { showLuckyGameSheet = false },
+      syncedNowMs = rocketClockNowMs,
     )
   }
 

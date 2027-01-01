@@ -119,6 +119,7 @@ data class LuckySpinOutcome(
 
 data class LuckyRoundRecord(
   val roundNumber: Int,
+  val roundId: Long = roundNumber.toLong(),
   val fruit: LuckyFruit,
   val isLuckyBonus: Boolean,
   val wonCoins: Long,
@@ -130,9 +131,27 @@ enum class LuckyGamePhase {
   RESULT,
 }
 
+data class LuckyLiveRoundSnapshot(
+  val roundId: Long,
+  val dailyRoundNumber: Int,
+  val phase: LuckyGamePhase,
+  val secondsLeftInBetting: Int,
+  val elapsedInPhaseMs: Long,
+  val spinHighlightIndex: Int,
+  val outcome: LuckySpinOutcome,
+  val poolAmount: Long,
+)
+
 object LuckyJackpotEngine {
   const val BETTING_DURATION_SECONDS = 9
+  const val BETTING_DURATION_MS = BETTING_DURATION_SECONDS * 1_000L
+  const val SPIN_DURATION_MS = 3_000L
+  const val RESULT_DURATION_MS = 3_000L
+  const val TOTAL_ROUND_DURATION_MS = BETTING_DURATION_MS + SPIN_DURATION_MS + RESULT_DURATION_MS
   const val BASE_JACKPOT_POOL = 38_120_484L
+  private const val IST_OFFSET_MS = 19_800_000L // +05:30
+  private const val MS_PER_DAY = 86_400_000L
+  private const val ROUND_EPOCH_MS = 1_704_067_200_000L // 2024-01-01T00:00:00Z
 
   /**
    * 10-slot clockwise ring around the center countdown timer:
@@ -171,6 +190,18 @@ object LuckyJackpotEngine {
     return if (idx >= 0) idx else 0
   }
 
+  private fun mix64(seed: Long): Long {
+    var z = seed + -0x61c8864680b583ebL
+    z = (z xor (z ushr 30)) * -0x40a7b892e31b1a47L
+    z = (z xor (z ushr 27)) * -0x6b2fb644ecceee15L
+    return z xor (z ushr 31)
+  }
+
+  private fun rawFruitForRound(roundId: Long): LuckyFruit {
+    val rng = Random(mix64(roundId * 0x517cc1b727220a95L))
+    return pickWeightedFruit(rng)
+  }
+
   fun pickWeightedFruit(random: Random = Random.Default): LuckyFruit {
     val totalWeight = LuckyFruit.entries.sumOf { it.weight }
     var roll = random.nextInt(totalWeight)
@@ -181,9 +212,41 @@ object LuckyJackpotEngine {
     return LuckyFruit.ORANGE
   }
 
+  /**
+   * Deterministic, varied outcome per roundId so every player watching at the same time sees the
+   * same live winning fruit, and consecutive rounds rotate naturally across all 8 fruits.
+   */
+  fun outcomeForRound(roundId: Long): LuckySpinOutcome {
+    val rng = Random(mix64(roundId))
+    var fruit = rawFruitForRound(roundId)
+    val prevFruit = rawFruitForRound(roundId - 1L)
+    if (fruit == prevFruit && rng.nextInt(100) < 70) {
+      val alternatives = LuckyFruit.entries.filter { it != prevFruit }
+      val totalWeight = alternatives.sumOf { it.weight }
+      var roll = rng.nextInt(totalWeight)
+      fruit = alternatives.firstOrNull { candidate ->
+        roll -= candidate.weight
+        roll < 0
+      } ?: alternatives.first()
+    }
+    val isLuckyBonus = rng.nextInt(100) < 12
+    val bonusMult = if (isLuckyBonus) 2 else 1
+    val landedRingIndex = if (isLuckyBonus) {
+      if (rng.nextBoolean()) 4 else 9
+    } else {
+      ringIndexForFruit(fruit)
+    }
+    return LuckySpinOutcome(
+      winningFruit = fruit,
+      isLuckyBonus = isLuckyBonus,
+      bonusMultiplier = bonusMult,
+      landedRingIndex = landedRingIndex,
+    )
+  }
+
   fun rollOutcome(random: Random = Random.Default): LuckySpinOutcome {
     val fruit = pickWeightedFruit(random)
-    val isLuckyBonus = random.nextInt(100) < 10
+    val isLuckyBonus = random.nextInt(100) < 12
     val bonusMult = if (isLuckyBonus) 2 else 1
     val landedRingIndex = if (isLuckyBonus) {
       if (random.nextBoolean()) 4 else 9
@@ -196,6 +259,89 @@ object LuckyJackpotEngine {
       bonusMultiplier = bonusMult,
       landedRingIndex = landedRingIndex,
     )
+  }
+
+  fun dailyRoundNumberFor(roundId: Long): Int {
+    val roundStartUtcMs = ROUND_EPOCH_MS + (roundId * TOTAL_ROUND_DURATION_MS)
+    val istMs = roundStartUtcMs + IST_OFFSET_MS
+    val msIntoDay = ((istMs % MS_PER_DAY) + MS_PER_DAY) % MS_PER_DAY
+    return (msIntoDay / TOTAL_ROUND_DURATION_MS).toInt() + 1
+  }
+
+  fun liveSnapshotForTime(nowMs: Long): LuckyLiveRoundSnapshot {
+    val safeNow = nowMs.coerceAtLeast(ROUND_EPOCH_MS)
+    val sinceEpoch = safeNow - ROUND_EPOCH_MS
+    val roundId = sinceEpoch / TOTAL_ROUND_DURATION_MS
+    val elapsedInRound = sinceEpoch % TOTAL_ROUND_DURATION_MS
+    val dailyRoundNumber = dailyRoundNumberFor(roundId)
+    val outcome = outcomeForRound(roundId)
+
+    val phase: LuckyGamePhase
+    val secondsLeftInBetting: Int
+    val elapsedInPhaseMs: Long
+    val spinHighlightIndex: Int
+
+    when {
+      elapsedInRound < BETTING_DURATION_MS -> {
+        phase = LuckyGamePhase.BETTING
+        elapsedInPhaseMs = elapsedInRound
+        val remainingMs = BETTING_DURATION_MS - elapsedInRound
+        secondsLeftInBetting = ((remainingMs + 999L) / 1_000L).toInt().coerceIn(1, BETTING_DURATION_SECONDS)
+        spinHighlightIndex = -1
+      }
+      elapsedInRound < BETTING_DURATION_MS + SPIN_DURATION_MS -> {
+        phase = LuckyGamePhase.SPINNING
+        elapsedInPhaseMs = elapsedInRound - BETTING_DURATION_MS
+        secondsLeftInBetting = 0
+        val progress = (elapsedInPhaseMs.toFloat() / SPIN_DURATION_MS.toFloat()).coerceIn(0f, 1f)
+        // Ease-out deceleration landing cleanly on outcome.landedRingIndex
+        val eased = 1f - (1f - progress) * (1f - progress)
+        val totalSteps = 20 + outcome.landedRingIndex
+        val step = (eased * totalSteps).toInt().coerceIn(0, totalSteps)
+        spinHighlightIndex = step % ringFruits.size
+      }
+      else -> {
+        phase = LuckyGamePhase.RESULT
+        elapsedInPhaseMs = elapsedInRound - BETTING_DURATION_MS - SPIN_DURATION_MS
+        secondsLeftInBetting = 0
+        spinHighlightIndex = outcome.landedRingIndex
+      }
+    }
+
+    // Live pool drifts smoothly each round and gently during betting
+    val cycleMod = (dailyRoundNumber % 180).toLong()
+    val poolBaseShift = cycleMod * 42_500L
+    val intraRoundDrift = (elapsedInRound / 500L) * 3_150L
+    val poolAmount = BASE_JACKPOT_POOL + poolBaseShift + intraRoundDrift
+
+    return LuckyLiveRoundSnapshot(
+      roundId = roundId,
+      dailyRoundNumber = dailyRoundNumber,
+      phase = phase,
+      secondsLeftInBetting = secondsLeftInBetting,
+      elapsedInPhaseMs = elapsedInPhaseMs,
+      spinHighlightIndex = spinHighlightIndex,
+      outcome = outcome,
+      poolAmount = poolAmount,
+    )
+  }
+
+  fun recentHistoryRecords(
+    beforeRoundId: Long,
+    count: Int = 12,
+    playerWinsByRoundId: Map<Long, Long> = emptyMap(),
+  ): List<LuckyRoundRecord> {
+    return (1..count).map { offset ->
+      val rid = (beforeRoundId - offset.toLong()).coerceAtLeast(0L)
+      val res = outcomeForRound(rid)
+      LuckyRoundRecord(
+        roundNumber = dailyRoundNumberFor(rid),
+        roundId = rid,
+        fruit = res.winningFruit,
+        isLuckyBonus = res.isLuckyBonus,
+        wonCoins = playerWinsByRoundId[rid] ?: 0L,
+      )
+    }
   }
 
   fun calculatePayout(
@@ -234,7 +380,38 @@ object LuckyJackpotEngine {
 fun LuckyJackpotCompactWidget(
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
+  syncedNowMs: Long = System.currentTimeMillis(),
 ) {
+  var liveNowMs by remember { mutableLongStateOf(syncedNowMs) }
+  val anchorSynced = remember { mutableLongStateOf(syncedNowMs) }
+  val anchorWall = remember { mutableLongStateOf(System.currentTimeMillis()) }
+  var elapsedTickMs by remember { mutableLongStateOf(0L) }
+  LaunchedEffect(syncedNowMs) {
+    val currentEst = anchorSynced.longValue + elapsedTickMs
+    if (kotlin.math.abs(syncedNowMs - currentEst) > 2_000L) {
+      anchorSynced.longValue = syncedNowMs
+      anchorWall.longValue = System.currentTimeMillis()
+      elapsedTickMs = 0L
+      liveNowMs = syncedNowMs
+    }
+  }
+  LaunchedEffect(Unit) {
+    while (true) {
+      delay(1_000L)
+      val wallDelta = (System.currentTimeMillis() - anchorWall.longValue).coerceAtLeast(0L)
+      elapsedTickMs = maxOf(elapsedTickMs + 1_000L, wallDelta)
+      liveNowMs = anchorSynced.longValue + elapsedTickMs
+    }
+  }
+  val snapshot = remember(liveNowMs) {
+    LuckyJackpotEngine.liveSnapshotForTime(liveNowMs)
+  }
+  val badgeLabel = when (snapshot.phase) {
+    LuckyGamePhase.BETTING -> "LIVE ${snapshot.secondsLeftInBetting}s"
+    LuckyGamePhase.SPINNING -> "SPIN!"
+    LuckyGamePhase.RESULT -> "${snapshot.outcome.winningFruit.emoji} WIN"
+  }
+
   val transition = rememberInfiniteTransition(label = "lucky_widget_pulse")
   val pulseScale by transition.animateFloat(
     initialValue = 0.96f,
@@ -258,7 +435,7 @@ fun LuckyJackpotCompactWidget(
   Surface(
     onClick = onClick,
     shape = RoundedCornerShape(16.dp),
-    color = Color.Transparent,
+    color = Color(0xFF280509),
     shadowElevation = 6.dp,
     border = BorderStroke(1.5.dp, SwarGold.copy(alpha = glowAlpha)),
     modifier = modifier
@@ -314,16 +491,21 @@ fun LuckyJackpotCompactWidget(
           maxLines = 1,
         )
         Surface(
-          color = Color(0xFFE53935),
+          color = when (snapshot.phase) {
+            LuckyGamePhase.BETTING -> Color(0xFFE53935)
+            LuckyGamePhase.SPINNING -> Color(0xFF6A1B9A)
+            LuckyGamePhase.RESULT -> Color(0xFF2E7D32)
+          },
           shape = RoundedCornerShape(6.dp),
         ) {
           Text(
-            text = "गेम खेलें",
+            text = badgeLabel,
             style = MaterialTheme.typography.labelSmall.copy(
               fontWeight = FontWeight.ExtraBold,
-              fontSize = 8.5.sp,
+              fontSize = 8.sp,
             ),
             color = Color.White,
+            maxLines = 1,
             modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
           )
         }
@@ -341,18 +523,47 @@ fun LuckyJackpotGameSheet(
   onApplyCoinDelta: ((Long) -> Unit)? = null,
   onShowToast: (String) -> Unit = {},
   onDismiss: () -> Unit,
+  syncedNowMs: Long = System.currentTimeMillis(),
 ) {
   var localCoinsPreview by remember { mutableLongStateOf(if (userCoins > 0L) userCoins else 250_000L) }
   val isLiveCoins = onApplyCoinDelta != null
   val displayedCoins = if (isLiveCoins) userCoins else localCoinsPreview
 
-  var jackpotPool by remember { mutableLongStateOf(LuckyJackpotEngine.BASE_JACKPOT_POOL) }
-  var roundNumber by remember { mutableIntStateOf(275) }
+  var liveNowMs by remember { mutableLongStateOf(syncedNowMs) }
+  val anchorSynced = remember { mutableLongStateOf(syncedNowMs) }
+  val anchorWall = remember { mutableLongStateOf(System.currentTimeMillis()) }
+  var elapsedTickMs by remember { mutableLongStateOf(0L) }
+  LaunchedEffect(syncedNowMs) {
+    val currentEst = anchorSynced.longValue + elapsedTickMs
+    if (kotlin.math.abs(syncedNowMs - currentEst) > 2_000L) {
+      anchorSynced.longValue = syncedNowMs
+      anchorWall.longValue = System.currentTimeMillis()
+      elapsedTickMs = 0L
+      liveNowMs = syncedNowMs
+    }
+  }
+  LaunchedEffect(Unit) {
+    while (true) {
+      delay(100L)
+      val wallDelta = (System.currentTimeMillis() - anchorWall.longValue).coerceAtLeast(0L)
+      elapsedTickMs = maxOf(elapsedTickMs + 100L, wallDelta)
+      liveNowMs = anchorSynced.longValue + elapsedTickMs
+    }
+  }
+
+  val snapshot = remember(liveNowMs) {
+    LuckyJackpotEngine.liveSnapshotForTime(liveNowMs)
+  }
+  val roundId = snapshot.roundId
+  val roundNumber = snapshot.dailyRoundNumber
+  val phase = snapshot.phase
+  val secondsLeft = snapshot.secondsLeftInBetting
+  val highlightedRingIndex = snapshot.spinHighlightIndex
+  val currentOutcome = snapshot.outcome
+
+  var userBetPoolBoost by remember { mutableLongStateOf(0L) }
+  val jackpotPool = snapshot.poolAmount + userBetPoolBoost
   var todayWin by remember { mutableLongStateOf(0L) }
-  var phase by remember { mutableStateOf(LuckyGamePhase.BETTING) }
-  var secondsLeft by remember { mutableIntStateOf(LuckyJackpotEngine.BETTING_DURATION_SECONDS) }
-  var highlightedRingIndex by remember { mutableIntStateOf(-1) }
-  var lastOutcome by remember { mutableStateOf<LuckySpinOutcome?>(null) }
   var lastRoundWin by remember { mutableLongStateOf(0L) }
   var showHelpOverlay by remember { mutableStateOf(false) }
   var showHistoryOverlay by remember { mutableStateOf(false) }
@@ -363,16 +574,17 @@ fun LuckyJackpotGameSheet(
   var selectedChipAmount by remember { mutableLongStateOf(activeChips.first().amount) }
 
   val currentBets = remember { mutableStateMapOf<LuckyFruit, Long>() }
-  val recentHistory = remember {
-    mutableStateListOf(
-      LuckyRoundRecord(274, LuckyFruit.GRAPE, false, 0L),
-      LuckyRoundRecord(273, LuckyFruit.LEMON, false, 0L),
-      LuckyRoundRecord(272, LuckyFruit.MANGO, false, 0L),
-      LuckyRoundRecord(271, LuckyFruit.CHERRY, false, 0L),
-      LuckyRoundRecord(270, LuckyFruit.GRAPE, false, 0L),
-      LuckyRoundRecord(269, LuckyFruit.LEMON, false, 0L),
-      LuckyRoundRecord(268, LuckyFruit.APPLE, false, 0L),
-      LuckyRoundRecord(267, LuckyFruit.APPLE, false, 0L),
+  var bettingRoundId by remember { mutableLongStateOf(roundId) }
+  val settledRoundIds = remember { mutableStateListOf<Long>() }
+  val playerWinsByRoundId = remember { mutableStateMapOf<Long, Long>() }
+
+  // Recent results automatically reflect the real completed rounds (including the just-finished round during RESULT)
+  val latestCompletedRoundId = if (phase == LuckyGamePhase.RESULT) roundId + 1L else roundId
+  val recentHistory = remember(latestCompletedRoundId, playerWinsByRoundId.size) {
+    LuckyJackpotEngine.recentHistoryRecords(
+      beforeRoundId = latestCompletedRoundId,
+      count = 12,
+      playerWinsByRoundId = playerWinsByRoundId.toMap(),
     )
   }
 
@@ -383,10 +595,60 @@ fun LuckyJackpotGameSheet(
     }
   }
 
-  // Safely refund unspun bets if the dialog is closed during BETTING
+  // Automatically settle bets as soon as the round reaches RESULT, and clear bets when a new round begins
+  LaunchedEffect(roundId, phase) {
+    if (phase == LuckyGamePhase.RESULT && bettingRoundId == roundId && roundId !in settledRoundIds) {
+      settledRoundIds.add(roundId)
+      if (currentBets.isNotEmpty()) {
+        val payout = LuckyJackpotEngine.calculatePayout(currentBets.toMap(), currentOutcome)
+        lastRoundWin = payout
+        playerWinsByRoundId[roundId] = payout
+        if (payout > 0L) {
+          todayWin += payout
+          if (isLiveCoins) {
+            onApplyCoinDelta?.invoke(payout)
+          } else {
+            localCoinsPreview += payout
+          }
+          onShowToast(
+            "🎉 ${currentOutcome.winningFruit.emoji} ${currentOutcome.winningFruit.hindiName} आया! जीत: +${LuckyJackpotEngine.formatCoinsComma(payout)} कॉइंस",
+          )
+        }
+        currentBets.clear()
+      } else {
+        lastRoundWin = 0L
+      }
+    } else if (roundId != bettingRoundId && phase == LuckyGamePhase.BETTING) {
+      // Handle clock jump past RESULT gracefully: clear stale bets and sync to new live round
+      if (bettingRoundId !in settledRoundIds && currentBets.isNotEmpty()) {
+        val prevOutcome = LuckyJackpotEngine.outcomeForRound(bettingRoundId)
+        val payout = LuckyJackpotEngine.calculatePayout(currentBets.toMap(), prevOutcome)
+        settledRoundIds.add(bettingRoundId)
+        playerWinsByRoundId[bettingRoundId] = payout
+        if (payout > 0L) {
+          todayWin += payout
+          if (isLiveCoins) {
+            onApplyCoinDelta?.invoke(payout)
+          } else {
+            localCoinsPreview += payout
+          }
+        }
+      }
+      currentBets.clear()
+      lastRoundWin = 0L
+      bettingRoundId = roundId
+    }
+  }
+
+  // Safely refund unspun bets if the dialog is closed during active BETTING
   DisposableEffect(Unit) {
     onDispose {
-      if (phase == LuckyGamePhase.BETTING && currentBets.isNotEmpty()) {
+      val liveNowSnapshot = LuckyJackpotEngine.liveSnapshotForTime(liveNowMs)
+      if (liveNowSnapshot.phase == LuckyGamePhase.BETTING &&
+        bettingRoundId == liveNowSnapshot.roundId &&
+        currentBets.isNotEmpty() &&
+        bettingRoundId !in settledRoundIds
+      ) {
         val refund = currentBets.values.sum()
         if (refund > 0L) {
           if (isLiveCoins) {
@@ -409,73 +671,20 @@ fun LuckyJackpotGameSheet(
       onShowToast("कॉइन कम हैं — बाएँ तीर (<<) से छोटे चिप चुनें।")
       return
     }
+    if (bettingRoundId != roundId) {
+      currentBets.clear()
+      bettingRoundId = roundId
+    }
     if (isLiveCoins) {
       onApplyCoinDelta?.invoke(-selectedChipAmount)
     } else {
       localCoinsPreview = (localCoinsPreview - selectedChipAmount).coerceAtLeast(0L)
     }
     currentBets[fruit] = (currentBets[fruit] ?: 0L) + selectedChipAmount
-    jackpotPool += (selectedChipAmount / 10L).coerceAtLeast(1L)
+    userBetPoolBoost += (selectedChipAmount / 10L).coerceAtLeast(1L)
   }
 
-  // Round lifecycle loop: 9s Betting -> 2.4s Spinning chase -> 2.8s Result -> Next round
-  LaunchedEffect(roundNumber) {
-    phase = LuckyGamePhase.BETTING
-    secondsLeft = LuckyJackpotEngine.BETTING_DURATION_SECONDS
-    lastRoundWin = 0L
-    lastOutcome = null
-
-    while (secondsLeft > 0) {
-      delay(1_000L)
-      secondsLeft--
-    }
-
-    // Spin phase
-    phase = LuckyGamePhase.SPINNING
-    val outcome = LuckyJackpotEngine.rollOutcome()
-    val totalSteps = 20 + outcome.landedRingIndex
-    var idx = 0
-    for (step in 0..totalSteps) {
-      idx = step % LuckyJackpotEngine.ringFruits.size
-      highlightedRingIndex = idx
-      val stepDelay = when {
-        step > totalSteps - 5 -> 195L
-        step > totalSteps - 10 -> 130L
-        else -> 75L
-      }
-      delay(stepDelay)
-    }
-    highlightedRingIndex = outcome.landedRingIndex
-    lastOutcome = outcome
-
-    val payout = LuckyJackpotEngine.calculatePayout(currentBets.toMap(), outcome)
-    lastRoundWin = payout
-    if (payout > 0L) {
-      todayWin += payout
-      if (isLiveCoins) {
-        onApplyCoinDelta?.invoke(payout)
-      } else {
-        localCoinsPreview += payout
-      }
-    }
-    recentHistory.add(
-      0,
-      LuckyRoundRecord(
-        roundNumber = roundNumber,
-        fruit = outcome.winningFruit,
-        isLuckyBonus = outcome.isLuckyBonus,
-        wonCoins = payout,
-      ),
-    )
-    if (recentHistory.size > 16) {
-      recentHistory.removeAt(recentHistory.lastIndex)
-    }
-
-    currentBets.clear()
-    phase = LuckyGamePhase.RESULT
-    delay(2_800L)
-    roundNumber++
-  }
+  val lastOutcome: LuckySpinOutcome? = if (phase == LuckyGamePhase.RESULT) currentOutcome else null
 
   Dialog(
     onDismissRequest = onDismiss,
@@ -663,17 +872,33 @@ fun LuckyJackpotGameSheet(
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            // Round badge ("आज का दौर N")
+            // Live rotating round badge ("आज का दौर N • ऑटो लाइव")
             Surface(
               shape = RoundedCornerShape(12.dp),
               color = Color(0xCC2C0F06),
               border = BorderStroke(1.dp, SwarGold.copy(alpha = 0.55f)),
             ) {
+              val phaseTag = when (phase) {
+                LuckyGamePhase.BETTING -> "लाइव • दांव लगाएं"
+                LuckyGamePhase.SPINNING -> "स्पिन हो रहा है..."
+                LuckyGamePhase.RESULT -> "परिणाम अपडेट!"
+              }
+              val dotColor = when (phase) {
+                LuckyGamePhase.BETTING -> Color(0xFF4ADE80)
+                LuckyGamePhase.SPINNING -> Color(0xFFFFD147)
+                LuckyGamePhase.RESULT -> Color(0xFF38BDF8)
+              }
               Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 3.dp),
               ) {
+                Box(
+                  modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(dotColor),
+                )
                 Icon(
                   imageVector = Icons.Filled.Schedule,
                   contentDescription = null,
@@ -681,7 +906,7 @@ fun LuckyJackpotGameSheet(
                   modifier = Modifier.size(13.dp),
                 )
                 Text(
-                  text = "आज का दौर $roundNumber",
+                  text = "आज का दौर $roundNumber • $phaseTag",
                   style = MaterialTheme.typography.labelMedium,
                   color = Color(0xFFFFECC2),
                   fontWeight = FontWeight.Bold,
@@ -1210,10 +1435,8 @@ private fun LuckyMysteryTile(
   isHighlighted: Boolean,
   modifier: Modifier = Modifier,
 ) {
-  Surface(
-    shape = RoundedCornerShape(12.dp),
-    color = Color.Transparent,
-    border = BorderStroke(if (isHighlighted) 2.2.dp else 1.2.dp, if (isHighlighted) Color(0xFFFFEB3B) else SwarCyan),
+  Box(
+    contentAlignment = Alignment.Center,
     modifier = modifier
       .height(78.dp)
       .clip(RoundedCornerShape(12.dp))
@@ -1221,6 +1444,11 @@ private fun LuckyMysteryTile(
         Brush.linearGradient(
           listOf(Color(0xFF005B96), Color(0xFF4A148C), Color(0xFF00838F)),
         ),
+      )
+      .border(
+        width = if (isHighlighted) 2.2.dp else 1.2.dp,
+        color = if (isHighlighted) Color(0xFFFFEB3B) else SwarCyan,
+        shape = RoundedCornerShape(12.dp),
       ),
   ) {
     Column(
