@@ -2177,19 +2177,59 @@ fun VoiceRoomScreen(
             Text("CP 20 लेवल कार्ड्स व दिल-टकराव देखें", color = Color(0xFFFFD1E3), fontWeight = FontWeight.Bold)
           }
         } else if (!isSelf && ownCpRel == null) {
-          OutlinedButton(
-            onClick = {
-              onSendCpRequestById(numericId, "बेस्ट फ्रेंड")
-              selectedProfileTarget = null
-            },
-            modifier = Modifier
-              .fillMaxWidth()
-              .minimumInteractiveComponentSize()
-              .testTag("sheet_send_cp_request_button"),
+          Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
           ) {
-            Icon(Icons.Filled.Favorite, contentDescription = null, tint = Color(0xFFFF4081), modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(8.dp))
-            Text("CP पार्टनर जोड़ने का अनुरोध भेजें", color = Color(0xFFFFB2CE), fontWeight = FontWeight.Bold)
+            Text(
+              text = "CP रिश्ता चुनें:",
+              style = MaterialTheme.typography.labelMedium,
+              color = Color(0xFFFFD1E3),
+              fontWeight = FontWeight.SemiBold,
+            )
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              OutlinedButton(
+                onClick = {
+                  onSendCpRequestById(numericId, "दोस्त")
+                  selectedProfileTarget = null
+                },
+                modifier = Modifier
+                  .weight(1f)
+                  .minimumInteractiveComponentSize()
+                  .testTag("sheet_send_cp_friend_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.PersonAdd,
+                  contentDescription = "दोस्त बनाएं",
+                  tint = SwarCyan,
+                  modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("दोस्त बनाएं", color = SwarCyan, fontWeight = FontWeight.Bold, maxLines = 1)
+              }
+              OutlinedButton(
+                onClick = {
+                  onSendCpRequestById(numericId, "गर्लफ्रेंड")
+                  selectedProfileTarget = null
+                },
+                modifier = Modifier
+                  .weight(1f)
+                  .minimumInteractiveComponentSize()
+                  .testTag("sheet_send_cp_girlfriend_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.Favorite,
+                  contentDescription = "गर्लफ्रेंड बनाएं",
+                  tint = Color(0xFFFF4081),
+                  modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("गर्लफ्रेंड", color = Color(0xFFFFB2CE), fontWeight = FontWeight.Bold, maxLines = 1)
+              }
+            }
           }
         }
         if (showSheetCpLevelCards) {

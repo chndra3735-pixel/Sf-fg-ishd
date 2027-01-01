@@ -1190,10 +1190,12 @@ class ExampleRobolectricTest {
     assertTrue(generatedSynced)
 
     composeTestRule.onNodeWithTag("cp_partner_id_input").performScrollTo().performTextInput(partnerNumericId)
+    composeTestRule.onNodeWithTag("cp_bond_option_friend").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("cp_bond_option_girlfriend").performScrollTo().assertIsDisplayed().performClick()
     composeTestRule.onNodeWithTag("cp_submit_request_button").performScrollTo().assertIsEnabled().performClick()
     composeTestRule.waitForIdle()
     assertEquals(partnerNumericId, submittedTargetId)
-    assertTrue(submittedBondTitle.isNotBlank())
+    assertEquals("गर्लफ्रेंड", submittedBondTitle)
   }
 
   @Test

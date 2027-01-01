@@ -471,7 +471,7 @@ data class CpRelationship(
   val status: String = "pending",
   val cpXp: Long = 0L,
   val totalGiftsCount: Long = 0L,
-  val bondTitle: String = "बेस्ट फ्रेंड",
+  val bondTitle: String = "दोस्त",
   val acceptedAtMs: Long = 0L,
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,

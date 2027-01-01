@@ -5112,7 +5112,7 @@ class SwarRoomViewModel(
 
   fun sendCpRequestByNumericId(
     recipientNumericId: String,
-    bondTitle: String = "बेस्ट फ्रेंड",
+    bondTitle: String = "दोस्त",
     onSuccess: () -> Unit = {},
   ) {
     if (_isSubmittingCpAction.value) return

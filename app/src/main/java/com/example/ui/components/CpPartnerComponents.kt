@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -99,10 +100,8 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 private val BOND_TITLE_OPTIONS = listOf(
-  "बेस्ट फ्रेंड",
-  "कपल पार्टनर",
-  "सोलमेट",
-  "सीपी जोड़ी",
+  "दोस्त",
+  "गर्लफ्रेंड",
 )
 
 /**
@@ -991,7 +990,7 @@ fun CpPartnerDialog(
               onValueChange = { raw ->
                 partnerIdInput = raw.filter { it.isDigit() }.take(10)
               },
-              label = { Text("पार्टनर / दोस्त का 10-अंकीय ID नंबर") },
+              label = { Text("दोस्त / गर्लफ्रेंड का 10-अंकीय ID नंबर") },
               placeholder = { Text("जैसे: 7116195725") },
               singleLine = true,
               keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -1006,21 +1005,43 @@ fun CpPartnerDialog(
             )
 
             Row(
-              modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
               BOND_TITLE_OPTIONS.forEach { option ->
                 val selected = selectedBondTitle == option
+                val isGirlfriend = option == "गर्लफ्रेंड"
+                val tag = if (isGirlfriend) "cp_bond_option_girlfriend" else "cp_bond_option_friend"
                 FilterChip(
                   selected = selected,
                   onClick = { selectedBondTitle = option },
-                  label = { Text(option, fontSize = 12.sp) },
+                  leadingIcon = {
+                    Icon(
+                      imageVector = if (isGirlfriend) Icons.Filled.Favorite else Icons.Filled.People,
+                      contentDescription = option,
+                      tint = if (selected) {
+                        if (isGirlfriend) Color(0xFFE91E63) else Color(0xFF00838F)
+                      } else {
+                        Color(0xFF6B7280)
+                      },
+                      modifier = Modifier.size(16.dp),
+                    )
+                  },
+                  label = {
+                    Text(
+                      text = option,
+                      fontSize = 13.sp,
+                      fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    )
+                  },
                   colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = Color(0xFFFFE4EE),
-                    selectedLabelColor = Color(0xFFC2185B),
+                    selectedContainerColor = if (isGirlfriend) Color(0xFFFFE4EE) else Color(0xFFE0F7FA),
+                    selectedLabelColor = if (isGirlfriend) Color(0xFFC2185B) else Color(0xFF006064),
                   ),
+                  modifier = Modifier
+                    .weight(1f)
+                    .minimumInteractiveComponentSize()
+                    .testTag(tag),
                 )
               }
             }

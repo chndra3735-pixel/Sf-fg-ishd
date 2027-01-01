@@ -3907,7 +3907,7 @@ class SwarRoomRepository(
   suspend fun sendCpRequest(
     senderProfile: UserProfile,
     recipientNumericId: String,
-    bondTitle: String = "बेस्ट फ्रेंड",
+    bondTitle: String = "दोस्त",
   ): Result<CpRelationship> = runCatching {
     val uid = requireUserId()
     val cleanId = recipientNumericId.filter { it.isDigit() }
@@ -3951,7 +3951,7 @@ class SwarRoomRepository(
     val sortedUids = listOf(uid, targetUid).sorted()
     val senderName = senderProfile.displayName.trim().take(40).ifBlank { "Swar User" }
     val targetName = target.displayName.trim().take(40).ifBlank { "Swar Partner" }
-    val cleanTitle = bondTitle.trim().take(40).ifBlank { "बेस्ट फ्रेंड" }
+    val cleanTitle = bondTitle.trim().take(40).ifBlank { "दोस्त" }
 
     val memberNumericIds = mapOf(
       sortedUids[0] to if (sortedUids[0] == uid) ownNumericId else cleanId,
