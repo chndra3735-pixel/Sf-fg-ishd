@@ -140,6 +140,19 @@ fun OfficialRoomSupportBanner(
           verticalArrangement = Arrangement.spacedBy(1.dp),
         ) {
           Text(
+            text = stringResource(id = R.string.helpline_service_center),
+            style = MaterialTheme.typography.labelSmall.copy(
+              fontFamily = FontFamily.Serif,
+              fontWeight = FontWeight.ExtraBold,
+              fontSize = 10.5.sp,
+              letterSpacing = 0.5.sp,
+            ),
+            color = SwarCyan,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            modifier = Modifier.testTag("official_support_banner_heading"),
+          )
+          Text(
             text = stringResource(id = R.string.official_support_banner_title),
             style = MaterialTheme.typography.titleSmall.copy(
               fontFamily = FontFamily.Serif,

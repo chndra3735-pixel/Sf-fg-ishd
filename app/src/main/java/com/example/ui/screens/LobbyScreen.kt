@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -55,10 +56,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.model.SwarUserIdentity
@@ -485,7 +488,54 @@ private fun LobbyRoomCard(
         }
       }
 
-      Spacer(modifier = Modifier.height(6.dp))
+      if (isOfficialAdminRoom) {
+        Surface(
+          shape = RoundedCornerShape(10.dp),
+          color = Color.Transparent,
+          border = BorderStroke(1.dp, SwarGold.copy(alpha = 0.85f)),
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 6.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(
+              Brush.horizontalGradient(
+                listOf(Color(0xFF28103B), Color(0xFF1A0F33), Color(0xFF2B123F)),
+              ),
+            )
+            .testTag("official_room_helpline_label_${room.id}"),
+        ) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+          ) {
+            Icon(
+              imageVector = Icons.Filled.SupportAgent,
+              contentDescription = stringResource(id = R.string.helpline_service_center),
+              tint = SwarGold,
+              modifier = Modifier.size(13.dp),
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+              text = stringResource(id = R.string.helpline_service_center),
+              style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = FontFamily.Serif,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 11.sp,
+                letterSpacing = 0.25.sp,
+              ),
+              color = Color(0xFFFFDF7A),
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              textAlign = TextAlign.Center,
+            )
+          }
+        }
+      } else {
+        Spacer(modifier = Modifier.height(6.dp))
+      }
 
       // Clean white footer row — shows Room ID instead of owner/Gmail account name
       Row(

@@ -5788,7 +5788,9 @@ class ExampleRobolectricTest {
     val bannerNode = composeTestRule.onNodeWithTag("official_room_support_banner").assertIsDisplayed().fetchSemanticsNode()
     val adminCardNode = composeTestRule.onNodeWithTag("room_card_r_admin_top").assertIsDisplayed().fetchSemanticsNode()
     assertTrue("Support banner must sit above room cards", bannerNode.boundsInRoot.center.y < adminCardNode.boundsInRoot.center.y)
+    composeTestRule.onNodeWithTag("official_support_banner_heading", useUnmergedTree = true).assertIsDisplayed()
     composeTestRule.onNodeWithTag("official_room_badge_r_admin_top", useUnmergedTree = true).assertIsDisplayed()
+    composeTestRule.onNodeWithTag("official_room_helpline_label_r_admin_top", useUnmergedTree = true).assertIsDisplayed()
 
     // Admin room is pinned first even with 0 listeners; offline non-admin room is hidden on Popular
     val onlineCardNode = composeTestRule.onNodeWithTag("room_card_r_online_1").assertIsDisplayed().fetchSemanticsNode()
