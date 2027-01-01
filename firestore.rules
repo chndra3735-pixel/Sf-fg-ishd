@@ -1432,5 +1432,34 @@ service cloud.firestore {
                                isValidRechargeAgent(incoming());
       allow delete: if isAdmin() && isValidId(agentUid);
     }
+
+    // 24. User Follows (drives the Lobby Following tab)
+    function isValidUserFollow(data) {
+      return data.followerUid is string && data.followerUid.size() >= 1 && data.followerUid.size() <= 128 &&
+             data.followedUid is string && data.followedUid.size() >= 1 && data.followedUid.size() <= 128 &&
+             data.followerUid != data.followedUid &&
+             data.followedName is string && data.followedName.size() >= 1 && data.followedName.size() <= 40 &&
+             data.followedAvatarUrl is string && data.followedAvatarUrl.size() <= 600 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    match /user_follows/{followId} {
+      allow get: if isSignedIn() && isValidBlockId(followId) &&
+                    (isAdmin() || resource == null || resource.data.followerUid == request.auth.uid || resource.data.followedUid == request.auth.uid);
+      allow list: if isSignedIn() &&
+                     (isAdmin() || resource.data.followerUid == request.auth.uid || resource.data.followedUid == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidBlockId(followId) &&
+                       followId == (incoming().followerUid + '_' + incoming().followedUid) &&
+                       incoming().followerUid == request.auth.uid &&
+                       incoming().keys().hasAll(['followerUid', 'followedUid', 'followedName', 'followedAvatarUrl', 'createdAt']) &&
+                       incoming().keys().hasOnly(['followerUid', 'followedUid', 'followedName', 'followedAvatarUrl', 'createdAt']) &&
+                       isValidUserFollow(incoming());
+
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidBlockId(followId) &&
+                       (isAdmin() || existing().followerUid == request.auth.uid);
+    }
   }
 }

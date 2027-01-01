@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -63,11 +64,13 @@ import com.example.R
 import com.example.data.model.SwarUserIdentity
 import com.example.data.model.VoiceRoom
 import com.example.ui.components.LiveEqualizerBars
+import com.example.ui.components.OfficialRoomSupportBanner
 import com.example.ui.theme.SwarCoral
 import com.example.ui.theme.SwarCyan
 import com.example.ui.theme.SwarCyanDark
 import com.example.ui.theme.SwarGold
 import com.example.ui.theme.SwarViolet
+import com.example.ui.viewmodel.SwarRoomViewModel
 import com.example.ui.viewmodel.UiState
 
 private val LobbyHeaderBrush = Brush.verticalGradient(
@@ -85,6 +88,12 @@ fun LobbyScreen(
   onRoomClick: (VoiceRoom) -> Unit,
   onCreateRoomClick: () -> Unit,
   onOpenStagePreview: (() -> Unit)? = null,
+  protectedAdminUids: Set<String> = emptySet(),
+  isAdminUser: Boolean = false,
+  activeRoomId: String? = null,
+  followedUserIds: Set<String> = emptySet(),
+  recentRoomIds: List<String> = emptyList(),
+  onOfficialSupportClick: ((VoiceRoom?) -> Unit)? = null,
 ) {
   var selectedTab by remember { mutableStateOf("लोकप्रिय") }
   var isSearchOpen by remember { mutableStateOf(false) }
@@ -190,6 +199,16 @@ fun LobbyScreen(
       }
     }
 
+    val officialAdminRoom = remember(roomsState, protectedAdminUids, isAdminUser, currentUserId) {
+      (roomsState as? UiState.Success)?.data?.firstOrNull { room ->
+        room.ownerId in protectedAdminUids || (isAdminUser && room.ownerId == currentUserId)
+      }
+    }
+    OfficialRoomSupportBanner(
+      modifier = Modifier.padding(top = 6.dp, bottom = 2.dp),
+      onContactClick = onOfficialSupportClick?.let { callback -> { callback(officialAdminRoom) } },
+    )
+
     when (roomsState) {
       is UiState.Loading -> {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -211,27 +230,33 @@ fun LobbyScreen(
         }
       }
       is UiState.Success -> {
-        val filtered = remember(roomsState.data, selectedTab, searchQuery, currentUserId) {
-          roomsState.data
-            .filter { room ->
-              val matchesTab = when (selectedTab) {
-                "फॉलोइंग" -> room.ownerId == currentUserId || room.listenerCount >= 1
-                else -> true
-              }
-              val q = searchQuery.trim()
-              val matchesQuery = q.isEmpty() ||
-                room.title.contains(q, ignoreCase = true) ||
-                room.roomCode.contains(q, ignoreCase = true)
-              matchesTab && matchesQuery
-            }
-            .let { list ->
-              if (selectedTab == "लोकप्रिय") list.sortedByDescending { it.listenerCount }
-              else list
-            }
+        val filtered = remember(
+          roomsState.data,
+          selectedTab,
+          searchQuery,
+          currentUserId,
+          isAdminUser,
+          protectedAdminUids,
+          activeRoomId,
+          followedUserIds,
+          recentRoomIds,
+        ) {
+          SwarRoomViewModel.filterAndSortLobbyRooms(
+            rooms = roomsState.data,
+            selectedTab = selectedTab,
+            searchQuery = searchQuery,
+            currentUserId = currentUserId,
+            isAdminUser = isAdminUser,
+            protectedAdminUids = protectedAdminUids,
+            activeRoomId = activeRoomId,
+            followedUserIds = followedUserIds,
+            recentRoomIds = recentRoomIds,
+          )
         }
 
         if (filtered.isEmpty()) {
           EmptyRoomsView(
+            selectedTab = selectedTab,
             onCreateRoomClick = onCreateRoomClick,
             onOpenStagePreview = onOpenStagePreview,
           )
@@ -244,7 +269,13 @@ fun LobbyScreen(
             modifier = Modifier.fillMaxSize(),
           ) {
             items(filtered, key = { it.id }) { room ->
-              LobbyRoomCard(room = room, onClick = { onRoomClick(room) })
+              val isOfficialAdminRoom =
+                room.ownerId in protectedAdminUids || (isAdminUser && room.ownerId == currentUserId)
+              LobbyRoomCard(
+                room = room,
+                isOfficialAdminRoom = isOfficialAdminRoom,
+                onClick = { onRoomClick(room) },
+              )
             }
           }
         }
@@ -256,14 +287,19 @@ fun LobbyScreen(
 @Composable
 private fun LobbyRoomCard(
   room: VoiceRoom,
+  isOfficialAdminRoom: Boolean = false,
   onClick: () -> Unit,
 ) {
   Surface(
     onClick = onClick,
     shape = RoundedCornerShape(20.dp),
-    color = Color.White,
-    shadowElevation = 3.dp,
-    border = BorderStroke(1.dp, Color(0xFFE4EEF8)),
+    color = if (isOfficialAdminRoom) Color(0xFFFFFCF2) else Color.White,
+    shadowElevation = if (isOfficialAdminRoom) 6.dp else 3.dp,
+    border = if (isOfficialAdminRoom) {
+      BorderStroke(1.8.dp, SwarGold)
+    } else {
+      BorderStroke(1.dp, Color(0xFFE4EEF8))
+    },
     modifier = Modifier
       .fillMaxWidth()
       .testTag("room_card_${room.id}"),
@@ -318,13 +354,40 @@ private fun LobbyRoomCard(
             ),
         )
 
-        // Top-left Club badge
+        // Top-left Official & Club badges
         Row(
           modifier = Modifier
             .align(Alignment.TopStart)
             .padding(8.dp),
           horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+          if (isOfficialAdminRoom) {
+            Surface(
+              color = Color(0xE62B1900),
+              shape = RoundedCornerShape(10.dp),
+              border = BorderStroke(1.dp, SwarGold.copy(alpha = 0.85f)),
+              modifier = Modifier.testTag("official_room_badge_${room.id}"),
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.Verified,
+                  contentDescription = "ऑफिशियल रूम",
+                  tint = SwarGold,
+                  modifier = Modifier.size(11.dp),
+                )
+                Text(
+                  text = "ऑफिशियल",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = SwarGold,
+                  fontWeight = FontWeight.Bold,
+                )
+              }
+            }
+          }
           if (room.clubTag.isNotBlank()) {
             Surface(
               color = SwarViolet.copy(alpha = 0.9f),
@@ -476,9 +539,18 @@ private fun LobbyRoomCard(
 
 @Composable
 private fun EmptyRoomsView(
+  selectedTab: String,
   onCreateRoomClick: () -> Unit,
   onOpenStagePreview: (() -> Unit)? = null,
 ) {
+  val (title, subtitle) = when (selectedTab) {
+    "फॉलोइंग" -> "आपने अभी किसी को फॉलो नहीं किया है" to
+      "किसी भी यूज़र के प्रोफ़ाइल पर जाकर फॉलो करें — उनके रूम यहाँ दिखेंगे।"
+    "हाल ही का" -> "अभी कोई हाल ही का रूम नहीं है" to
+      "आप जिस भी रूम में जाएँगे, वह वापस आने के लिए यहाँ दिखेगा।"
+    else -> "अभी कोई लाइव वॉइस रूम सक्रिय नहीं है" to
+      "अपना पहला लाइव वॉइस रूम शुरू करें और दोस्तों को बातचीत व टेक्स्ट चैट के लिए आमंत्रित करें।"
+  }
   Column(
     modifier = Modifier
       .fillMaxSize()
@@ -507,7 +579,7 @@ private fun EmptyRoomsView(
     }
     Spacer(modifier = Modifier.height(18.dp))
     Text(
-      text = "अभी कोई लाइव वॉइस रूम सक्रिय नहीं है",
+      text = title,
       style = MaterialTheme.typography.titleMedium,
       fontWeight = FontWeight.Bold,
       color = Color(0xFF151A28),
@@ -515,7 +587,7 @@ private fun EmptyRoomsView(
     )
     Spacer(modifier = Modifier.height(8.dp))
     Text(
-      text = "अपना पहला लाइव वॉइस रूम शुरू करें और दोस्तों को बातचीत व टेक्स्ट चैट के लिए आमंत्रित करें।",
+      text = subtitle,
       style = MaterialTheme.typography.bodyMedium,
       color = Color(0xFF5D677D),
       textAlign = TextAlign.Center,

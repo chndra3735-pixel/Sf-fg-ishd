@@ -1,18 +1,15 @@
 package com.example
 
 import android.Manifest
-import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
-import android.os.PowerManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -621,6 +618,8 @@ private fun AuthenticatedSwarRoomApp(
   val rechargeAgents by viewModel.rechargeAgents.collectAsStateWithLifecycle()
   val isUpdatingRechargeAgent by viewModel.isUpdatingRechargeAgent.collectAsStateWithLifecycle()
   val micAudioTuning by viewModel.micAudioTuning.collectAsStateWithLifecycle()
+  val followedUserIds by viewModel.followedUserIds.collectAsStateWithLifecycle()
+  val recentRoomIds by viewModel.recentRoomIds.collectAsStateWithLifecycle()
   var showShareSheetUploadDialog by remember { mutableStateOf(false) }
 
   var currentTab by remember { mutableStateOf(MainTab.ROOMS) }
@@ -643,44 +642,19 @@ private fun AuthenticatedSwarRoomApp(
   }
 
   val lifecycleOwner = LocalLifecycleOwner.current
-  DisposableEffect(context, lifecycleOwner, viewModel) {
+  DisposableEffect(lifecycleOwner, viewModel) {
     val observer = LifecycleEventObserver { _, event ->
       when (event) {
         Lifecycle.Event.ON_RESUME -> {
           viewModel.refreshAudioRouting()
-        }
-        Lifecycle.Event.ON_STOP -> {
-          val activity = context as? ComponentActivity
-          if (activity?.isChangingConfigurations != true) {
-            val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-            val isScreenOff = powerManager != null && !powerManager.isInteractive
-            viewModel.onAppBackgroundedOrScreenLocked(isScreenLocked = isScreenOff)
-          }
         }
         else -> Unit
       }
     }
     lifecycleOwner.lifecycle.addObserver(observer)
 
-    val screenOffReceiver = object : BroadcastReceiver() {
-      override fun onReceive(ctx: Context?, intent: Intent?) {
-        if (intent?.action == Intent.ACTION_SCREEN_OFF) {
-          viewModel.onAppBackgroundedOrScreenLocked(isScreenLocked = true)
-        }
-      }
-    }
-    runCatching {
-      ContextCompat.registerReceiver(
-        context,
-        screenOffReceiver,
-        IntentFilter(Intent.ACTION_SCREEN_OFF),
-        ContextCompat.RECEIVER_NOT_EXPORTED,
-      )
-    }
-
     onDispose {
       lifecycleOwner.lifecycle.removeObserver(observer)
-      runCatching { context.unregisterReceiver(screenOffReceiver) }
     }
   }
 
@@ -1078,6 +1052,10 @@ private fun AuthenticatedSwarRoomApp(
         micAudioTuning = micAudioTuning,
         onUpdateMicAudioTuning = { tuning -> viewModel.updateMicAudioTuning(tuning) },
         onResetMicAudioTuning = { viewModel.resetMicAudioTuning() },
+        followedUserIds = followedUserIds,
+        onToggleFollowUser = { uid, name, avatar ->
+          viewModel.toggleFollowUser(uid, name, avatar)
+        },
       )
       }
       SnackbarHost(
@@ -1209,6 +1187,30 @@ private fun AuthenticatedSwarRoomApp(
             }
           },
           onCreateRoomClick = openOrCreateRoom,
+          protectedAdminUids = protectedAdminUids,
+          isAdminUser = viewModel.isAdminUser,
+          activeRoomId = currentRoom?.id,
+          followedUserIds = followedUserIds,
+          recentRoomIds = recentRoomIds,
+          onOfficialSupportClick = { officialRoom ->
+            when {
+              officialRoom != null && officialRoom.ownerId != user.uid -> {
+                val ownerName = officialRoom.ownerName.ifBlank { "SwarRoom सपोर्ट" }
+                viewModel.startDirectChatWith(
+                  officialRoom.ownerId,
+                  ownerName,
+                  officialRoom.ownerAvatarUrl,
+                ) {
+                  currentTab = MainTab.MESSAGES
+                }
+              }
+              officialRoom != null -> viewModel.enterRoom(officialRoom.id)
+              viewModel.isAdminUser -> openOrCreateRoom()
+              else -> scope.launch {
+                snackbarHostState.showSnackbar("रिचार्ज या सहायता के लिए जल्द ही आधिकारिक रूम उपलब्ध होगा।")
+              }
+            }
+          },
         )
         MainTab.MESSAGES -> MessagesScreen(
           conversationsState = conversationsState,

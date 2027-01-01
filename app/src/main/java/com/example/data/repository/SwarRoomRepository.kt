@@ -4808,4 +4808,68 @@ class SwarRoomRepository(
       throw e
     }
   }
+
+  // --- User Follow / Following System ---
+
+  fun observeFollowedUserIds(): Flow<Set<String>> = flow {
+    val uid = requireUserId()
+    val query = db.collection("user_follows").whereEqualTo("followerUid", uid)
+    emitAll(
+      query.snapshots()
+        .map { snapshot ->
+          snapshot.documents.mapNotNull { doc ->
+            doc.getString("followedUid")?.trim()?.takeIf(String::isNotBlank)
+          }.toSet()
+        }
+        .catch { error ->
+          handleFlowError(error, OperationType.LIST, "user_follows", uid)
+          emit(emptySet())
+        },
+    )
+  }
+
+  suspend fun followUser(
+    followedUid: String,
+    followedName: String,
+    followedAvatarUrl: String,
+  ): Result<Unit> = runCatching {
+    val uid = requireUserId()
+    val cleanTarget = followedUid.trim().take(128)
+    require(cleanTarget.isNotBlank() && cleanTarget != uid) { "आप स्वयं को फॉलो नहीं कर सकते।" }
+    val followId = "${uid}_${cleanTarget}"
+    val docRef = db.collection("user_follows").document(followId)
+    val safeName = SwarUserIdentity.sanitizePublicDisplayName(followedName, "Swar User").take(40)
+    val safeAvatar = followedAvatarUrl.trim().take(600)
+    try {
+      docRef.set(
+        mapOf(
+          "followerUid" to uid,
+          "followedUid" to cleanTarget,
+          "followedName" to safeName,
+          "followedAvatarUrl" to safeAvatar,
+          "createdAt" to FieldValue.serverTimestamp(),
+        ),
+      ).await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.CREATE, docRef.path)
+      throw e
+    }
+  }
+
+  suspend fun unfollowUser(followedUid: String): Result<Unit> = runCatching {
+    val uid = requireUserId()
+    val cleanTarget = followedUid.trim().take(128)
+    if (cleanTarget.isBlank() || cleanTarget == uid) return@runCatching
+    val docRef = db.collection("user_follows").document("${uid}_${cleanTarget}")
+    try {
+      docRef.delete().await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.DELETE, docRef.path)
+      throw e
+    }
+  }
 }

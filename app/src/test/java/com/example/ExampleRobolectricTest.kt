@@ -986,6 +986,7 @@ class ExampleRobolectricTest {
       isPinLocked = true,
       roomPin = "2580",
       seatCount = 10L,
+      listenerCount = 1L,
     )
     var clickedRoomId = ""
     composeTestRule.setContent {
@@ -5504,7 +5505,7 @@ class ExampleRobolectricTest {
       title = "UP5 Live",
       roomCode = "556677",
       seatCount = 22L,
-      listenerCount = 0L,
+      listenerCount = 1L,
     )
     composeTestRule.setContent {
       SwarRoomTheme {
@@ -5739,5 +5740,159 @@ class ExampleRobolectricTest {
     }
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("official_room_support_banner").assertIsDisplayed()
+  }
+
+  @Test
+  fun `lobby shows official support banner above rooms pins admin room and filters popular following recent`() {
+    val adminRoom = com.example.data.model.VoiceRoom(
+      id = "r_admin_top",
+      ownerId = "admin_uid_1",
+      ownerName = "Support",
+      title = "Official Room",
+      roomCode = "100100",
+      listenerCount = 0L,
+    )
+    val onlineRoom = com.example.data.model.VoiceRoom(
+      id = "r_online_1",
+      ownerId = "u_live",
+      title = "Live Jam",
+      roomCode = "200200",
+      listenerCount = 15L,
+    )
+    val offlineRoom = com.example.data.model.VoiceRoom(
+      id = "r_offline_1",
+      ownerId = "u_follow_me",
+      title = "Offline Followed",
+      roomCode = "300300",
+      listenerCount = 0L,
+    )
+    var supportClickedRoomId = ""
+
+    composeTestRule.setContent {
+      SwarRoomTheme {
+        com.example.ui.screens.LobbyScreen(
+          roomsState = com.example.ui.viewmodel.UiState.Success(listOf(onlineRoom, offlineRoom, adminRoom)),
+          currentUserId = "visitor_1",
+          onRoomClick = {},
+          onCreateRoomClick = {},
+          protectedAdminUids = setOf("admin_uid_1"),
+          followedUserIds = setOf("u_follow_me"),
+          recentRoomIds = listOf("r_offline_1"),
+          onOfficialSupportClick = { supportClickedRoomId = it?.id.orEmpty() },
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    // Support banner sits above the room cards before clicking any room
+    val bannerNode = composeTestRule.onNodeWithTag("official_room_support_banner").assertIsDisplayed().fetchSemanticsNode()
+    val adminCardNode = composeTestRule.onNodeWithTag("room_card_r_admin_top").assertIsDisplayed().fetchSemanticsNode()
+    assertTrue("Support banner must sit above room cards", bannerNode.boundsInRoot.center.y < adminCardNode.boundsInRoot.center.y)
+    composeTestRule.onNodeWithTag("official_room_badge_r_admin_top", useUnmergedTree = true).assertIsDisplayed()
+
+    // Admin room is pinned first even with 0 listeners; offline non-admin room is hidden on Popular
+    val onlineCardNode = composeTestRule.onNodeWithTag("room_card_r_online_1").assertIsDisplayed().fetchSemanticsNode()
+    assertTrue("Admin room must be pinned ahead of higher-listener room", adminCardNode.boundsInRoot.left <= onlineCardNode.boundsInRoot.left)
+    composeTestRule.onNodeWithTag("room_card_r_offline_1").assertDoesNotExist()
+
+    // Banner click invokes official support callback with the admin room
+    composeTestRule.onNodeWithTag("official_room_support_banner").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals("r_admin_top", supportClickedRoomId)
+
+    // Following tab shows followed user's room only
+    composeTestRule.onNodeWithText("फॉलोइंग").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("room_card_r_offline_1").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("room_card_r_online_1").assertDoesNotExist()
+
+    // Recent tab shows visited room only
+    composeTestRule.onNodeWithText("हाल ही का").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("room_card_r_offline_1").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("room_card_r_admin_top").assertDoesNotExist()
+  }
+
+  @Test
+  fun `voice room other profile sheet displays follow button and toggles follow callback`() {
+    val room = com.example.data.model.VoiceRoom(
+      id = "room_follow_test",
+      ownerId = "host_owner",
+      ownerName = "Host",
+      title = "Follow Stage",
+      roomCode = "707070",
+      seatCount = 4L,
+    )
+    val seats = listOf(
+      com.example.data.model.RoomSeat(
+        id = "seat_0",
+        roomId = room.id,
+        roomOwnerId = room.ownerId,
+        seatIndex = 0L,
+        occupantUid = "host_owner",
+        occupantName = "होस्ट जी",
+      ),
+    )
+    var followedToggleUid = ""
+    val followedState = androidx.compose.runtime.mutableStateOf(emptySet<String>())
+
+    composeTestRule.setContent {
+      SwarRoomTheme {
+        com.example.ui.screens.VoiceRoomScreen(
+          room = room,
+          seats = seats,
+          messages = emptyList(),
+          currentUserId = "visitor_u",
+          isAdminUser = false,
+          isUploadingMedia = false,
+          userCoins = 1000L,
+          emojiCatalog = emptyList(),
+          giftCatalog = emptyList(),
+          latestMarqueeGift = null,
+          activeFullScreenGift = null,
+          isMicMuted = true,
+          isSpeakerOn = true,
+          isMonitorLoopbackOn = false,
+          micAudioLevel = 0f,
+          followedUserIds = followedState.value,
+          onToggleFollowUser = { uid, _, _ ->
+            followedToggleUid = uid
+            followedState.value = if (uid in followedState.value) emptySet() else setOf(uid)
+          },
+          onLeaveRoom = {},
+          onSeatTapped = { _, _, _ -> },
+          onLeaveSeat = {},
+          onToggleSeatLock = {},
+          onToggleMic = { _, _ -> },
+          onAudioPermissionGranted = {},
+          onToggleSpeaker = {},
+          onToggleMonitorLoopback = {},
+          onSendMessage = { _, _ -> },
+          onSendEmoji = {},
+          onAddCustomEmoji = { _, _, _, _, _, _ -> },
+          onUpdateCustomEmoji = { _, _, _, _, _, _, _, _ -> },
+          onDeleteCustomEmoji = { _, _ -> },
+          onSendGift = { _, _, _, _ -> },
+          onAddCustomGift = { _, _, _, _, _, _, _, _ -> },
+          onUpdateCustomGift = { _, _, _, _, _, _, _, _, _, _, _ -> },
+          onDeleteCustomGift = { _, _ -> },
+          onDismissFullScreenGift = {},
+          onClaimBonusCoins = {},
+          onUpdateRoomSettings = { _, _, _ -> },
+          onStartDirectChat = { _, _, _ -> },
+          onShowToast = {},
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("host_seat_badge_0").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("other_profile_follow_button").assertIsDisplayed()
+    composeTestRule.onNodeWithText("फॉलो करें").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("other_profile_follow_button").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals("host_owner", followedToggleUid)
+    composeTestRule.onNodeWithText("फॉलो किया गया").assertIsDisplayed()
   }
 }

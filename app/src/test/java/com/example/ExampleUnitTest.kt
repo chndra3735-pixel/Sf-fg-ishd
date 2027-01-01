@@ -1595,7 +1595,7 @@ class ExampleUnitTest {
   }
 
   @Test
-  fun idleAutoDisconnect_triggersAfterFifteenMinutesOfInactivityAndResetsWhenActive() {
+  fun idleAutoDisconnect_isDisabledSoSilentUsersStayConnectedUntilManualExit() {
     val fifteenMinutesMs = 15L * 60L * 1000L
     assertEquals(fifteenMinutesMs, com.example.ui.viewmodel.SwarRoomViewModel.IDLE_AUTO_DISCONNECT_MS)
 
@@ -1609,28 +1609,13 @@ class ExampleUnitTest {
     assertFalse(
       com.example.ui.viewmodel.SwarRoomViewModel.shouldAutoDisconnectForInactivity(
         lastActivityAtMs = joinedAt,
-        nowMs = joinedAt + fifteenMinutesMs - 1_000L,
-      )
-    )
-    assertTrue(
-      com.example.ui.viewmodel.SwarRoomViewModel.shouldAutoDisconnectForInactivity(
-        lastActivityAtMs = joinedAt,
         nowMs = joinedAt + fifteenMinutesMs,
       )
     )
-
-    // User speaks or performs an action at minute 10 -> timer resets for another 15 minutes
-    val activityAtMin10 = joinedAt + (10L * 60L * 1000L)
     assertFalse(
       com.example.ui.viewmodel.SwarRoomViewModel.shouldAutoDisconnectForInactivity(
-        lastActivityAtMs = activityAtMin10,
-        nowMs = joinedAt + (24L * 60L * 1000L),
-      )
-    )
-    assertTrue(
-      com.example.ui.viewmodel.SwarRoomViewModel.shouldAutoDisconnectForInactivity(
-        lastActivityAtMs = activityAtMin10,
-        nowMs = activityAtMin10 + fifteenMinutesMs,
+        lastActivityAtMs = joinedAt,
+        nowMs = joinedAt + (24L * 60L * 60L * 1000L),
       )
     )
   }
@@ -2410,5 +2395,94 @@ class ExampleUnitTest {
         protectedAdminUids = admins,
       ),
     )
+  }
+
+  @Test
+  fun filterAndSortLobbyRooms_pinsAdminHidesEmptyPopularAndFiltersFollowAndRecent() {
+    val adminRoom = com.example.data.model.VoiceRoom(
+      id = "r_admin",
+      ownerId = "admin_1",
+      title = "Official Hub",
+      roomCode = "100001",
+      listenerCount = 0L,
+    )
+    val popularBusy = com.example.data.model.VoiceRoom(
+      id = "r_busy",
+      ownerId = "u_busy",
+      title = "Busy Stage",
+      roomCode = "200002",
+      listenerCount = 25L,
+    )
+    val popularEmpty = com.example.data.model.VoiceRoom(
+      id = "r_empty",
+      ownerId = "u_empty",
+      title = "Empty Stage",
+      roomCode = "300003",
+      listenerCount = 0L,
+    )
+    val followedEmpty = com.example.data.model.VoiceRoom(
+      id = "r_followed",
+      ownerId = "u_friend",
+      title = "Friend Room",
+      roomCode = "400004",
+      listenerCount = 0L,
+    )
+    val rooms = listOf(popularEmpty, popularBusy, followedEmpty, adminRoom)
+
+    // Popular: admin room pinned #1 even with 0 listeners; busy room #2; empty non-admin rooms hidden
+    val popular = SwarRoomViewModel.filterAndSortLobbyRooms(
+      rooms = rooms,
+      selectedTab = "लोकप्रिय",
+      searchQuery = "",
+      currentUserId = "viewer_1",
+      isAdminUser = false,
+      protectedAdminUids = setOf("admin_1"),
+      activeRoomId = null,
+      followedUserIds = setOf("u_friend"),
+      recentRoomIds = listOf("r_empty", "r_busy"),
+    )
+    assertEquals(listOf("r_admin", "r_busy"), popular.map { it.id })
+
+    // Popular includes user's own active room even if listenerCount is 0
+    val popularWithActive = SwarRoomViewModel.filterAndSortLobbyRooms(
+      rooms = rooms,
+      selectedTab = "लोकप्रिय",
+      searchQuery = "",
+      currentUserId = "viewer_1",
+      isAdminUser = false,
+      protectedAdminUids = setOf("admin_1"),
+      activeRoomId = "r_empty",
+      followedUserIds = emptySet(),
+      recentRoomIds = emptyList(),
+    )
+    assertEquals(listOf("r_admin", "r_busy", "r_empty"), popularWithActive.map { it.id })
+
+    // Following: strictly shows rooms owned by followed users
+    val following = SwarRoomViewModel.filterAndSortLobbyRooms(
+      rooms = rooms,
+      selectedTab = "फॉलोइंग",
+      searchQuery = "",
+      currentUserId = "viewer_1",
+      isAdminUser = false,
+      protectedAdminUids = setOf("admin_1"),
+      activeRoomId = null,
+      followedUserIds = setOf("u_friend"),
+      recentRoomIds = emptyList(),
+    )
+    assertEquals(listOf("r_followed"), following.map { it.id })
+
+    // Recent: strictly shows visited rooms in most-recent-first order
+    val recent = SwarRoomViewModel.filterAndSortLobbyRooms(
+      rooms = rooms,
+      selectedTab = "हाल ही का",
+      searchQuery = "",
+      currentUserId = "viewer_1",
+      isAdminUser = false,
+      protectedAdminUids = setOf("admin_1"),
+      activeRoomId = null,
+      followedUserIds = emptySet(),
+      recentRoomIds = listOf("r_followed", "r_empty"),
+    )
+    assertEquals(listOf("r_followed", "r_empty"), recent.map { it.id })
   }
 }

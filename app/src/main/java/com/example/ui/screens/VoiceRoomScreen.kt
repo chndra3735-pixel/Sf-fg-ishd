@@ -29,6 +29,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -66,6 +67,7 @@ import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.BluetoothAudio
 import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.Chair
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloseFullscreen
 import androidx.compose.material.icons.filled.ContentCopy
@@ -80,6 +82,7 @@ import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.MilitaryTech
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PersonRemove
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Settings
@@ -435,6 +438,8 @@ fun VoiceRoomScreen(
   micAudioTuning: com.example.audio.VoiceAudioEngine.MicAudioTuning = com.example.audio.VoiceAudioEngine.MicAudioTuning(),
   onUpdateMicAudioTuning: (com.example.audio.VoiceAudioEngine.MicAudioTuning) -> Unit = {},
   onResetMicAudioTuning: () -> Unit = {},
+  followedUserIds: Set<String> = emptySet(),
+  onToggleFollowUser: (uid: String, name: String, avatar: String) -> Unit = { _, _, _ -> },
 ) {
   val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
   val coroutineScope = rememberCoroutineScope()
@@ -2365,7 +2370,47 @@ fun VoiceRoomScreen(
             }
           }
         } else {
-          // Other User Bottom Controls: Host & Managers can Kick Out / Mute / Lock Seat (never Owner or Super Admin)
+          // Other User Bottom Controls: Follow + Host & Managers Kick/Mute/Lock (never Owner or Super Admin)
+          val isFollowingTarget = profileTarget.uid in followedUserIds
+          if (isFollowingTarget) {
+            OutlinedButton(
+              onClick = { onToggleFollowUser(profileTarget.uid, resolvedName, resolvedAvatar) },
+              border = BorderStroke(1.2.dp, SwarCyan),
+              modifier = Modifier
+                .fillMaxWidth()
+                .minimumInteractiveComponentSize()
+                .testTag("other_profile_follow_button"),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.Check,
+                contentDescription = "फॉलो किया गया",
+                tint = SwarCyan,
+                modifier = Modifier.size(18.dp),
+              )
+              Spacer(modifier = Modifier.width(6.dp))
+              Text("फॉलो किया गया", color = SwarCyan, fontWeight = FontWeight.Bold)
+            }
+          } else {
+            Button(
+              onClick = { onToggleFollowUser(profileTarget.uid, resolvedName, resolvedAvatar) },
+              colors = ButtonDefaults.buttonColors(
+                containerColor = SwarCyan,
+                contentColor = Color(0xFF041A24),
+              ),
+              modifier = Modifier
+                .fillMaxWidth()
+                .minimumInteractiveComponentSize()
+                .testTag("other_profile_follow_button"),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.PersonAdd,
+                contentDescription = "फॉलो करें",
+                modifier = Modifier.size(18.dp),
+              )
+              Spacer(modifier = Modifier.width(6.dp))
+              Text("फॉलो करें", fontWeight = FontWeight.Bold)
+            }
+          }
           val canModerateTarget = isModerator &&
             profileTarget.uid != room.ownerId &&
             profileTarget.uid != currentUserId &&

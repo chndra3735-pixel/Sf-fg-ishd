@@ -700,4 +700,15 @@ data class RechargeAgentRecord(
   @ServerTimestamp val updatedAt: Timestamp? = null,
 )
 
+@androidx.annotation.Keep
+@IgnoreExtraProperties
+data class UserFollowRecord(
+  val followerUid: String = "",
+  val followedUid: String = "",
+  val followedName: String = "",
+  val followedAvatarUrl: String = "",
+  @ServerTimestamp val createdAt: Timestamp? = null,
+)
+
+
 

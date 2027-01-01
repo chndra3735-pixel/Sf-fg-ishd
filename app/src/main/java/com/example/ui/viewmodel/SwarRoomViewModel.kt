@@ -332,6 +332,16 @@ class SwarRoomViewModel(
       .catch { emit(emptySet()) }
       .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
 
+  private val recentRoomPrefs by lazy {
+    appContext?.applicationContext?.getSharedPreferences("swarroom_recent_rooms_$currentUserId", Context.MODE_PRIVATE)
+  }
+
+  private val _followedUserIds = MutableStateFlow<Set<String>>(emptySet())
+  val followedUserIds: StateFlow<Set<String>> = _followedUserIds.asStateFlow()
+
+  private val _recentRoomIds = MutableStateFlow<List<String>>(emptyList())
+  val recentRoomIds: StateFlow<List<String>> = _recentRoomIds.asStateFlow()
+
   private val _memberProfiles = MutableStateFlow<Map<String, UserProfile>>(emptyMap())
   val memberProfiles: StateFlow<Map<String, UserProfile>> = _memberProfiles.asStateFlow()
 
@@ -739,6 +749,15 @@ class SwarRoomViewModel(
           if (blockedSet.isNotEmpty()) {
             _localBlockedUserIds.update { it + blockedSet }
           }
+          val savedRecent = recentRoomPrefs?.getString(KEY_RECENT_ROOM_IDS, "").orEmpty()
+            .split(',')
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .take(MAX_RECENT_ROOMS)
+          if (savedRecent.isNotEmpty()) {
+            _recentRoomIds.value = savedRecent
+          }
           val hiddenEmojis = catalogHiddenPrefs?.getStringSet(KEY_HIDDEN_EMOJIS, emptySet())?.toSet().orEmpty()
           if (hiddenEmojis.isNotEmpty()) {
             _hiddenEmojiIds.update { it + hiddenEmojis }
@@ -758,7 +777,7 @@ class SwarRoomViewModel(
       }
     }
 
-    // Live presence + seat heartbeat every 7s; auto-exit if offline; host prunes stale occupants
+    // Live presence + seat heartbeat every 7s; users stay in the room/seat until explicit exit
     viewModelScope.launch {
       _activeRoomId.collectLatest { roomId ->
         if (roomId == null) return@collectLatest
@@ -769,14 +788,8 @@ class SwarRoomViewModel(
           heartbeatTickCount++
           val nowMs = System.currentTimeMillis()
           _presenceClockMs.value = nowMs
-          if (!isNetworkConnected()) {
-            leaveRoomOnNetworkLoss()
-            break
-          }
           if (audioEngine.isSpeaking.value) {
             recordRoomUserActivity(nowMs)
-          } else if (checkIdleAutoDisconnectNow(nowMs)) {
-            break
           }
           val profile = currentProfileOrDefault()
           runCatching { repository.touchRoomPresenceHeartbeat(roomId, profile) }
@@ -892,6 +905,11 @@ class SwarRoomViewModel(
       repository.observeIsRechargeAgent()
         .catch { emit(false) }
         .collect { _isRechargeAgent.value = it }
+    }
+    viewModelScope.launch {
+      repository.observeFollowedUserIds()
+        .catch { emit(emptySet()) }
+        .collect { _followedUserIds.value = it }
     }
 
     // Observe claimed level rewards & auto-award newly unlocked level coins once per tier
@@ -1548,6 +1566,51 @@ class SwarRoomViewModel(
     }
   }
 
+  private fun recordRecentRoomVisit(roomId: String) {
+    val cleanId = roomId.trim()
+    if (cleanId.isBlank()) return
+    val updated = (listOf(cleanId) + _recentRoomIds.value.filterNot { it == cleanId })
+      .take(MAX_RECENT_ROOMS)
+    _recentRoomIds.value = updated
+    recentRoomPrefs?.edit()?.putString(KEY_RECENT_ROOM_IDS, updated.joinToString(","))?.apply()
+  }
+
+  private fun removeRecentRoomVisit(roomId: String) {
+    val cleanId = roomId.trim()
+    if (cleanId.isBlank()) return
+    val updated = _recentRoomIds.value.filterNot { it == cleanId }
+    _recentRoomIds.value = updated
+    recentRoomPrefs?.edit()?.putString(KEY_RECENT_ROOM_IDS, updated.joinToString(","))?.apply()
+  }
+
+  fun toggleFollowUser(
+    targetUid: String,
+    targetName: String,
+    targetAvatarUrl: String,
+  ) {
+    val cleanTarget = targetUid.trim()
+    if (cleanTarget.isBlank() || cleanTarget == currentUserId) return
+    val wasFollowing = cleanTarget in _followedUserIds.value
+    val previousSet = _followedUserIds.value
+    _followedUserIds.value = if (wasFollowing) previousSet - cleanTarget else previousSet + cleanTarget
+    viewModelScope.launch {
+      val result = if (wasFollowing) {
+        repository.unfollowUser(cleanTarget)
+      } else {
+        repository.followUser(cleanTarget, targetName, targetAvatarUrl)
+      }
+      result.onSuccess {
+        val label = SwarUserIdentity.sanitizePublicDisplayName(targetName, "यूज़र")
+        _events.tryEmit(
+          if (wasFollowing) "$label को अनफॉलो किया गया।" else "$label को फॉलो किया गया।",
+        )
+      }.onFailure { err ->
+        _followedUserIds.value = previousSet
+        _events.tryEmit(unwrapFirestoreMessage(err, "फॉलो अपडेट नहीं हो सका।"))
+      }
+    }
+  }
+
   fun enterRoom(
     roomId: String,
     sendJoinMessage: Boolean = true,
@@ -1582,6 +1645,7 @@ class SwarRoomViewModel(
     val prevRoomId = _activeRoomId.value
     if (prevRoomId == roomId) {
       recordRoomUserActivity()
+      recordRecentRoomVisit(roomId)
       _isRoomMinimized.value = false
       return
     }
@@ -1613,6 +1677,7 @@ class SwarRoomViewModel(
     _roomJoinedAtMs.value = nowMs
     _presenceClockMs.value = nowMs
     _activeRoomId.value = roomId
+    recordRecentRoomVisit(roomId)
     SeatPresenceTracker.recordEnteredRoom(
       context = appContext,
       userId = currentUserId,
@@ -1634,6 +1699,7 @@ class SwarRoomViewModel(
         room.ownerId != currentUserId &&
         enteredPin != room.roomPin
       ) {
+        removeRecentRoomVisit(roomId)
         leaveActiveRoom(skipListenerDecrement = true)
         _events.tryEmit("गलत पिन कोड! यह रूम लॉक है।")
         return@launch
@@ -1825,52 +1891,33 @@ class SwarRoomViewModel(
     nowMs: Long = System.currentTimeMillis(),
     idleTimeoutMs: Long = IDLE_AUTO_DISCONNECT_MS,
   ): Boolean {
-    if (_activeRoomId.value == null) return false
-    if (audioEngine.isSpeaking.value) {
-      recordRoomUserActivity(nowMs)
-      return false
-    }
-    if (shouldAutoDisconnectForInactivity(lastRoomActivityAtMs, nowMs, idleTimeoutMs)) {
-      leaveActiveRoom()
-      _events.tryEmit("15 मिनट तक कोई गतिविधि या आवाज़ न होने के कारण आपको वॉइस रूम से अपने आप बाहर कर दिया गया है।")
-      return true
-    }
+    // Users remain in the voice room and on their seat until they explicitly exit via Power-Off.
     return false
   }
 
   fun onAppBackgroundedOrScreenLocked(isScreenLocked: Boolean) {
-    val hadActiveRoom = _activeRoomId.value != null
-    val wasAgoraActive = audioEngine.isAgoraConnected.value || audioEngine.hasActiveSession()
-    if (!hadActiveRoom && !wasAgoraActive) return
-    if (hadActiveRoom) {
-      leaveActiveRoom()
-      _events.tryEmit(
-        if (isScreenLocked) {
-          "स्क्रीन लॉक होने पर वॉइस सेशन बंद कर दिया गया ताकि मिनट्स न कटें।"
-        } else {
-          "ऐप बैकग्राउंड में जाने पर वॉइस सेशन बंद कर दिया गया ताकि मिनट्स न कटें।"
-        }
-      )
-    } else {
-      audioEngine.leaveRoomVoice()
-    }
+    // Keep the user connected in the room and on their seat across screen lock or backgrounding.
+    // The session closes only when the user explicitly taps the Exit / Power-Off control.
   }
 
   fun onNetworkConnectivityChanged(isConnected: Boolean) {
     if (!isConnected) {
-      if (_activeRoomId.value != null) {
-        leaveRoomOnNetworkLoss()
+      // Do not kick the user out on temporary network dips or Doze transitions; Agora auto-reconnects.
+      return
+    }
+    appContext?.let { ctx ->
+      viewModelScope.launch(Dispatchers.IO) {
+        SeatPresenceTracker.flushPendingCleanup(ctx, currentUserId, _activeRoomId.value)
       }
-    } else {
-      appContext?.let { ctx ->
-        viewModelScope.launch(Dispatchers.IO) {
-          SeatPresenceTracker.flushPendingCleanup(ctx, currentUserId, _activeRoomId.value)
-        }
-      }
-      val activeId = _activeRoomId.value
-      if (activeId != null) {
-        viewModelScope.launch {
-          runCatching { repository.touchRoomPresenceHeartbeat(activeId, currentProfileOrDefault()) }
+    }
+    val activeId = _activeRoomId.value
+    if (activeId != null) {
+      viewModelScope.launch {
+        val profile = currentProfileOrDefault()
+        runCatching { repository.touchRoomPresenceHeartbeat(activeId, profile) }
+        val mySeat = activeRoomSeats.value.firstOrNull { it.occupantUid == currentUserId }
+        if (mySeat != null) {
+          runCatching { repository.touchSeatHeartbeat(activeId, mySeat.seatIndex.toInt()) }
         }
       }
     }
@@ -1983,41 +2030,18 @@ class SwarRoomViewModel(
   }
 
   private suspend fun pruneStaleOccupantsAsHost(room: VoiceRoom, seats: List<RoomSeat>) {
-    val estimatedServerNow = System.currentTimeMillis() + serverClockOffsetMs
+    // Do not auto-evict users from seats or presence when heartbeats slow down (e.g. screen lock/silence).
+    // Users leave seats/rooms only on explicit exit, moderator kick, or task removal.
     val presenceSnap = rawRoomPresenceSnapshot.value
     val allPresence = if (presenceSnap.roomId == room.id) presenceSnap.members else emptyList()
-    val stalePresence = allPresence.filter { member ->
-      member.userId.isNotBlank() &&
-        member.userId != currentUserId &&
-        !isTimestampFresh(member.lastSeenAt?.toDate()?.time, estimatedServerNow, PRESENCE_STALE_MS)
-    }
-    stalePresence.forEach { stale ->
-      runCatching { repository.removeRoomPresence(room.id, stale.userId) }
-      runCatching { repository.deleteUserJoinMessagesInRoom(room.id, stale.userId) }
-    }
-    val freshPresenceUids = allPresence
-      .filter { member ->
-        member.userId.isNotBlank() &&
-          (member.userId == currentUserId ||
-            isTimestampFresh(member.lastSeenAt?.toDate()?.time, estimatedServerNow, PRESENCE_STALE_MS))
-      }
-      .map { it.userId }
-      .toSet()
-
-    val staleSeats = seats.filter { seat ->
-      seat.occupantUid.isNotBlank() &&
-        seat.occupantUid != currentUserId &&
-        seat.occupantUid !in freshPresenceUids &&
-        !isTimestampFresh(seat.updatedAt?.toDate()?.time, estimatedServerNow, SEAT_STALE_MS)
-    }
-    staleSeats.forEach { seat ->
-      runCatching { repository.leaveSeat(room.id, seat.seatIndex.toInt()) }
-      runCatching { repository.deleteUserJoinMessagesInRoom(room.id, seat.occupantUid) }
-    }
     val liveUids = buildSet {
       add(currentUserId)
-      addAll(freshPresenceUids)
-      seats.filter { it.occupantUid.isNotBlank() && it !in staleSeats }.forEach { add(it.occupantUid) }
+      allPresence.forEach { member ->
+        if (member.userId.isNotBlank()) add(member.userId)
+      }
+      seats.forEach { seat ->
+        if (seat.occupantUid.isNotBlank()) add(seat.occupantUid)
+      }
     }
     val desiredCount = liveUids.size.toLong().coerceAtLeast(1L)
     if (desiredCount != room.listenerCount) {
@@ -5201,6 +5225,8 @@ class SwarRoomViewModel(
     private const val STOP_TIMEOUT_MS = 5000L
     private const val ADMIN_EMAIL = "chndra3735@gmail.com"
     private const val KEY_BLOCKED_UIDS = "blocked_uids"
+    private const val KEY_RECENT_ROOM_IDS = "recent_room_ids"
+    private const val MAX_RECENT_ROOMS = 30
     private const val KEY_HIDDEN_EMOJIS = "hidden_emojis"
     private const val KEY_HIDDEN_GIFTS = "hidden_gifts"
     private const val KEY_GITHUB_REPO = "github_repo_slug"
@@ -5214,8 +5240,8 @@ class SwarRoomViewModel(
       nowMs: Long,
       idleTimeoutMs: Long = IDLE_AUTO_DISCONNECT_MS,
     ): Boolean {
-      if (lastActivityAtMs <= 0L || idleTimeoutMs <= 0L) return false
-      return (nowMs - lastActivityAtMs) >= idleTimeoutMs
+      // Disabled so silent/screen-locked users stay connected until explicit Power-Off exit.
+      return false
     }
 
     fun isTimestampFresh(
@@ -5297,6 +5323,57 @@ class SwarRoomViewModel(
       if (targetUid == roomOwnerId) return false
       if (targetUid in protectedAdminUids) return false
       return true
+    }
+
+    fun filterAndSortLobbyRooms(
+      rooms: List<VoiceRoom>,
+      selectedTab: String,
+      searchQuery: String,
+      currentUserId: String,
+      isAdminUser: Boolean,
+      protectedAdminUids: Set<String>,
+      activeRoomId: String?,
+      followedUserIds: Set<String>,
+      recentRoomIds: List<String>,
+    ): List<VoiceRoom> {
+      fun isPinnedAdmin(room: VoiceRoom): Boolean =
+        room.ownerId in protectedAdminUids || (isAdminUser && room.ownerId == currentUserId)
+
+      val q = searchQuery.trim()
+      val matchingQuery = rooms.filter { room ->
+        q.isEmpty() ||
+          room.title.contains(q, ignoreCase = true) ||
+          room.roomCode.contains(q, ignoreCase = true)
+      }
+
+      return when (selectedTab) {
+        "फॉलोइंग" -> matchingQuery
+          .filter { it.ownerId in followedUserIds }
+          .sortedWith(
+            compareByDescending<VoiceRoom> { isPinnedAdmin(it) }
+              .thenByDescending { it.listenerCount }
+              .thenByDescending { it.updatedAt?.toDate()?.time ?: 0L },
+          )
+
+        "हाल ही का" -> {
+          val orderMap = recentRoomIds.withIndex().associate { (idx, id) -> id to idx }
+          matchingQuery
+            .filter { it.id in orderMap }
+            .sortedBy { orderMap[it.id] ?: Int.MAX_VALUE }
+        }
+
+        else -> matchingQuery
+          .filter { room ->
+            isPinnedAdmin(room) ||
+              room.listenerCount > 0L ||
+              (activeRoomId != null && room.id == activeRoomId)
+          }
+          .sortedWith(
+            compareByDescending<VoiceRoom> { isPinnedAdmin(it) }
+              .thenByDescending { it.listenerCount }
+              .thenByDescending { it.updatedAt?.toDate()?.time ?: 0L },
+          )
+      }
     }
   }
 }
