@@ -2485,4 +2485,54 @@ class ExampleUnitTest {
     )
     assertEquals(listOf("r_followed", "r_empty"), recent.map { it.id })
   }
+
+  @Test
+  fun luckyJackpotEngine_calculatesPayoutsLuckyBonusAndFormatting() {
+    val bets = mapOf(
+      com.example.ui.components.LuckyFruit.ORANGE to 1_000L,
+      com.example.ui.components.LuckyFruit.STRAWBERRY to 2_000L,
+    )
+
+    // Standard 5x win on orange
+    val orangeWin = com.example.ui.components.LuckySpinOutcome(
+      winningFruit = com.example.ui.components.LuckyFruit.ORANGE,
+      isLuckyBonus = false,
+      bonusMultiplier = 1,
+      landedRingIndex = com.example.ui.components.LuckyJackpotEngine.ringIndexForFruit(
+        com.example.ui.components.LuckyFruit.ORANGE
+      ),
+    )
+    assertEquals(5_000L, com.example.ui.components.LuckyJackpotEngine.calculatePayout(bets, orangeWin))
+
+    // 45x strawberry with 2x Lucky bonus -> 2000 * 45 * 2 = 180,000
+    val luckyStrawberry = com.example.ui.components.LuckySpinOutcome(
+      winningFruit = com.example.ui.components.LuckyFruit.STRAWBERRY,
+      isLuckyBonus = true,
+      bonusMultiplier = 2,
+      landedRingIndex = 4,
+    )
+    assertEquals(180_000L, com.example.ui.components.LuckyJackpotEngine.calculatePayout(bets, luckyStrawberry))
+
+    // Losing fruit returns 0
+    val mangoMiss = com.example.ui.components.LuckySpinOutcome(
+      winningFruit = com.example.ui.components.LuckyFruit.MANGO,
+      isLuckyBonus = false,
+      bonusMultiplier = 1,
+      landedRingIndex = 6,
+    )
+    assertEquals(0L, com.example.ui.components.LuckyJackpotEngine.calculatePayout(bets, mangoMiss))
+
+    // Formatting helpers
+    assertEquals("38,120,484", com.example.ui.components.LuckyJackpotEngine.formatCoinsComma(38_120_484L))
+    assertEquals("1K", com.example.ui.components.LuckyJackpotEngine.formatChipShort(1_000L))
+    assertEquals("1.5K", com.example.ui.components.LuckyJackpotEngine.formatChipShort(1_500L))
+    assertEquals("1M", com.example.ui.components.LuckyJackpotEngine.formatChipShort(1_000_000L))
+
+    // Weighted selection always returns a valid LuckyFruit
+    val rng = kotlin.random.Random(42)
+    repeat(50) {
+      val picked = com.example.ui.components.LuckyJackpotEngine.pickWeightedFruit(rng)
+      assertTrue(picked in com.example.ui.components.LuckyFruit.entries)
+    }
+  }
 }

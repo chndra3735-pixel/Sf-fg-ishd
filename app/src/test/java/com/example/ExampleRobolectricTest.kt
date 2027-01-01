@@ -5899,4 +5899,112 @@ class ExampleRobolectricTest {
     assertEquals("host_owner", followedToggleUid)
     composeTestRule.onNodeWithText("फॉलो किया गया").assertIsDisplayed()
   }
+
+  @Test
+  fun `voice room shows lucky game widget above rocket and opens interactive jackpot sheet`() {
+    val room = com.example.data.model.VoiceRoom(
+      id = "room_lucky_test",
+      title = "लकी गेम रूम",
+      ownerId = "host_owner",
+      ownerName = "होस्ट",
+      seatCount = 8L,
+      listenerCount = 3L,
+    )
+    val coinsState = androidx.compose.runtime.mutableStateOf(20_000L)
+    val coinDeltas = mutableListOf<Long>()
+
+    composeTestRule.setContent {
+      SwarRoomTheme {
+        com.example.ui.screens.VoiceRoomScreen(
+          room = room,
+          seats = emptyList(),
+          messages = emptyList(),
+          currentUserId = "player_1",
+          isAdminUser = false,
+          isUploadingMedia = false,
+          userCoins = coinsState.value,
+          emojiCatalog = emptyList(),
+          giftCatalog = emptyList(),
+          latestMarqueeGift = null,
+          activeFullScreenGift = null,
+          isMicMuted = true,
+          isSpeakerOn = true,
+          isMonitorLoopbackOn = false,
+          micAudioLevel = 0f,
+          onApplyGameCoinDelta = { delta ->
+            coinDeltas += delta
+            coinsState.value = (coinsState.value + delta).coerceAtLeast(0L)
+          },
+          onLeaveRoom = {},
+          onSeatTapped = { _, _, _ -> },
+          onLeaveSeat = {},
+          onToggleSeatLock = {},
+          onToggleMic = { _, _ -> },
+          onAudioPermissionGranted = {},
+          onToggleSpeaker = {},
+          onToggleMonitorLoopback = {},
+          onSendMessage = { _, _ -> },
+          onSendEmoji = {},
+          onAddCustomEmoji = { _, _, _, _, _, _ -> },
+          onUpdateCustomEmoji = { _, _, _, _, _, _, _, _ -> },
+          onDeleteCustomEmoji = { _, _ -> },
+          onSendGift = { _, _, _, _ -> },
+          onAddCustomGift = { _, _, _, _, _, _, _, _ -> },
+          onUpdateCustomGift = { _, _, _, _, _, _, _, _, _, _, _ -> },
+          onDeleteCustomGift = { _, _ -> },
+          onDismissFullScreenGift = {},
+          onClaimBonusCoins = {},
+          onUpdateRoomSettings = { _, _, _ -> },
+          onStartDirectChat = { _, _, _ -> },
+          onShowToast = {},
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    // Confirm Lucky Game launcher sits directly above Rocket launcher
+    val luckyBounds = composeTestRule.onNodeWithTag("room_lucky_game_widget")
+      .assertIsDisplayed()
+      .fetchSemanticsNode()
+      .boundsInRoot
+    val rocketBounds = composeTestRule.onNodeWithTag("room_rocket_widget")
+      .assertIsDisplayed()
+      .fetchSemanticsNode()
+      .boundsInRoot
+    assertTrue(
+      "Expected Lucky game widget (bottom=${luckyBounds.bottom}) to sit above Rocket widget (top=${rocketBounds.top})",
+      luckyBounds.bottom <= rocketBounds.top + 1f,
+    )
+
+    // Open the Lucky Pro JACKPOT sheet
+    composeTestRule.onNodeWithTag("room_lucky_game_widget").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("lucky_jackpot_game_sheet").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("lucky_jackpot_pool_banner").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("lucky_countdown_box").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("lucky_fruit_tile_mango").assertIsDisplayed()
+
+    // Switch chip pages >> then back <<
+    composeTestRule.onNodeWithTag("lucky_chip_next_page").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("lucky_chip_100K").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("lucky_chip_prev_page").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("lucky_chip_1K").assertIsDisplayed()
+
+    // Place a 1K bet on Orange and verify badge + deduction
+    composeTestRule.onNodeWithTag("lucky_fruit_tile_orange").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("lucky_fruit_bet_badge_orange", useUnmergedTree = true).assertIsDisplayed()
+    assertEquals(listOf(-1_000L), coinDeltas)
+    assertEquals(19_000L, coinsState.value)
+
+    // Dismiss sheet during BETTING phase -> unspun bet should be refunded cleanly
+    composeTestRule.onNodeWithTag("lucky_game_close_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("lucky_jackpot_game_sheet").assertDoesNotExist()
+    assertEquals(20_000L, coinsState.value)
+    assertEquals(listOf(-1_000L, 1_000L), coinDeltas)
+  }
 }

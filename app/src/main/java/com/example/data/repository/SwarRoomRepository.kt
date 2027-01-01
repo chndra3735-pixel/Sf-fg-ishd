@@ -2830,6 +2830,35 @@ class SwarRoomRepository(
     }
   }
 
+  suspend fun applyLuckyGameCoinDelta(delta: Long): Result<Long> = runCatching {
+    val uid = requireUserId()
+    val docRef = db.collection("users").document(uid)
+    try {
+      db.runTransaction { tx ->
+        val snap = tx.get(docRef)
+        val current = (snap.getLong("coins") ?: 0L).coerceAtLeast(0L)
+        if (delta == 0L) return@runTransaction current
+        if (delta < 0L && current < -delta) {
+          throw IllegalStateException("पर्याप्त कॉइन नहीं हैं।")
+        }
+        val next = (current + delta).coerceIn(0L, 999_999_999_999L)
+        tx.update(
+          docRef,
+          mapOf(
+            "coins" to next,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          ),
+        )
+        next
+      }.await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+      throw e
+    }
+  }
+
   suspend fun rechargeWalletPack(pack: WalletRechargePack): Result<Long> = runCatching {
     val uid = requireUserId()
     val verifiedPack = WalletRechargeCatalog.findById(pack.id) ?: pack

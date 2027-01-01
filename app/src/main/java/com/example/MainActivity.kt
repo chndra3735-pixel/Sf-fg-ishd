@@ -1056,6 +1056,9 @@ private fun AuthenticatedSwarRoomApp(
         onToggleFollowUser = { uid, name, avatar ->
           viewModel.toggleFollowUser(uid, name, avatar)
         },
+        onApplyGameCoinDelta = { delta ->
+          viewModel.applyLuckyGameCoinDelta(delta)
+        },
       )
       }
       SnackbarHost(

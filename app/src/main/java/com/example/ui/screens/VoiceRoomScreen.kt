@@ -189,6 +189,8 @@ import com.example.ui.components.OrnateWingedLevelCrest
 import com.example.ui.components.ProfileSideBadgesShowcaseCard
 import com.example.ui.components.ReceivedGiftsMedalDialog
 import com.example.ui.components.RocketDetailsDialog
+import com.example.ui.components.LuckyJackpotCompactWidget
+import com.example.ui.components.LuckyJackpotGameSheet
 import com.example.ui.components.RoomRocketCompactWidget
 import com.example.ui.components.RoomSettingsSheet
 import com.example.ui.components.RoyalGoldenEntryBanner
@@ -440,6 +442,7 @@ fun VoiceRoomScreen(
   onResetMicAudioTuning: () -> Unit = {},
   followedUserIds: Set<String> = emptySet(),
   onToggleFollowUser: (uid: String, name: String, avatar: String) -> Unit = { _, _, _ -> },
+  onApplyGameCoinDelta: ((Long) -> Unit)? = null,
 ) {
   val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
   val coroutineScope = rememberCoroutineScope()
@@ -528,6 +531,7 @@ fun VoiceRoomScreen(
   var showMicTuningSheet by remember { mutableStateOf(false) }
   var showBlockedUsersDialog by remember { mutableStateOf(false) }
   var showRocketDetailsDialog by remember { mutableStateOf(false) }
+  var showLuckyGameSheet by remember { mutableStateOf(false) }
   var selectedSeatForSheet by remember { mutableStateOf<RoomSeat?>(null) }
   var selectedProfileTarget by remember { mutableStateOf<RoomProfileTarget?>(null) }
   val effectiveOwnHp = userHp.coerceAtLeast(0L)
@@ -1420,14 +1424,22 @@ fun VoiceRoomScreen(
         val effectiveRoomRocketState = remember(roomRocketState, rocketClockNowMs) {
           SwarUserIdentity.effectiveRocketState(roomRocketState, rocketClockNowMs)
         }
-        RoomRocketCompactWidget(
-          rocketState = effectiveRoomRocketState,
-          nowMs = rocketClockNowMs,
-          onOpenDetails = { showRocketDetailsDialog = true },
+        Column(
           modifier = Modifier
             .align(Alignment.BottomEnd)
             .padding(bottom = 2.dp),
-        )
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          LuckyJackpotCompactWidget(
+            onClick = { showLuckyGameSheet = true },
+          )
+          RoomRocketCompactWidget(
+            rocketState = effectiveRoomRocketState,
+            nowMs = rocketClockNowMs,
+            onOpenDetails = { showRocketDetailsDialog = true },
+          )
+        }
       }
 
       // Quick reaction space handled by EmojiPanelSheet modal below
@@ -1857,6 +1869,15 @@ fun VoiceRoomScreen(
       onSaveRocketTierConfig = onSaveRocketTierConfig,
       nowMs = rocketClockNowMs,
       onDismiss = { showRocketDetailsDialog = false },
+    )
+  }
+
+  if (showLuckyGameSheet) {
+    LuckyJackpotGameSheet(
+      userCoins = userCoins,
+      onApplyCoinDelta = onApplyGameCoinDelta,
+      onShowToast = onShowToast,
+      onDismiss = { showLuckyGameSheet = false },
     )
   }
 

@@ -4949,6 +4949,16 @@ class SwarRoomViewModel(
     }
   }
 
+  fun applyLuckyGameCoinDelta(delta: Long) {
+    if (delta == 0L) return
+    viewModelScope.launch {
+      repository.applyLuckyGameCoinDelta(delta)
+        .onFailure { err ->
+          _events.tryEmit(unwrapFirestoreMessage(err, "कॉइन अपडेट नहीं हो सके।"))
+        }
+    }
+  }
+
   fun rechargeWalletPack(pack: com.example.data.model.WalletRechargePack) {
     if (!isAdminUser) {
       _events.tryEmit("कॉइंस रिचार्ज केवल एडमिन पैनल द्वारा ही किया जाता है। अपनी 10-अंकीय ID एडमिन को भेजें।")
